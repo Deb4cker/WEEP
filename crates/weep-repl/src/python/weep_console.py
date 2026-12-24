@@ -146,12 +146,54 @@ def _weep_console():
         def fileno(self):
             return self.fd
 
+    # What completes the word at the end of `text`, from the names this
+    # interpreter has now: `rlcompleter`, the interactive interpreter's own
+    # completer, on __main__ (globals, builtins, keywords; after a dot the
+    # attributes of the value before it, which it evaluates as the
+    # interpreter's Tab does). Its `(` after a callable and its space after
+    # a keyword are left off: the names alone.
+    def complete(text):
+        end = len(text)
+        start = end
+        while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "_."):
+            start -= 1
+        word = text[start:end]
+        names = []
+        if word and not word[0].isdigit():
+            try:
+                import rlcompleter
+
+                completer = rlcompleter.Completer(main)
+                for state in range(2000):
+                    name = completer.complete(word, state)
+                    if name is None:
+                        break
+                    name = name.rstrip(" ")
+                    for tail in ("()", "(", ":"):
+                        if name.endswith(tail):
+                            name = name[: -len(tail)]
+                            break
+                    if name and name != word and "\n" not in name and name not in names:
+                        names.append(name)
+            except Exception:
+                names = []
+        last = word.rpartition(".")[2]
+        if not last.startswith("_"):
+            # Private names only once an underscore is typed.
+            names = [n for n in names if not n.rpartition(".")[2].startswith("_")]
+        names.sort(key=lambda n: (n.lower(), n))
+        frame("c", "\n".join([word] + names[:500]).encode("utf-8", "backslashreplace"))
+
     def ask(prompt):
         frame("i", str(prompt).encode("utf-8", "backslashreplace"))
-        kind, data = read_frame()
-        if kind is None:
-            raise EOFError
-        return data
+        while True:
+            kind, data = read_frame()
+            if kind is None:
+                raise EOFError
+            if kind == "t":
+                complete(data)
+                continue
+            return data
 
     class Stdin:
         encoding = "utf-8"
@@ -254,6 +296,9 @@ def _weep_console():
             continue
         if kind is None:
             break
+        if kind == "t":
+            complete(source)
+            continue
         if kind != "x":
             continue
         interruptible()

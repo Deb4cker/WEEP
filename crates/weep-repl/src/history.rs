@@ -4,6 +4,14 @@
 //! back as it was. An entry is the whole entry, several lines included.
 //! The same entry twice in a row is kept once; the oldest go past
 //! [`History::LIMIT`] (an estimate).
+//!
+//! Kept between runs of WEEP in a file per language and workspace
+//! ([`file`], [`load`], [`append`]; 2026-12-24), bounded, for the user
+//! alone; the caller keeps none where WEEP's own setting
+//! `weep.console.keepHistory` is off. What a program was answered
+//! (`input()`) is never an entry.
+
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History {
@@ -88,6 +96,126 @@ impl History {
     }
 }
 
+// ---- kept between runs ---------------------------------------------------------
+
+/// The longest entry kept in the file, in bytes (estimate): a file's worth
+/// of code sent from the editor is the session's, not the history's.
+pub const ENTRY_MAX: usize = 16 * 1024;
+
+/// Where a console's history is kept between runs: WEEP's config folder
+/// (its state: the query history `db-history/` and the snapshots lie there
+/// too; a cache may be emptied, a history is the user's), a folder per
+/// language's row, a file per workspace root:
+/// `<config>/console-history/<language>/<root, flattened>.txt`.
+pub fn file(config_dir: &Path, language: &str, root: &Path) -> PathBuf {
+    let flat = |text: &str| -> String {
+        text.chars()
+            .map(|c| match c {
+                c if c.is_alphanumeric() || c == '.' || c == '-' => c,
+                _ => '_',
+            })
+            .collect()
+    };
+    config_dir
+        .join("console-history")
+        .join(flat(language))
+        .join(format!("{}.txt", flat(&root.display().to_string())))
+}
+
+/// An entry as its line of the file: `\\` for a backslash, `\n` for a
+/// line break, so an entry of several lines is one line.
+fn escaped(entry: &str) -> String {
+    let mut out = String::with_capacity(entry.len() + 8);
+    for c in entry.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn unescaped(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+/// The history kept in `path`, oldest first: its last [`History::LIMIT`]
+/// entries. A missing or unreadable file is an empty history. A file
+/// grown past twice the limit is written again with what was read, so it
+/// stays bounded (some 1000 entries, each at most [`ENTRY_MAX`]).
+pub fn load(path: &Path) -> History {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return History::default();
+    };
+    let lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+    let from = lines.len().saturating_sub(History::LIMIT);
+    let history = History::from_entries(lines[from..].iter().map(|l| unescaped(l)).collect());
+    if lines.len() > History::LIMIT * 2 {
+        let mut kept = String::new();
+        for entry in history.entries() {
+            kept.push_str(&escaped(entry));
+            kept.push('\n');
+        }
+        // Beside the file, then over it: never a half-written history.
+        let beside = path.with_extension("txt.new");
+        if write_private(&beside, kept.as_bytes(), false).is_ok() {
+            let _ = std::fs::rename(&beside, path);
+        }
+    }
+    history
+}
+
+/// Adds `entry` to the file at `path` (made with its folders, for the
+/// user alone), as [`History::push`] keeps it: a blank one, one past
+/// [`ENTRY_MAX`] and one equal to `last` (the entry before it) are not
+/// written. Appended, so two consoles of one workspace both keep theirs.
+pub fn append(path: &Path, entry: &str, last: Option<&str>) -> std::io::Result<()> {
+    let entry = entry.trim_end();
+    if entry.trim().is_empty() || entry.len() > ENTRY_MAX || last == Some(entry) {
+        return Ok(());
+    }
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut line = escaped(entry);
+    line.push('\n');
+    write_private(path, line.as_bytes(), true)
+}
+
+/// Writes for the user alone (0600 on Unix: what was typed into a console
+/// is nobody else's), appending or anew.
+fn write_private(path: &Path, bytes: &[u8], append: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true);
+    if append {
+        options.append(true);
+    } else {
+        options.write(true).truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,5 +255,66 @@ mod tests {
         assert_eq!(h.entries()[0], "x = 5");
         let again = History::from_entries(h.entries().to_vec());
         assert_eq!(again.entries(), h.entries());
+    }
+
+    #[test]
+    fn a_history_is_kept_in_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(dir.path(), "python", Path::new("/home/me/my proj"));
+        assert_eq!(
+            path,
+            dir.path()
+                .join("console-history/python/_home_me_my_proj.txt")
+        );
+        assert_eq!(load(&path), History::default());
+        let block = "for i in range(3):\n    print('a\\n', i)";
+        let mut last: Option<String> = None;
+        for entry in ["x = 1", block, block, "   ", "y = '\\\\'\n"] {
+            append(&path, entry, last.as_deref()).unwrap();
+            if !entry.trim().is_empty() {
+                last = Some(entry.trim_end().to_string());
+            }
+        }
+        // Too long an entry is not kept.
+        append(&path, &"z".repeat(ENTRY_MAX + 1), None).unwrap();
+        let kept = load(&path);
+        assert_eq!(kept.entries(), ["x = 1", block, "y = '\\\\'"]);
+        // One line an entry.
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 3);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // A second console's entries land beside the first's.
+        append(&path, "from_another = 2", None).unwrap();
+        assert_eq!(load(&path).entries().len(), 4);
+    }
+
+    #[test]
+    fn the_file_stays_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(dir.path(), "python", Path::new("/w"));
+        let mut text = String::new();
+        for i in 0..History::LIMIT * 2 + 7 {
+            text.push_str(&format!("x = {i}\n"));
+        }
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let kept = load(&path);
+        assert_eq!(kept.entries().len(), History::LIMIT);
+        assert_eq!(kept.entries()[0], format!("x = {}", History::LIMIT + 7));
+        // Written again with the entries kept.
+        let again = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(again.lines().count(), History::LIMIT);
+        assert_eq!(load(&path).entries(), kept.entries());
+        // A file within twice the limit is left as it is.
+        append(&path, "one more", None).unwrap();
+        load(&path);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap().lines().count(),
+            History::LIMIT + 1
+        );
     }
 }
