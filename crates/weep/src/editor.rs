@@ -6290,6 +6290,7 @@ impl EditorView {
             .on_action(cx.listener(Self::debug_toggle_enabled_breakpoint))
             .on_action(cx.listener(Self::debug_remove_breakpoint))
             .on_action(cx.listener(Self::toggle_bookmark))
+            .map(|d| Self::bookmark_mnemonic_actions(d, cx))
             .size_full()
             .child(EditorElement {
                 editor: cx.entity(),
@@ -6868,6 +6869,8 @@ struct LaidOutRow {
     mark: Option<crate::annotations::MarkKind>,
     /// M12: the row carries a bookmark (first segment only).
     bookmark: bool,
+    /// The bookmark's mnemonic, drawn in the icon's place.
+    mnemonic: Option<char>,
     end_note: Option<(Pixels, ShapedLine)>,
     coverage: Option<crate::annotations::Covered>,
     folded: Option<FoldedMarkLayout>,
@@ -7311,7 +7314,7 @@ impl Element for EditorElement {
             .read(cx)
             .debug_marks(options.show_breakpoints, cx);
         // M12: the file's bookmarked rows, sorted.
-        let bookmark_rows = self.editor.read(cx).bookmark_rows(cx);
+        let bookmark_marks = self.editor.read(cx).bookmark_marks(cx);
         let lens_hovered = self.editor.read(cx).lens_hovered;
         let mut lenses: Vec<LensLayout> = Vec::new();
         let mut lens_boxes: Vec<(usize, usize, Range<Pixels>)> = Vec::new();
@@ -8006,7 +8009,13 @@ impl Element for EditorElement {
                     chevron,
                     run_icon: run_index.is_some(),
                     mark,
-                    bookmark: seg == 0 && bookmark_rows.binary_search(&row).is_ok(),
+                    bookmark: seg == 0
+                        && bookmark_marks.binary_search_by_key(&row, |m| m.0).is_ok(),
+                    mnemonic: bookmark_marks
+                        .binary_search_by_key(&row, |m| m.0)
+                        .ok()
+                        .filter(|_| seg == 0)
+                        .and_then(|ix| bookmark_marks[ix].1),
                     end_note,
                     coverage: row_coverage,
                     folded: folded_layout,
@@ -8897,17 +8906,48 @@ impl Element for EditorElement {
                         bookmarks::Spot::Fold => origin_x + px(tm.fold_chevron_x),
                         bookmarks::Spot::Icon => origin_x + px(tm.run_icon_x),
                     };
-                    let _ = window.paint_svg(
-                        Bounds::new(
-                            point(x, y + (lh - px(tm.icon_size)) / 2.),
-                            size(px(tm.icon_size), px(tm.icon_size)),
-                        ),
-                        bookmarks::ICON.into(),
-                        None,
-                        gpui::TransformationMatrix::unit(),
-                        theme.icon_yellow,
-                        cx,
-                    );
+                    if let Some(mnemonic) = laid.mnemonic {
+                        // WEEP's chip: the character on the bookmark's yellow
+                        // (`bookmarks_tool::mnemonic_chip`, the same parts).
+                        use crate::bookmarks_tool::{MNEMONIC_BOX, MNEMONIC_FONT, MNEMONIC_RADIUS};
+                        let side = px(tm.icon_size * MNEMONIC_BOX);
+                        let chip = Bounds::new(
+                            point(x + (px(tm.icon_size) - side) / 2., y + (lh - side) / 2.),
+                            size(side, side),
+                        );
+                        window.paint_quad(
+                            fill(chip, theme.icon_yellow)
+                                .corner_radii(Corners::all(px(tm.icon_size * MNEMONIC_RADIUS))),
+                        );
+                        let g = shape_glyph(
+                            &mnemonic.to_string(),
+                            theme.background_primary,
+                            &theme,
+                            tm.icon_size * MNEMONIC_FONT,
+                            &options,
+                            window,
+                        );
+                        let _ = g.paint(
+                            point(x + (px(tm.icon_size) - g.width) / 2., chip.origin.y),
+                            side,
+                            TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        let _ = window.paint_svg(
+                            Bounds::new(
+                                point(x, y + (lh - px(tm.icon_size)) / 2.),
+                                size(px(tm.icon_size), px(tm.icon_size)),
+                            ),
+                            bookmarks::ICON.into(),
+                            None,
+                            gpui::TransformationMatrix::unit(),
+                            theme.icon_yellow,
+                            cx,
+                        );
+                    }
                 }
                 // The fold chevron in its 16 px box (batch 5).
                 if let Some(folded) = laid.chevron {
@@ -9470,6 +9510,20 @@ fn paint_tui(
     let wrap_end_glyph = glyph(wrap_marks::TUI_END, theme.whitespace_indicator, window);
     // M12: a bookmark, `■` in the bookmark's yellow.
     let bookmark_glyph = glyph(bookmarks::GLYPH, theme.icon_yellow, window);
+    // A bookmark with a mnemonic: its cell filled with the bookmark's
+    // yellow, the character on it in the background's colour.
+    let mnemonic_cell = |mnemonic: Option<char>, x: Pixels, y: Pixels, window: &mut Window| {
+        let mnemonic = mnemonic?;
+        window.paint_quad(fill(
+            Bounds::new(point(x, y), size(w, lh)),
+            theme.icon_yellow,
+        ));
+        Some(glyph(
+            &mnemonic.to_string(),
+            theme.background_primary,
+            window,
+        ))
+    };
     let in_cell = |g: &ShapedLine, x: Pixels| x + ((w - g.width) / 2.).max(px(0.));
     let (hunks, status_popup, status_hovered, commit_rows) = {
         let e = editor.read(cx);
@@ -9721,8 +9775,10 @@ fn paint_tui(
                 cx,
             );
         } else if bookmark_spot == Some(bookmarks::Spot::Icon) {
-            let _ = bookmark_glyph.paint(
-                point(in_cell(&bookmark_glyph, origin_x), y),
+            let g = mnemonic_cell(laid.mnemonic, origin_x, y, window);
+            let g = g.as_ref().unwrap_or(&bookmark_glyph);
+            let _ = g.paint(
+                point(in_cell(g, origin_x), y),
                 lh,
                 TextAlign::Left,
                 None,
@@ -9791,12 +9847,16 @@ fn paint_tui(
         }
         // The fold cell: `▾` open (on hover), `▸` folded; `↪` on a wrapped
         // line's continuation rows.
+        let mnemonic_glyph;
         let fold_mark = match laid.chevron {
             Some(true) => Some(&folded_glyph),
             Some(false) => Some(&open_glyph),
             // (Not where the row shows its own mark before its text.)
             None if laid.continuation && !laid.wrap_marks.0 => Some(&wrap_glyph),
-            None if bookmark_spot == Some(bookmarks::Spot::Fold) => Some(&bookmark_glyph),
+            None if bookmark_spot == Some(bookmarks::Spot::Fold) => {
+                mnemonic_glyph = mnemonic_cell(laid.mnemonic, fold_x, y, window);
+                Some(mnemonic_glyph.as_ref().unwrap_or(&bookmark_glyph))
+            }
             None => None,
         };
         if let Some(g) = fold_mark {
