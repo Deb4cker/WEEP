@@ -48,9 +48,14 @@ pub fn busy(pid: u32) -> bool {
 /// The process group in the foreground of `pid`'s terminal.
 #[cfg(target_os = "linux")]
 pub fn group(pid: u32) -> Option<u32> {
-    // `pid (comm) state ppid pgrp session tty_nr tpgid ...`, the name with
-    // any character in it.
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    foreground_in(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The foreground process group in a `/proc/<pid>/stat` line: `pid (comm)
+/// state ppid pgrp session tty_nr tpgid ...`, the name with any character
+/// in it; none for a process without a terminal (`-1`).
+#[cfg(any(target_os = "linux", test))]
+fn foreground_in(stat: &str) -> Option<u32> {
     let (_, rest) = stat.rsplit_once(')')?;
     let group: i32 = rest.split_whitespace().nth(5)?.parse().ok()?;
     u32::try_from(group).ok().filter(|g| *g > 0)
@@ -169,5 +174,18 @@ mod tests {
         for name in ["claude", "node", "ssh", ""] {
             assert!(!names_a_shell(name), "{name}");
         }
+    }
+
+    #[test]
+    fn the_foreground_group_of_a_stat_line() {
+        let stat = "839842 (bash) S 837142 839842 839842 34823 993935 4194304 1 0";
+        assert_eq!(foreground_in(stat), Some(993935));
+        // A name may hold spaces and brackets.
+        let odd = "7 (a) b (c) R 1 7 7 34816 7 0";
+        assert_eq!(foreground_in(odd), Some(7));
+        // No terminal, or a line cut short.
+        assert_eq!(foreground_in("9 (cron) S 1 9 9 0 -1 4194560"), None);
+        assert_eq!(foreground_in("9 (cron) S 1"), None);
+        assert_eq!(foreground_in(""), None);
     }
 }

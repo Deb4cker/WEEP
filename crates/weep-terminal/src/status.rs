@@ -128,6 +128,15 @@ impl Scanner {
                 self.place = Place::Escape;
                 continue;
             }
+            // Nor does a string that is not read: only what ends it. (Output
+            // full of links and titles, OSC 8 and 0, is mostly such strings.)
+            if let Place::Skipped(osc) = self.place {
+                let ends = |b: &u8| matches!(*b, 0x1b | 0x18 | 0x1a) || (osc && *b == 0x07);
+                match rest.iter().position(ends) {
+                    Some(at) => rest = &rest[at..],
+                    None => return,
+                }
+            }
             let byte = rest[0];
             rest = &rest[1..];
             self.place = match (self.place, byte) {
@@ -578,6 +587,18 @@ mod tests {
         // Another OSC with these digits is not it.
         assert_eq!(scan(b"\x1b]75010;state=done\x07\x1b]133;B\x07"), []);
         assert_eq!(scan(b"\x1b]9;hello\x07\x1b]133;AB\x07"), []);
+        // A string that is not read is passed over to its end; what
+        // follows is read.
+        let link = "\x1b]8;;file:///a\x07text";
+        assert_eq!(scan(format!("{link}{done}\x07").as_bytes()).len(), 1);
+        assert_eq!(
+            scan(format!("\x1b_a long one\x18{done}\x07").as_bytes()).len(),
+            1
+        );
+        assert_eq!(
+            scan(format!("\x1b]8;;a\x1b\\{done}\x07").as_bytes()).len(),
+            1
+        );
     }
 
     #[test]
