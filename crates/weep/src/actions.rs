@@ -639,6 +639,33 @@ actions!(
         NextBookmark,
         PreviousBookmark,
         BookmarksJumpToTool,
+        // The leftovers (2026-12-24): `weep/bookmarks/toggle-with-mnemonic`
+        // (the chooser), `weep/bookmarks/new-list`, and a mnemonic's toggle
+        // and jump per digit, `weep/bookmarks/toggle-1` … `toggle-0` and
+        // `weep/bookmarks/goto-1` … `goto-0`, each an action of its own so
+        // the keymap can bind it.
+        ToggleBookmarkWithMnemonic,
+        NewBookmarkList,
+        ToggleBookmark1,
+        ToggleBookmark2,
+        ToggleBookmark3,
+        ToggleBookmark4,
+        ToggleBookmark5,
+        ToggleBookmark6,
+        ToggleBookmark7,
+        ToggleBookmark8,
+        ToggleBookmark9,
+        ToggleBookmark0,
+        GotoBookmark1,
+        GotoBookmark2,
+        GotoBookmark3,
+        GotoBookmark4,
+        GotoBookmark5,
+        GotoBookmark6,
+        GotoBookmark7,
+        GotoBookmark8,
+        GotoBookmark9,
+        GotoBookmark0,
     ]
 );
 

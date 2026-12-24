@@ -5844,6 +5844,24 @@ existing metrics and tokens.
 | Its words | "Bookmarks", "Toggle Bookmark in the editor marks the caret's line", "Rename Bookmark", "Delete Bookmark", "Add Bookmark" and "Remove Bookmark" (the gutter's right-click menu), "Description", "Bookmark" (a mark's tooltip without a description) | WEEP's own |
 | The `intellij` preset's chords | F11 toggle, Shift+F11 the tool (macOS F3, Cmd+F3) | IntelliJ's defaults (RustRover's help), free in Fleet's `intellij.json` |
 
+### Bookmarks: mnemonics and lists (WEEP's own, 2026-12-24)
+
+Fleet's inventory was read again for both (`out/actions.txt`, `settings.txt`, `icons.txt`:
+no "bookmark", no "mnemonic"), so the ids are WEEP's and every value an estimate. The
+behaviour is the same live pass's (section 2: the mnemonic's character in the mark's place,
+the chooser's order 1 to 9, 0, A to Z with the taken ones marked, the tool's lists with a
+default one named after the project, "New List" the default name); the IDEs' grid popup and
+their "Create Bookmark List" dialog have no Fleet form and are not copied.
+
+| What | Value | From |
+|---|---|---|
+| A mnemonic's mark (gutter and tool) | WEEP's chip in the bookmark icon's box: a square of `icon_size x 0.875` with corners of `icon_size x 0.1875` filled `icon_yellow`, the character on it in `background_primary`, bold in the tool, `icon_size x 0.6875` high (`bookmarks_tool::MNEMONIC_BOX`, `MNEMONIC_RADIUS`, `MNEMONIC_FONT`); an invalid bookmark's in `icon_secondary` | estimates |
+| The mnemonic chooser | `list_popup`'s Goto-framed list, a row per mnemonic: the character, where it is taken as `name:line` in the secondary colour, and at the right "taken" or "this line"; it opens on the first free one | existing form; the words WEEP's own |
+| A list's row in the tool | a file row's metrics at `search_result_chevron_x`: chevron, expui's `nodes/folder`, the name in semibold, "default" in `list_text_secondary` after the default list's, the count's badge; its files and bookmarks further in by `icon_size + tree_icon_gap` (a file's chevron under its list's icon) | existing metrics |
+| A new list's row | the folder icon and the field, where a list's name would be, after every other row | existing metrics |
+| Their words | "Toggle Bookmark 1" … "Go to Bookmark 1" …, "Toggle Bookmark with Mnemonic...", "New Bookmark List" (the actions); "Bookmark Mnemonic", "taken", "this line" (the chooser); "Add Mnemonic Bookmark..." (the gutter's menu); "New List", "Rename List", "Set as Default List", "Delete List", "Move to List", "default" (the tool); "Delete the list NAME?", "Its N bookmarks are deleted with it.", "Delete", "Cancel" (Fleet's confirm dialog); "3: Bookmark" (a mark's tooltip with a mnemonic) | WEEP's own |
+| The chords | Ctrl+Shift+digit toggles and Ctrl+digit goes, the IDEs' defaults, bound only where Fleet's keymap has nothing on the chord (`docs/weep-ids.md`, "Bookmarks"); Ctrl+F11 (macOS Alt+F3) the chooser in the `intellij` preset | IntelliJ's defaults (the live pass's Find Action list) |
+
 ## A panel's tab row too narrow for its tabs (Linux, `xprobe.py` display 131, scale 2, 2026-12-07)
 
 Fleet 1.48 on the probe fixture (Preview mode), the left panel at its 360 px: Breakpoints,

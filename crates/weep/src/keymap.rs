@@ -651,6 +651,32 @@ action_table! {
     "weep/next-bookmark" => NextBookmark, WORKSPACE;
     "weep/previous-bookmark" => PreviousBookmark, WORKSPACE;
     "weep/bookmarks/jump-to-tool" => BookmarksJumpToTool, WORKSPACE;
+    // The leftovers (2026-12-24): the mnemonic chooser, a list made, and a
+    // digit's toggle and jump each an id (the IDEs' Ctrl+Shift+digit and
+    // Ctrl+digit, bound in `default.json` where Fleet's keymap leaves the
+    // chord free: not Ctrl+Shift+0 and 7, Ctrl+0 and 9).
+    "weep/bookmarks/toggle-with-mnemonic" => ToggleBookmarkWithMnemonic, WORKSPACE;
+    "weep/bookmarks/new-list" => NewBookmarkList, WORKSPACE;
+    "weep/bookmarks/toggle-1" => ToggleBookmark1, EDITOR;
+    "weep/bookmarks/toggle-2" => ToggleBookmark2, EDITOR;
+    "weep/bookmarks/toggle-3" => ToggleBookmark3, EDITOR;
+    "weep/bookmarks/toggle-4" => ToggleBookmark4, EDITOR;
+    "weep/bookmarks/toggle-5" => ToggleBookmark5, EDITOR;
+    "weep/bookmarks/toggle-6" => ToggleBookmark6, EDITOR;
+    "weep/bookmarks/toggle-7" => ToggleBookmark7, EDITOR;
+    "weep/bookmarks/toggle-8" => ToggleBookmark8, EDITOR;
+    "weep/bookmarks/toggle-9" => ToggleBookmark9, EDITOR;
+    "weep/bookmarks/toggle-0" => ToggleBookmark0, EDITOR;
+    "weep/bookmarks/goto-1" => GotoBookmark1, WORKSPACE;
+    "weep/bookmarks/goto-2" => GotoBookmark2, WORKSPACE;
+    "weep/bookmarks/goto-3" => GotoBookmark3, WORKSPACE;
+    "weep/bookmarks/goto-4" => GotoBookmark4, WORKSPACE;
+    "weep/bookmarks/goto-5" => GotoBookmark5, WORKSPACE;
+    "weep/bookmarks/goto-6" => GotoBookmark6, WORKSPACE;
+    "weep/bookmarks/goto-7" => GotoBookmark7, WORKSPACE;
+    "weep/bookmarks/goto-8" => GotoBookmark8, WORKSPACE;
+    "weep/bookmarks/goto-9" => GotoBookmark9, WORKSPACE;
+    "weep/bookmarks/goto-0" => GotoBookmark0, WORKSPACE;
     "editor/next-placeholder" => NextPlaceholder, EDITOR;
     "editor/previous-placeholder" => PreviousPlaceholder, EDITOR;
     "editor/drop-placeholder" => DropPlaceholder, EDITOR;
@@ -991,6 +1017,28 @@ pub fn action_title(id: &str) -> String {
         "weep/next-bookmark" => Some("Next Bookmark"),
         "weep/previous-bookmark" => Some("Previous Bookmark"),
         "weep/bookmarks/jump-to-tool" => Some("Jump to Bookmarks Tool"),
+        "weep/bookmarks/toggle-with-mnemonic" => Some("Toggle Bookmark with Mnemonic..."),
+        "weep/bookmarks/new-list" => Some("New Bookmark List"),
+        "weep/bookmarks/toggle-1" => Some("Toggle Bookmark 1"),
+        "weep/bookmarks/toggle-2" => Some("Toggle Bookmark 2"),
+        "weep/bookmarks/toggle-3" => Some("Toggle Bookmark 3"),
+        "weep/bookmarks/toggle-4" => Some("Toggle Bookmark 4"),
+        "weep/bookmarks/toggle-5" => Some("Toggle Bookmark 5"),
+        "weep/bookmarks/toggle-6" => Some("Toggle Bookmark 6"),
+        "weep/bookmarks/toggle-7" => Some("Toggle Bookmark 7"),
+        "weep/bookmarks/toggle-8" => Some("Toggle Bookmark 8"),
+        "weep/bookmarks/toggle-9" => Some("Toggle Bookmark 9"),
+        "weep/bookmarks/toggle-0" => Some("Toggle Bookmark 0"),
+        "weep/bookmarks/goto-1" => Some("Go to Bookmark 1"),
+        "weep/bookmarks/goto-2" => Some("Go to Bookmark 2"),
+        "weep/bookmarks/goto-3" => Some("Go to Bookmark 3"),
+        "weep/bookmarks/goto-4" => Some("Go to Bookmark 4"),
+        "weep/bookmarks/goto-5" => Some("Go to Bookmark 5"),
+        "weep/bookmarks/goto-6" => Some("Go to Bookmark 6"),
+        "weep/bookmarks/goto-7" => Some("Go to Bookmark 7"),
+        "weep/bookmarks/goto-8" => Some("Go to Bookmark 8"),
+        "weep/bookmarks/goto-9" => Some("Go to Bookmark 9"),
+        "weep/bookmarks/goto-0" => Some("Go to Bookmark 0"),
         "weep/database/jump-to-tool" => Some("Jump to Database Tool"),
         "weep/database/connect" => Some("Connect to Database"),
         "weep/database/disconnect" => Some("Disconnect from Database"),
@@ -1685,7 +1733,9 @@ mod tests {
         // The C# and F# pack's rung 6: IL, decompiled C#, JSON's two and
         // the test jump; F# Interactive's 5, the packages' check and
         // tool, EF Core's 8 (`weep/dotnet/ef/`).
-        assert_eq!(own.len(), 158);
+        // The bookmarks' leftovers: the chooser, the new list, and ten
+        // digits' toggles and jumps.
+        assert_eq!(own.len(), 180);
         assert!(is_editor_action("weep/switch-source-header"));
         for id in &own {
             assert!(action_for(id).is_some(), "{id}");
@@ -1728,13 +1778,14 @@ mod tests {
     /// each platform: the list before M12's two mechanisms became one.
     fn intellij_own_expected() -> Vec<(Platform, String, String)> {
         let mut out = Vec::new();
-        for (platform, ret, recent, toggle, tool) in [
+        for (platform, ret, recent, toggle, tool, chooser) in [
             (
                 Platform::Linux,
                 "ctrl-return",
                 "ctrl-shift-e",
                 "f11",
                 "shift-f11",
+                "ctrl-f11",
             ),
             (
                 Platform::Windows,
@@ -1742,17 +1793,47 @@ mod tests {
                 "ctrl-shift-e",
                 "f11",
                 "shift-f11",
+                "ctrl-f11",
             ),
-            (Platform::Mac, "cmd-return", "cmd-shift-e", "f3", "cmd-f3"),
+            (
+                Platform::Mac,
+                "cmd-return",
+                "cmd-shift-e",
+                "f3",
+                "cmd-f3",
+                "alt-f3",
+            ),
         ] {
+            let mut push = |chord: String, action: String| out.push((platform, chord, action));
+            // Fleet's own keymap's, in a SQL file's editor: every preset.
+            push(ret.to_string(), "weep/database/run".to_string());
+            // The bookmarks' digits, in the bundled keymap where Fleet's
+            // leaves the chord free: not Ctrl+Shift+7 (`comment-line`) and
+            // 0 (`zoom-in`), Ctrl+0 (`reset-zoom`) and 9 (the breakpoint's
+            // toggle, which this part of the preset does not move); on
+            // macOS, whose chords for those are Cmd's, not Ctrl+Shift+1
+            // and 2 (the splits' focus).
+            let (toggles, gotos) = if platform == Platform::Mac {
+                ("34567890", "1234567890")
+            } else {
+                ("12345689", "12345678")
+            };
+            for d in toggles.chars() {
+                push(
+                    format!("ctrl-shift-digit{d}"),
+                    format!("weep/bookmarks/toggle-{d}"),
+                );
+            }
+            for d in gotos.chars() {
+                push(format!("ctrl-digit{d}"), format!("weep/bookmarks/goto-{d}"));
+            }
             for (chord, action) in [
-                // Fleet's own keymap's, in a SQL file's editor: every preset.
-                (ret, "weep/database/run"),
                 (recent, "weep/recent-locations"),
                 (toggle, "weep/toggle-bookmark"),
                 (tool, "weep/bookmarks/jump-to-tool"),
+                (chooser, "weep/bookmarks/toggle-with-mnemonic"),
             ] {
-                out.push((platform, chord.to_string(), action.to_string()));
+                push(chord.to_string(), action.to_string());
             }
         }
         out

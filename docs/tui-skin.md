@@ -902,6 +902,18 @@ Seen on SQLite under `xprobe.py`, 2026-12-06.
   (`input_bg`). The empty state as rows (`■`, "Bookmarks"). The gutter's right-click menu
   (Add or Remove Bookmark) is a boxed menu at the cell, from the first cell or the fold cell
   (the number cells keep the editor's menu).
+- Mnemonics and lists (2026-12-24). A bookmark with a mnemonic: its cell, in the gutter and
+  on its row in the tool, filled `icon_yellow` with the character on it in
+  `background_primary` (an invalid one's cell `text_tertiary`), where `■` would be. The
+  mnemonic chooser is the boxed list of `list_popup` ("Bookmark Mnemonic", the count on the
+  top edge): a row per mnemonic, where it is taken dim after it, `taken` or `this line` at
+  the right. Lists, once there is a second: a row `▾ ≡ name  default  3` per list (`≡` in
+  `icon_secondary`, "default" dim after the default list's, the count dim at the right), its
+  file rows two cells further in and its bookmarks four; a list renamed or made has the
+  field (`input_bg`) where its name is. The menus (a bookmark's with its Move to List
+  submenu, a list's, the gutter's with "Add Mnemonic Bookmark...") are boxed menus, the
+  question before a list with bookmarks goes the boxed confirm dialog. Seen under
+  `xprobe.py` on the Rust fixture, 2026-12-24 (display 361): each of these.
 - Seen under `xprobe.py` on a Rust fixture, 2026-12-07: next and previous bookmark, an invalid
   row, the rename field; the author entry's click (the blame column), the gutter marks' clicks,
   `go-to-sub`, `go-to-super` and the type hierarchy's notification; Goto's commit, run, snapshot
