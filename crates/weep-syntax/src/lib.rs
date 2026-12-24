@@ -474,7 +474,7 @@ pub(crate) const CAPTURES: &[(&str, &str)] = &[
     ("function.static", "identifier.method.static"),
     // The Go pack (`docs/fleet-probe.md`, "Go: the colours of a file"): a
     // struct field's tag, Fleet's own Go key (the text's colour).
-    ("go.tag", "metadata.structTag.key.go"),
+    ("go.tag", go::TAG_KEY),
     // The Java and Kotlin pack (`docs/fleet-probe.md`, "Java and Kotlin:
     // the colours of a file"): an enum's constant where it is declared, in
     // the italics Fleet paints it (its theme's `identifier.field.static`).
@@ -863,7 +863,8 @@ impl Highlighter {
     /// A grammar with embedded languages ([`layers`]) is parsed into its
     /// layers and painted from them, as an editor's document is.
     pub fn highlight(&mut self, language: Language, source: &[u8]) -> Vec<Span> {
-        if !layers::embeds(language).is_empty() {
+        // Go's too: its spans inside a node are laid from the tree.
+        if !layers::embeds(language).is_empty() || language == Language::Go {
             let text = String::from_utf8_lossy(source);
             return match SyntaxTree::parse(language, &text) {
                 Some(tree) => self.highlight_tree(&tree, &*text, 0..text.len()),
@@ -919,6 +920,27 @@ impl Highlighter {
     /// The spans of `tree` (of `source`) over the bytes `range`, cut to it:
     /// what [`Highlighter::highlight`] gives for that text, without parsing.
     pub fn highlight_tree<S: Source + ?Sized>(
+        &self,
+        tree: &SyntaxTree,
+        source: &S,
+        range: Range<usize>,
+    ) -> Vec<Span> {
+        let spans = self.highlight_tree_by_query(tree, source, range.clone());
+        // The Go pack: what Fleet paints inside one node of the grammar's
+        // (a build constraint's word, a struct tag's value), which no
+        // query can name.
+        if tree.language() == Language::Go {
+            return highlight::overlay(spans, go::marks(tree.tree(), source, range));
+        }
+        spans
+    }
+
+    /// [`Highlighter::highlight_tree`] by the queries alone, without the
+    /// spans laid inside a node afterwards: what tree-sitter-highlight's
+    /// own walk gives ([`Highlighter::highlight_reference`]), for the tests
+    /// that hold the two alike.
+    #[doc(hidden)]
+    pub fn highlight_tree_by_query<S: Source + ?Sized>(
         &self,
         tree: &SyntaxTree,
         source: &S,

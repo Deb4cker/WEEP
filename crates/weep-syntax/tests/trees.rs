@@ -529,7 +529,7 @@ const DOTNET_PIECES: &[&str] = &[
 ];
 
 /// The Go pack's: a file of every kind of declaration, and its module files.
-const GO: &str = "package p\n\nimport (\n\t\"fmt\"\n)\n\nconst A = iota\n\ntype S[T any] struct {\n\tX int `json:\"x\"`\n}\n\ntype I interface{ M() }\n\nfunc (s *S[T]) M() {\n\tfor i := range 3 {\n\t\tfmt.Println(i, 'x', `raw\nraw`, 1.5i)\n\t}\n}\n";
+const GO: &str = "//go:build linux\n\npackage p\n\nimport (\n\t\"fmt\"\n)\n\nconst A = iota\n\ntype S[T any] struct {\n\tX int `json:\"x\"`\n}\n\ntype I interface{ M() }\n\nfunc (s *S[T]) M() {\n\tfor i := range 3 {\n\t\tfmt.Println(i, 'x', `raw\nraw`, 1.5i)\n\t}\n}\n";
 const GO_MOD: &str = "module m\n\ngo 1.22\n\nrequire (\n\tx.org/a v1.0.0 // indirect\n)\n\nreplace x.org/b => ../b\n";
 const GO_WORK: &str = "go 1.22\n\nuse (\n\t.\n\t./b\n)\n";
 
@@ -761,6 +761,23 @@ fn a_rope_parses_as_its_string() {
     }
 }
 
+/// Spans with neighbours of one key made one (a cut may fall between two
+/// spans of a key, or inside one).
+fn joined(spans: Vec<Span>) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    for span in spans {
+        match out.last_mut() {
+            Some(last)
+                if last.attribute == span.attribute && last.range.end == span.range.start =>
+            {
+                last.range.end = span.range.end;
+            }
+            _ => out.push(span),
+        }
+    }
+    out
+}
+
 /// tree-sitter-highlight's spans of `text`, cut to `range`.
 fn reference(
     h: &mut Highlighter,
@@ -832,11 +849,33 @@ fn spans_from_the_tree_equal_tree_sitter_highlights() {
             }
             for range in ranges {
                 let want = reference(&mut h, language, &text, range.clone());
-                let got = h.highlight_tree(&tree, text.as_str(), range.clone());
+                let got = h.highlight_tree_by_query(&tree, text.as_str(), range.clone());
                 assert_eq!(
                     got, want,
                     "{language:?} round {round} range {range:?}: {text:?}"
                 );
+                // What is laid inside a node afterwards (Go's build
+                // constraint and struct tags) over a range is the whole
+                // text's, cut to it.
+                if language == Language::Go {
+                    let whole = h.highlight_tree(&tree, text.as_str(), 0..len);
+                    let cut: Vec<Span> = whole
+                        .into_iter()
+                        .filter_map(|s| {
+                            let r = s.range.start.max(range.start)..s.range.end.min(range.end);
+                            (r.start < r.end).then_some(Span {
+                                range: r,
+                                attribute: s.attribute,
+                            })
+                        })
+                        .collect();
+                    let got = h.highlight_tree(&tree, text.as_str(), range.clone());
+                    assert_eq!(
+                        joined(got),
+                        joined(cut),
+                        "{language:?} round {round} range {range:?}: {text:?}"
+                    );
+                }
             }
             // The next text: a random edit, which may break it.
             let start = boundary(&text, rng.below(len + 1));
