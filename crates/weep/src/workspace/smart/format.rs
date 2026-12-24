@@ -27,7 +27,7 @@ use gpui::WeakEntity;
 use std::collections::VecDeque;
 use std::time::Duration;
 use weep_format::{FailureKind, Found, Glob, Lookup, Notices, Outcome, Step};
-use weep_lang::formatters::{Formatter, Mode, Runs, FORMATTERS};
+use weep_lang::formatters::{Formatter, Mode, ModeValue, Runs, FORMATTERS};
 
 /// How long a step may take before the reformat goes on without it
 /// (estimate; Prettier answered in about 130 ms on this machine, Stylelint
@@ -98,11 +98,17 @@ struct RowSettings {
 }
 
 fn row_settings(row: &Formatter, settings: &weep_settings::Settings) -> RowSettings {
-    let mode = settings
-        .str(row.mode_key)
-        .and_then(Mode::parse)
-        .unwrap_or(row.mode_default);
-    let glob = Glob::new(settings.str(row.glob_key).unwrap_or(row.glob_default));
+    // A row's mode is one of Fleet's three, or a boolean key's (a switch).
+    let mode = row.mode_of(match settings.get(row.mode_key) {
+        Some(serde_json::Value::Bool(on)) => Some(ModeValue::Switch(*on)),
+        Some(serde_json::Value::String(s)) => Some(ModeValue::Text(s)),
+        _ => None,
+    });
+    let glob = Glob::new(
+        row.glob_key
+            .and_then(|key| settings.str(key))
+            .unwrap_or(row.glob_default),
+    );
     let specific = row
         .binary_key
         .and_then(|k| settings.str(k))
@@ -675,5 +681,20 @@ mod tests {
         // A value Fleet does not have leaves the default.
         let odd = settings(serde_json::json!({"prettier.mode": "Sometimes"}));
         assert_eq!(row_settings(prettier, &odd).mode, Mode::Auto);
+        // A row whose mode is a boolean key (Fleet's `go.imports`), with no
+        // glob key: the row's glob is its default.
+        let imports = weep_lang::formatters::formatter("goimports").unwrap();
+        assert_eq!(row_settings(imports, &none).mode, Mode::Disabled);
+        let on = settings(serde_json::json!({"go.imports": true}));
+        let s = row_settings(imports, &on);
+        assert_eq!(s.mode, Mode::Enabled);
+        assert!(s
+            .glob
+            .as_ref()
+            .unwrap()
+            .matches(root, Path::new("/w/cmd/a.go")));
+        assert!(!s.glob.unwrap().matches(root, Path::new("/w/go.mod")));
+        let text = settings(serde_json::json!({"go.imports": "Enabled"}));
+        assert_eq!(row_settings(imports, &text).mode, Mode::Disabled);
     }
 }

@@ -245,6 +245,7 @@ const LINTER_MODES: &[(&str, &str)] = &[
 // save" and "glob pattern"; WEEP shows them as text.
 const ON_SAVE: &str = "To run on save, enable Code – Reformat on save";
 const GLOB: &str = "Use a glob pattern, for example: {**/*,*}.{js,ts,jsx,tsx}";
+const GO_PARAMS: &str = "gopls organizes the imports; of goimports' arguments it takes -local";
 const CS_GLOB: &str = "Use a glob pattern, for example: {**/*,*}.cs";
 /// Fleet's dropdown order. "Sync with OS" follows the system's light or
 /// dark appearance (`settings.rs`).
@@ -434,6 +435,21 @@ const ON_REFORMAT: Group = Group {
             "\"\"",
         )
         .enabled_if("weep.csharpier.mode", "\"Enabled\""),
+        // The Go pack: Fleet's `go.imports` and `go.imports.params`, a row
+        // whose mode is a boolean key (a checkbox), shown where a Go file
+        // is. The labels are WEEP's (Fleet's page was not seen with its Go
+        // plugin's rows); the default off is an estimate (`docs/go.md`).
+        check("Organize imports", "go.imports", "false")
+            .describe(ON_SAVE)
+            .under("Go"),
+        item(
+            "goimports arguments",
+            "go.imports.params",
+            Kind::Text,
+            "\"\"",
+        )
+        .describe(GO_PARAMS)
+        .enabled_if("go.imports", "true"),
     ],
 };
 
@@ -450,7 +466,10 @@ pub fn formatting_key(key: &str) -> bool {
 pub fn formatting_row(key: &str) -> Option<&'static str> {
     weep_lang::formatters::FORMATTERS
         .iter()
-        .find(|row| row.mode_key == key || row.glob_key == key || row.binary_key == Some(key))
+        .find(|row| {
+            let has = |k: Option<&str>| k == Some(key);
+            row.mode_key == key || has(row.glob_key) || has(row.binary_key) || has(row.params_key)
+        })
         .map(|row| row.id)
 }
 
@@ -1497,22 +1516,37 @@ mod tests {
         let of = |key: &str| ON_REFORMAT.items.iter().find(|i| i.key == key);
         for row in weep_lang::formatters::FORMATTERS {
             let mode = of(row.mode_key).unwrap();
+            assert_eq!(mode.default, row.mode_default_literal(), "{}", row.id);
+            // A row whose mode is a boolean key is a checkbox.
             assert_eq!(
-                mode.default,
-                format!("\"{}\"", row.mode_default.key()),
-                "{}",
-                row.id
-            );
-            let glob = of(row.glob_key).unwrap();
-            assert_eq!(
-                glob.default,
-                format!("\"{}\"", row.glob_default),
+                row.mode_switch,
+                matches!(mode.kind, Kind::Checkbox),
                 "{}",
                 row.id
             );
             assert_eq!(
                 row.binary_key.is_some(),
                 row.binary_key.and_then(of).is_some()
+            );
+            if let Some(params) = row.params_key {
+                assert_eq!(
+                    of(params).unwrap().enabled,
+                    Some(Enable {
+                        key: row.mode_key,
+                        value: "true",
+                        equal: true
+                    })
+                );
+            }
+            // A tool with no glob key has no glob row.
+            let Some(glob) = row.glob_key.map(|key| of(key).unwrap()) else {
+                continue;
+            };
+            assert_eq!(
+                glob.default,
+                format!("\"{}\"", row.glob_default),
+                "{}",
+                row.id
             );
             // A glob is greyed while its tool's mode is Never.
             assert_eq!(

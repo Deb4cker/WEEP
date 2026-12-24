@@ -95,3 +95,24 @@ environment = "go"
 toolchain = "go"
 program_folders = ["$GOBIN", "$GOPATH/bin", "~/go/bin"]
 install = { line = "go install golang.org/x/tools/gopls@latest", into_folder = { manager = "go", packages = ["golang.org/x/tools/gopls@latest"] } }
+
+# Fleet's `go.imports` ("Enable on the fly files formatting with goimports
+# tool") and `go.imports.params` ("Extra arguments to pass to goimports
+# tool"): gopls runs no goimports, it organises imports itself, as its code
+# action `source.organizeImports` (goimports' own code inside gopls). So the
+# key is an "On reformat" row whose mode is a boolean: on, a reformat (and a
+# save with `editor.formatOnSave`) asks gopls for that action after its
+# formatting. Fleet's default was not seen; off is WEEP's estimate (the text
+# changes beyond gofmt's form only when asked). Of goimports' arguments
+# gopls has `-local` alone, as its setting `local` (`pack.rs`'
+# `server_settings`).
+[[formatter]]
+id = "goimports"
+name = "gopls (imports)"
+mode_key = "go.imports"
+mode_default = "disabled"
+mode_switch = true
+glob_default = "{**/*,*}.go"
+params_key = "go.imports.params"
+params = [{ flag = "-local", setting = "local" }]
+runs = { server = { server = "gopls", kind = "source.organizeImports" } }

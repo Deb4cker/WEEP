@@ -608,6 +608,106 @@ fn one_gopls_serves_every_module_below_the_workspace() {
     assert!(seen_a && seen_b, "a: {seen_a}, b: {seen_b}");
 }
 
+/// A file whose imports want organising: one never used, one missing, and
+/// the module's own package among the standard library's.
+const IMPORTS: &str = "package main
+
+import (
+\t\"example.com/probe/lib\"
+\t\"example.com/probe/other\"
+\t\"fmt\"
+\t\"os\"
+)
+
+func shout(s string) { fmt.Println(strings.ToUpper(s), lib.Name, other.Name) }
+";
+
+const OTHER: &str = "package other\n\n// Name is a name.\nconst Name = \"other\"\n";
+
+const LIB: &str = "package lib\n\n// Name is a name.\nconst Name = \"lib\"\n";
+
+/// Fleet's `go.imports` (`docs/go.md`, "Imports"): the "On reformat" row
+/// `goimports` names gopls' code action, asked for as the app asks a
+/// server's tool (`format_fix_all`: the whole text, `only` its kind, the
+/// automatic trigger); its answer carries the edit. With goimports'
+/// `-local` under `go.imports.params` (the row's `params`, gopls' `local`)
+/// the imports under that prefix come last in a group of their own.
+#[test]
+fn gopls_organizes_imports_as_the_on_reformat_row_asks() {
+    let files = [
+        ("go.mod", GO_MOD),
+        ("main.go", MAIN),
+        ("imports.go", IMPORTS),
+        ("lib/lib.go", LIB),
+        ("other/other.go", OTHER),
+    ];
+    let row = weep_lang::formatters::formatter("goimports").unwrap();
+    let weep_lang::formatters::Runs::Server { server, kind } = row.runs else {
+        panic!("the row runs a server's code action");
+    };
+    assert_eq!(server, "gopls");
+    let organized = |params: &[&str]| -> Option<String> {
+        let fx = fixture(&files)?;
+        let server_row = weep_lang::server(server).unwrap();
+        let mut command = servers::find(server_row, &fx.root, None).ok()?;
+        command.env.extend(fx.scratch_env());
+        let mut config = servers::config(server_row, &serde_json::Map::new());
+        for (setting, value) in row.server_params(params) {
+            config[setting] = value.into();
+        }
+        let mut h = Harness::start_command(&command, &fx.root, config, Vec::new());
+        let uri = fx.uri("imports.go");
+        open(&mut h, &uri, IMPORTS);
+        diagnostics(&mut h, &uri, 90, |d| {
+            d.iter().any(|d| d.message.contains("strings"))
+        });
+        let actions = h.ask::<CodeActionRequest>(
+            30,
+            || CodeActionParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                range: Range::new(Position::new(0, 0), Position::new(9, 0)),
+                context: CodeActionContext {
+                    diagnostics: Vec::new(),
+                    only: Some(vec![lsp_types::CodeActionKind::from(kind.to_string())]),
+                    trigger_kind: Some(lsp_types::CodeActionTriggerKind::AUTOMATIC),
+                },
+                work_done_progress_params: no_progress(),
+                partial_result_params: Default::default(),
+            },
+            |v| v.as_array().is_some_and(|a| !a.is_empty()),
+        );
+        let action = actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == kind)
+            .unwrap_or_else(|| panic!("no {kind} action: {actions}"));
+        // The edit comes with the action (no `codeAction/resolve`), as
+        // versioned document changes of the one file.
+        let changes = action["edit"]["documentChanges"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no edit: {action}"));
+        assert_eq!(changes.len(), 1, "{action}");
+        assert!(changes[0]["textDocument"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("/imports.go"));
+        Some(apply(IMPORTS, &changes[0]["edits"]))
+    };
+    let Some(plain) = organized(&[]) else {
+        eprintln!("skipped: no go or gopls on PATH");
+        return;
+    };
+    // `os` went, `strings` came; goimports' groups: the standard
+    // library's, then the others.
+    let std = "import (\n\t\"fmt\"\n\t\"strings\"\n\n";
+    let both = "\t\"example.com/probe/lib\"\n\t\"example.com/probe/other\"\n)";
+    assert!(plain.contains(&format!("{std}{both}")), "{plain}");
+    let local = organized(&["-local", "example.com/probe/lib"]).unwrap();
+    let apart = "\t\"example.com/probe/other\"\n\n\t\"example.com/probe/lib\"\n)";
+    assert!(local.contains(&format!("{std}{apart}")), "{local}");
+}
+
 fn labels(items: &Value) -> Vec<String> {
     let list = items
         .get("items")

@@ -266,6 +266,35 @@ pub fn program_entries(
     tree.entry_points(text)
 }
 
+/// The lines of a source file's own text that start something, beside
+/// its entry points ([`program_entries`]): each a place with the row it
+/// runs, for the same icons (`workspace/main_icons.rs`). The Go pack: a
+/// `//go:generate` line runs that one directive (`weep_run::go`'s
+/// `generate_row`, a `command` row of `go generate -run`); a `_test.go`
+/// file's are left to the tests' icons, which hold that file's gutter.
+/// Reads the text it is given; starts nothing.
+pub fn line_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::build::Place> {
+    let tool = weep_lang::of_path(path)
+        .and_then(|row| SOURCE_PROGRAMS.iter().find(|(id, _)| *id == row.id))
+        .map(|(_, tool)| *tool);
+    let tests = path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().ends_with("_test.go"));
+    match tool {
+        Some("go") if !tests => weep_run::go::generate_lines(text)
+            .into_iter()
+            .filter_map(|line| {
+                let row = weep_run::go::generate_row(path, root, &line)?;
+                Some(weep_cargo::build::Place {
+                    name: line.word,
+                    launch: weep_cargo::build::Launch { row, debug: false },
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The run icons of a file that is no build tool's manifest but names in
 /// its text what it starts: a .NET project's `launchSettings.json`, its
 /// `Project` profiles (the C# and F# pack's rung 2), while a language
@@ -392,6 +421,30 @@ pub fn server_settings(
     settings: &serde_json::Map<String, serde_json::Value>,
     config: &mut serde_json::Value,
 ) {
+    // Any pack's: a tool of the server's whose arguments the user writes
+    // under a key of Fleet's (`go.imports.params`), those of them that are
+    // the server's settings (`-local` gopls' `local`), unless the server's
+    // own key already says it.
+    for row in weep_lang::formatters::FORMATTERS {
+        let (Some(key), weep_lang::formatters::Runs::Server { server: of, .. }) =
+            (row.params_key, &row.runs)
+        else {
+            continue;
+        };
+        if *of != server.id {
+            continue;
+        }
+        let words: Vec<&str> = match settings.get(key) {
+            Some(serde_json::Value::String(s)) => s.split_whitespace().collect(),
+            Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.as_str()).collect(),
+            _ => Vec::new(),
+        };
+        if let Some(config) = config.as_object_mut() {
+            for (setting, value) in row.server_params(&words) {
+                config.entry(setting).or_insert(value.into());
+            }
+        }
+    }
     const OWN: &str = "weep.jdtls.configuration.updateBuildConfiguration";
     if server.id != "jdtls"
         || settings.get("gradle.autoImportOnSave") != Some(&serde_json::Value::Bool(false))
@@ -1873,7 +1926,60 @@ mod tests {
 
     /// The join: Fleet's `gradle.autoImportOnSave` off reaches JDT LS'
     /// own key, the user's own word for it kept; a build tool's reload
+    /// The Go pack: a `//go:generate` line of a Go file is a place that
+    /// runs that directive alone; a test file's and another language's
+    /// lines are none.
+    #[test]
+    fn a_go_generate_line_is_a_place_of_its_file() {
+        let root = Path::new("/w");
+        let text = "package p\n\n//go:generate stringer -type=Pill\ntype Pill int\n";
+        let places = line_places(Path::new("/w/pills/pill.go"), root, text);
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0].name, 11..24);
+        assert!(!places[0].launch.debug);
+        let row = &places[0].launch.row;
+        assert_eq!(row["type"], "command");
+        assert_eq!(row["workingDir"], "pills");
+        assert_eq!(row["args"][0], "generate");
+        // The gutter's icon: a configuration WEEP runs, never debugs.
+        let icons = crate::run_icons::place_icons(places);
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].1.config.name, "go generate: stringer -type=Pill");
+        assert!(!icons[0].1.debug);
+        assert!(line_places(Path::new("/w/pills/pill_test.go"), root, text).is_empty());
+        assert!(line_places(Path::new("/w/pills/pill.rs"), root, text).is_empty());
+        assert!(line_places(Path::new("/w/pills/pill.c"), root, text).is_empty());
+    }
+
     /// tells JDT LS the build file.
+    /// The Go pack: Fleet's `go.imports.params` names goimports'
+    /// arguments; `-local` is gopls' `local`, the user's own
+    /// `weep.gopls.local` first, and no other server is told.
+    #[test]
+    fn goimports_local_argument_reaches_gopls() {
+        use serde_json::json;
+        use weep_lang::SERVERS;
+        let gopls = SERVERS.iter().find(|s| s.id == "gopls").unwrap();
+        let other = SERVERS.iter().find(|s| s.id == "jdtls").unwrap();
+        let mut settings = serde_json::Map::new();
+        let mut c = json!({});
+        server_settings(gopls, &settings, &mut c);
+        assert_eq!(c, json!({}));
+        settings.insert("go.imports.params".into(), json!("-e -local example.com/x"));
+        server_settings(gopls, &settings, &mut c);
+        assert_eq!(c, json!({"local": "example.com/x"}));
+        settings.insert("go.imports.params".into(), json!(["-local=corp.example"]));
+        let mut c = json!({});
+        server_settings(gopls, &settings, &mut c);
+        assert_eq!(c, json!({"local": "corp.example"}));
+        let mut own = json!({"local": "mine"});
+        server_settings(gopls, &settings, &mut own);
+        assert_eq!(own, json!({"local": "mine"}));
+        let mut j = json!({});
+        server_settings(other, &settings, &mut j);
+        assert_eq!(j, json!({}));
+    }
+
     #[test]
     fn fleets_import_key_and_a_reload_reach_jdtls() {
         use serde_json::json;
