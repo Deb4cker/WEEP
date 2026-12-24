@@ -1001,7 +1001,7 @@ means built; "Rust" means built for Rust alone and to be made common.
 | SDK, interpreter or toolchain chooser | Fleet's `toolchains`, `select-toolchain`, `python.interpreters`, `nodejs.interpreters`, `java.runtimes` | Rust (M10: `weep-toolchain`'s kinds, the selector), Node.js (the web pack, with `nodejs.interpreters`) Python (the Python pack, with `python.interpreters`), the .NET SDK (the C# and F# pack), the Go SDK (the Go pack, with `go.roots`) and the JDK (the Java and Kotlin pack, with `java.runtimes` and Fleet's `choose-jdk`) |
 | Problems for the whole project | A Problems tool beside the per-file widget | Have (M12) |
 | Structure | Fleet's Symbols tool (`show-file-symbols` is the popup) | Have (M12) |
-| Bookmarks | A Bookmarks tool, gutter marks | Have (M12); mnemonics and lists left |
+| Bookmarks | A Bookmarks tool, gutter marks | Have (M12; mnemonics and lists 2026-12-24) |
 | TODO | A TODO tool on Text Search's engine | Have (M12) |
 | Recent locations | Beside `goto/recent-file` | Have (M12) |
 | Local history | The Snapshots tool (WEEP's own design: Fleet's is unreachable) | Have |
@@ -1696,7 +1696,8 @@ typed (the same program, a new subcommand; not narrowed to its call).
   several projects of one build tool only the first keeps its choices.
   Coverage runs one project. Problems: quick fixes on a row, a count on
   the tab. Symbols: no button for the two switches, which last a session.
-  Bookmarks: mnemonics (both IDEs' grid popup has no Fleet form), lists.
+  Bookmarks: mnemonics and lists were left here and built 2026-12-24
+  (below, "Bookmarks: mnemonics and lists").
   TODO: the IDEs' other tabs and filters. Goto: no "more" row past five.
   Recent locations: a deleted row stays in back and forward. A member
   that both implements and is overridden shows one mark.
@@ -1766,6 +1767,65 @@ typed (the same program, a new subcommand; not narrowed to its call).
   restart (`layout.json` has no field for them); in a narrow editor
   region the empty pane's tiles and recent files are cut at the left edge
   (not looked into; thought older than M12).
+- **Bookmarks: mnemonics and lists** (2026-12-24, Linux; `bookmarks.rs`,
+  `bookmarks_tool.rs`, `editor/bookmarks.rs`, `workspace/bookmarks.rs`,
+  `list_popup.rs`' chooser form). Fleet's inventory was read again and has
+  neither, so the ids are WEEP's (`docs/weep-ids.md`); the behaviour is
+  the same live pass's.
+  - **Mnemonics.** A bookmark may carry a digit or a letter. It is unique
+    in its workspace: given to another line it moves there and the
+    bookmark it was on goes; given again on its own line the bookmark
+    goes. The IDEs ask before a taken one moves ("Ask Before Rewriting
+    Mnemonic", on by default); WEEP moves it without asking, the chooser
+    saying where each taken one is. `weep/bookmarks/toggle-<digit>` and
+    `weep/bookmarks/goto-<digit>`, twenty actions so the keymap can bind
+    each: the IDEs' Ctrl+Shift+digit and Ctrl+digit by default where
+    Fleet's keymap has nothing on the chord (not Ctrl+Shift+7 and 0, not
+    Ctrl+0 and 9; on macOS not Ctrl+Shift+1 and 2), the rest unbound in
+    the Keymap tab. `weep/bookmarks/toggle-with-mnemonic` (Ctrl+F11 in the
+    `intellij` preset, and the gutter's menu) opens a chooser in the Goto
+    frame, a row per mnemonic with where it is taken; a typed character
+    gives it at once. The letters are reached through the chooser alone.
+    The mark in the gutter and on the tool's row is WEEP's chip, the
+    character on the bookmark's yellow.
+  - **Lists.** A workspace starts with one list named after its folder,
+    and nothing of lists shows until a second is made
+    (`weep/bookmarks/new-list`, or New List in the tool's menus: a field
+    in a row of its own). Then each list is a foldable row with its count
+    over its files, "default" after the one new bookmarks go to; a list is
+    renamed in place (F2), made the default, deleted (Delete; Fleet's
+    confirm dialog when it holds bookmarks, which go with it; the only
+    list stays), a bookmark moved through its menu's Move to List. A
+    description was already edited in place.
+  - **Kept** in `layout.json`'s `bookmarks`: the M12 array with a row's
+    `mnemonic`, and only with a second list (or the first renamed) an
+    object of `lists` and `marks`. The array is still read (a test holds
+    an old file's text) and still written while there is one list.
+  - **Tested** as plain functions: a mnemonic's uniqueness, move and
+    toggle, one that undo brings back while another took it, the scope of
+    a workspace, the lists' rules, both file forms, the chooser's rows,
+    the tool's rows with and without lists; the bundled keymap's new
+    chords per platform under the `intellij` preset.
+  - **Seen** through `xprobe.py` on the Rust fixture in both skins
+    (`scenes/bookmarks.json`, displays 360 and 361, 17 shots each): no
+    bookmark and nothing new; Ctrl+Shift+1 opening the tool with the chip
+    in the gutter and on the row; the chooser with 1 and 3 taken and B
+    typed; 1 moved to another line by its chord; Ctrl+3; the new list's
+    field, the lists as groups, a bookmark moved to the second list, that
+    list made the default, renamed in place, and deleted after the
+    dialog, the tool then as with one list and `layout.json` an array
+    again. The quiet test's sense: five scenes (`editor`, `gutter`,
+    `panels`, `fold`, `tabs`) played by `quiet.py` on this build and on
+    the main checkout's started the same programs, and 18 of 24 shots are
+    equal to the pixel; the six others differ by a caret's blink, the
+    check's status text and code vision arriving, none by a bookmark.
+  - **Left.** Goto has no bookmarks group (M12 built none, so none was
+    added). No overview mark on the scroll bar (the IDEs have one). Lists
+    cannot be reordered, and a bookmark is moved by its menu, not dragged.
+    The chooser takes no description as the IDEs' popup does (F2 in the
+    tool gives one). A file outside every workspace has its own scope for
+    mnemonics and no lists. macOS and Windows unseen; the macOS chords
+    Ctrl+digit meet Mission Control's where the user has those on.
 
 #### M13 The terminal knows what runs in it (M; built 2026-12-23 on macOS, Linux and Windows unseen)
 
