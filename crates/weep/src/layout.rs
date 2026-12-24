@@ -427,6 +427,7 @@ impl Layout {
             "exceptionBreakpoints",
             "notificationsMuted",
             "sqlConnections",
+            "httpEnvironment",
             "databaseTree",
             "recentLocations",
             "bookmarks",
@@ -489,6 +490,25 @@ impl Layout {
     /// [`Self::save_breakpoints`], beside the other build tools' own.
     pub fn save_build_choices(root: &Path, tool: &str, value: Value) {
         Self::edit_entry(root, |entry| set_tool_build_choices(entry, tool, value));
+    }
+
+    /// The HTTP client: the environment the workspace's request files run
+    /// with (`workspace/http.rs`), its name alone; none for "No Environment".
+    pub fn load_http_environment(root: &Path) -> Option<String> {
+        Self::read_all()
+            .get(&root.display().to_string())
+            .and_then(|e| e.get("httpEnvironment"))
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+    }
+
+    pub fn save_http_environment(root: &Path, name: Option<&str>) {
+        Self::save_key(
+            root,
+            "httpEnvironment",
+            name.map_or(Value::Null, |n| Value::String(n.to_string())),
+        );
     }
 
     /// M10: "Mute All Notifications" as the workspace was left with it
@@ -846,8 +866,11 @@ mod tests {
             "exceptionBreakpoints": exceptions_to_json(&exceptions()),
             "buildChoices": {"all": false, "enabled": ["serde"]},
             "notificationsMuted": true,
+            "httpEnvironment": "dev",
         });
         let entry = Layout::fresh().entry_json(Some(&previous));
+        // The HTTP client's chosen environment is kept too.
+        assert_eq!(entry.get("httpEnvironment"), Some(&json!("dev")));
         // M9: the build tool's choices are kept as they are.
         assert_eq!(entry.get("buildChoices"), previous.get("buildChoices"));
         // M10: so is the notifications' mute.

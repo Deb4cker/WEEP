@@ -405,6 +405,12 @@ impl RunConfig {
                 display = Some(shown);
                 (program, args)
             }
+            // The HTTP client: a request file's request, through the launcher.
+            kind if crate::http::is_row(kind) => {
+                let (program, args, shown) = crate::http::row_command(self, root, &x)?;
+                display = Some(shown);
+                (program, args)
+            }
             "" => {
                 return Err(format!("'{}' has no type", self.name));
             }

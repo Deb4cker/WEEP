@@ -537,6 +537,26 @@ Rung 4 (the debugger, lane `go-debug`): no action and no setting. Names of WEEP'
 | `adapters/dlv` | folder in WEEP's config folder | Where the install link's `go install github.com/go-delve/delve/cmd/dlv@latest` puts `dlv` (`GOBIN`) |
 | `__debug_bin` | file name | The program Delve builds for a `debug` or `test` launch, named by WEEP in the session's own folder (beside the socket), removed with it |
 
+## The HTTP client (`docs/http.md`)
+
+Fleet 1.48 has nothing for request files (no plugin, action, key, run.json type, file type or
+text-attribute key: `docs/http.md`, "Sources"), so every name is WEEP's own. The file names
+`http-client.env.json` and `http-client.private.env.json` are the format's.
+
+| Id | Kind | What |
+|---|---|---|
+| `http` | bundled pack id | The pack, "HTTP Client" in the Plugins tab, `packs/http`; `weep.packs.disabled` takes it out whole |
+| `http` | language row id, grammar name | `.http` and `.rest` files (VS Code's id for them), named "HTTP"; the grammar is WEEP's own, `crates/tree-sitter-http-request` |
+| `weep.http` | run.json type | A request of a request file: `file` (relative to the root), `request` (a request's name, or `#3` for the third; without it every request of the file in order), `environmentName` (one of the file's environments; without it the workspace's chosen one; `environment` is Fleet's field for a row's variables). Run by WEEP itself as its launcher; never debugged |
+| `--weep-http` | WEEP's own command line flag | WEEP as the launcher a `weep.http` row starts (`weep_http::launcher`): `--root`, `--file`, `--request`, `--environment`, and from the user's settings alone `--no-follow`, `--timeout`, `--outside-files`, `--system-environment` |
+| `WEEP_HTTP_LAUNCHER` | environment variable | Another program as the launcher (the tests' and probes' way), as `WEEP_CMAKE_LAUNCHER` |
+| `weep/http/select-environment` | action, no chord; workspace | Fleet's selector with the active request file's environments, "No Environment" first; also a click on the status bar's environment item. Offered where a request file is |
+| `httpEnvironment` | key in `layout.json` | The workspace's chosen environment, its name alone |
+| `weep.http.followRedirects` | setting, `true` | Whether a request follows a 3xx answer (a request's `@no-redirect` turns it off for itself) |
+| `weep.http.timeout` | setting, seconds, unset = 60 | The wait for the connection and for the answer; a request's `@timeout` and `@connection-timeout` go over it |
+| `weep.http.filesOutsideWorkspace` | setting, `false`; the user's own settings alone | Whether a request's `< file` body may be a file outside the workspace |
+| `weep.http.systemEnvironment` | setting, `false`; the user's own settings alone | Whether `{{$env.NAME}}` in a request reads this machine's environment variables |
+
 ## The Java and Kotlin pack (`docs/java.md`)
 
 Rungs 0 and 1 add no action. Fleet's `java.runtimes`, `gradle.*`, `maven.*`, the action

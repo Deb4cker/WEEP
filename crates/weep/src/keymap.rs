@@ -575,6 +575,9 @@ action_table! {
     // The Java and Kotlin pack: Fleet's own id, unbound in Fleet's keymaps;
     // offered where a Java or Kotlin file is (`pack::LANGUAGE_ACTIONS`).
     "choose-jdk" => ChooseJdk, WORKSPACE;
+    // The HTTP client, WEEP's own (Fleet has none): offered where a request
+    // file is (`pack::LANGUAGE_ACTIONS`).
+    "weep/http/select-environment" => SelectHttpEnvironment, WORKSPACE;
     // The databases pack, step 6: the data grid's own (`data_grid.rs`,
     // which binds their default chords in its context) and a CSV file's
     // table (`workspace/tables.rs`), WEEP's own: Fleet has no grid.
@@ -900,6 +903,8 @@ pub fn action_title(id: &str) -> String {
         "debug/reload-changed-classes" => Some("Reload Changed Classes"),
         // Fleet's status item's words for it (observed, `docs/java.md`).
         "choose-jdk" => Some("Select JDK"),
+        // WEEP's own words (estimate).
+        "weep/http/select-environment" => Some("Select HTTP Environment"),
         "debug/quick-evaluate-expression" => Some("Quick Evaluate Expression"),
         "debug/jump-to-tool" => Some("Jump to Debug Tool"),
         "debug/new-tool" => Some("New Debug Tool"),
@@ -1685,7 +1690,8 @@ mod tests {
         // The C# and F# pack's rung 6: IL, decompiled C#, JSON's two and
         // the test jump; F# Interactive's 5, the packages' check and
         // tool, EF Core's 8 (`weep/dotnet/ef/`).
-        assert_eq!(own.len(), 158);
+        // The HTTP client's `weep/http/select-environment`.
+        assert_eq!(own.len(), 159);
         assert!(is_editor_action("weep/switch-source-header"));
         for id in &own {
             assert!(action_for(id).is_some(), "{id}");

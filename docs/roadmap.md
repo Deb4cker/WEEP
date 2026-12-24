@@ -1009,7 +1009,7 @@ means built; "Rust" means built for Rust alone and to be made common.
 | Refactor This | The editor menu's Refactor rows, from the server's code actions | Have, as far as each server goes |
 | Database tools and the data grid | None | Missing (its own milestone) |
 | Services (running things, Docker, databases, servers in one tree) | Fleet's `docker/*` ids; nothing built | Missing |
-| The HTTP client | None | Missing |
+| The HTTP client | None; WEEP's own `weep.http` run type, a request file's run icons, the run tool's tab (`docs/http.md`) | Have (2026-12-24): requests, environments, the response as text; no scripts, cookies or history |
 | The IntelliJ keymap | Fleet's `intellij` preset | Have; WEEP's own actions take IntelliJ's default chords in that preset |
 
 Left out of the common layer for good: Settings Sync, remote development,
@@ -2281,7 +2281,11 @@ Rust, databases and the web first, then C#, Python, Go and Java.
      candidates only; macOS and Windows not run.
 
 **Services** (L: Docker under Fleet's `docker/*` ids, an HTTP client) goes
-beside the web pack, where it is used most. C and C++ (CLion), PHP and Ruby
+beside the web pack, where it is used most. The HTTP client is built
+(`lane/http-client`, 2026-12-24, `docs/http.md`: the crate `weep-http`, the
+pack `http`, a `weep.http` row per request run by WEEP as its own launcher
+into a run tab; response handler scripts, cookies and history are out);
+Docker is not. C and C++ (CLion), PHP and Ruby
 are not in the order; PHP and Ruby wait for an install to probe.
 
 **C and C++, rungs 0 to 5** (rungs 0, 1 and 4 a contribution, pull

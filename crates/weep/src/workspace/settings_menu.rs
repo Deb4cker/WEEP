@@ -44,6 +44,9 @@ use gpui::AnyElement;
 pub(super) enum Selects {
     Keymap,
     Theme,
+    /// The HTTP client's environment (`workspace/http.rs`): no setting,
+    /// the workspace's own choice.
+    HttpEnvironment,
 }
 
 impl Selects {
@@ -51,6 +54,7 @@ impl Selects {
         match self {
             Selects::Keymap => "keymap",
             Selects::Theme => "theme",
+            Selects::HttpEnvironment => "",
         }
     }
 }
@@ -214,7 +218,7 @@ impl Workspace {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn open_selector(
+    pub(super) fn open_selector(
         &mut self,
         selects: Selects,
         title: &str,
@@ -245,7 +249,11 @@ impl Workspace {
                     }
                     return;
                 }
+                SelectorEvent::Choose(key) if selects == Selects::HttpEnvironment => {
+                    this.http_environment_chosen(key, cx)
+                }
                 SelectorEvent::Choose(key) => write(key, cx),
+                SelectorEvent::Action if selects == Selects::HttpEnvironment => {}
                 SelectorEvent::Action => {
                     let window = this.window;
                     cx.defer(move |cx| {

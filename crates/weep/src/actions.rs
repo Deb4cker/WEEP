@@ -496,6 +496,9 @@ actions!(todo, [TodoJumpToTool, TodoRefresh]);
 // The Java and Kotlin pack: Fleet's `choose-jdk`, the same selector for
 // the JDK kind whatever file is active.
 actions!(toolchain, [SelectToolchain, ChooseJdk]);
+// The HTTP client (`docs/http.md`), WEEP's own: the environment a request
+// file's requests run with, answered in `workspace/http.rs`.
+actions!(http, [SelectHttpEnvironment]);
 
 // M10, the history lane (`workspace/snapshots.rs`): Fleet's ids for its
 // Snapshots tool (`fleet.plugins.localHistory.frontend`'s

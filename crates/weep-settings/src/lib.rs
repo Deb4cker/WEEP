@@ -395,6 +395,37 @@ impl Settings {
         self.bool("weep.nuget.registryLookups").unwrap_or(false)
     }
 
+    // The HTTP client (`docs/http.md`). Read from the user's own settings
+    // alone: a workspace's file never widens what a request may reach.
+
+    /// `weep.http.followRedirects`: whether a request follows a 3xx answer
+    /// (a request's own `@no-redirect` turns it off for that request). On.
+    pub fn weep_http_follow_redirects(&self) -> bool {
+        self.bool("weep.http.followRedirects").unwrap_or(true)
+    }
+
+    /// `weep.http.timeout`: seconds to wait for a connection and for the
+    /// answer; the client's own 60 where unset or not a positive number.
+    pub fn weep_http_timeout(&self) -> Option<u64> {
+        self.get("weep.http.timeout")
+            .and_then(Value::as_f64)
+            .filter(|n| *n >= 1.0)
+            .map(|n| n as u64)
+    }
+
+    /// `weep.http.filesOutsideWorkspace`: whether a request's `< file` body
+    /// may be a file outside the workspace. Off.
+    pub fn weep_http_files_outside_workspace(&self) -> bool {
+        self.bool("weep.http.filesOutsideWorkspace")
+            .unwrap_or(false)
+    }
+
+    /// `weep.http.systemEnvironment`: whether `{{$env.NAME}}` in a request
+    /// reads this machine's environment variables. Off.
+    pub fn weep_http_system_environment(&self) -> bool {
+        self.bool("weep.http.systemEnvironment").unwrap_or(false)
+    }
+
     // Packs (`docs/plugins.md`, step 1). Read from the user's own settings
     // alone: `weep_pack::Selection::from_user` is handed `Settings::load`'s,
     // never one with a workspace's keys over it.
@@ -1773,6 +1804,26 @@ mod tests {
         assert!(web.weep_npm_registry_lookups());
         // The Python pack's: off by default.
         assert!(!s.weep_pypi_registry_lookups());
+        // The HTTP client's keys and their defaults.
+        assert!(s.weep_http_follow_redirects());
+        assert_eq!(s.weep_http_timeout(), None);
+        assert!(!s.weep_http_files_outside_workspace());
+        assert!(!s.weep_http_system_environment());
+        let http = Settings::parse(
+            r#"{"weep.http.followRedirects": false, "weep.http.timeout": 5,
+                "weep.http.filesOutsideWorkspace": true, "weep.http.systemEnvironment": true}"#,
+        )
+        .unwrap();
+        assert!(!http.weep_http_follow_redirects());
+        assert_eq!(http.weep_http_timeout(), Some(5));
+        assert!(http.weep_http_files_outside_workspace());
+        assert!(http.weep_http_system_environment());
+        assert_eq!(
+            Settings::parse(r#"{"weep.http.timeout": 0}"#)
+                .unwrap()
+                .weep_http_timeout(),
+            None
+        );
         assert!(Settings::parse(r#"{"weep.pypi.registryLookups": true}"#)
             .unwrap()
             .weep_pypi_registry_lookups());

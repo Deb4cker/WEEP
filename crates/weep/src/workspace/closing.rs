@@ -694,7 +694,11 @@ impl Workspace {
     /// the banner's Overwrite or a save of the file itself. Every one is
     /// tried and each failure shown; false when any of them still has
     /// unsaved edits.
-    fn save_documents(&mut self, documents: &[EntityId], cx: &mut Context<Self>) -> bool {
+    pub(super) fn save_documents(
+        &mut self,
+        documents: &[EntityId],
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut saved = true;
         for id in documents {
             let editor = self.editor_of(*id, cx).filter(|e| e.read(cx).is_dirty(cx));

@@ -950,6 +950,27 @@ pub const SECTIONS: &[Section] = &[
                         "false",
                         "On: the coordinates you list in pom.xml, a Gradle build script or libs.versions.toml are sent to Maven Central (repo.maven.apache.org) to show their versions, unless the build names another repository or the version is a SNAPSHOT. Off: WEEP sends nothing",
                     ),
+                    // The HTTP client, WEEP's own rows (`docs/http.md`),
+                    // shown where a request file is.
+                    described(
+                        "Follow redirects in HTTP requests",
+                        "weep.http.followRedirects",
+                        "true",
+                        "A request file's request goes on to the address a 3xx answer names. A request's own @no-redirect turns it off for that request",
+                    ),
+                    item("HTTP request timeout (seconds)", "weep.http.timeout", Kind::Number, "60.0"),
+                    described(
+                        "HTTP request bodies from outside the workspace",
+                        "weep.http.filesOutsideWorkspace",
+                        "false",
+                        "On: a request's < file body may be any file you can read. Off: only a file inside the workspace",
+                    ),
+                    described(
+                        "This machine's environment in HTTP requests",
+                        "weep.http.systemEnvironment",
+                        "false",
+                        "On: {{$env.NAME}} in a request file is replaced by your environment variable NAME and sent. Off: such a request is not sent",
+                    ),
                 ],
             },
             Group {
