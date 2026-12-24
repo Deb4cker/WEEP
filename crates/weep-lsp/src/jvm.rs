@@ -88,7 +88,10 @@ impl Fixture {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let cache = base.join("cache");
+        // WEEP's cache with a space in its path, as under a Windows user
+        // name with one: the guard's registry option is then a quoted
+        // word of `JAVA_TOOL_OPTIONS`, which every JVM below must read.
+        let cache = base.join("weep cache");
         Fixture { dir, root, cache }
     }
 
@@ -467,7 +470,11 @@ fn jdtls_imports_a_gradle_project_offline() {
     // Daemons outlive their client: this one is stopped.
     let home = fx.home();
     let stopped = std::process::Command::new(servers::find_on_path("gradle").unwrap())
-        .arg(weep_toolchain::jvm::registry_option(&fx.daemons()).unwrap())
+        // An argument here, not a word of the variable: no quotes.
+        .arg(format!(
+            "-Dorg.gradle.daemon.registry.base={}",
+            fx.daemons().display()
+        ))
         .arg("--stop")
         .env("GRADLE_USER_HOME", home.join(".gradle"))
         .env(
