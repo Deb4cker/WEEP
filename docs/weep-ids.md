@@ -643,7 +643,7 @@ action and no setting of WEEP's own. Names of WEEP's own:
 
 | Id | Kind | What |
 |---|---|---|
-| `gradle-daemons/` in WEEP's cache folder | file location | Where the Gradle daemons a guarded JVM server starts are listed (`-Dorg.gradle.daemon.registry.base=<it>` beside the hosts-file option in the `jvm` environment's `JAVA_TOOL_OPTIONS`), so that a user's Gradle run never reuses one; Gradle writes it, with the daemons' logs |
+| `gradle-daemons/` in WEEP's cache folder | file location | Where the Gradle daemons a guarded JVM server starts are listed (`-Dorg.gradle.daemon.registry.base=<it>` beside the hosts-file option in the `jvm` environment's `JAVA_TOOL_OPTIONS`, quoted as the JVM reads it where the path holds white space or a quote), so that a user's Gradle run never reuses one; Gradle writes it, with the daemons' logs |
 | `javac` | Problems source | The findings of a `java <file>.java` step (`java-source-run`): `weep_run::jvm::JAVAC_LINES`, beside the build tools' `gradle` and `maven` |
 
 ## Markdown's source in the editor (lane md, `docs/fleet-probe.md`, "Markdown's source: colours and folds")

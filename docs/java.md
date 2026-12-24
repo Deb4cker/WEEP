@@ -779,8 +779,8 @@ nothing; what the user clicks runs as the user's shell would.**
   (`set_daemon_registry`): the servers' daemons are listed there, the user's in the Gradle
   user home, and neither finds the other's (tried both ways: two daemons, the user's without
   the option; `weep-lsp`'s live import test finds `registry.bin` in the cache and no
-  `daemon` folder in the Gradle home). The option is left out when the cache's path holds
-  white space or a quote (`JAVA_TOOL_OPTIONS` is split at spaces; "Left").
+  `daemon` folder in the Gradle home). A cache path with white space or a quote in it is
+  written quoted, as the JVM reads `JAVA_TOOL_OPTIONS` ("The leftovers, 2026-12-24").
 - **Which program** a click starts is one rule too (`weep_run::jvm::program`, "The join"),
   said where it passes over a wrapper not downloaded, and "Download the wrapper's Gradle"
   (or Maven's) is a click of its own ("For the owner", 39).
@@ -1880,62 +1880,132 @@ reports and left as they are for the owner ("For the owner", 9):
 Nothing was added to them or deleted from them by the join, and nothing read. The owner had all
 three removed later that day ("For the owner", 9).
 
+### The leftovers, 2026-12-24
+
+The lane `jvm-left` took the list below as it stood on 2026-12-22 and closed what could be
+closed well. The owner's 49 points were not reopened.
+
+**Built.**
+
+- **The daemons' registry with white space in the cache's path**
+  (`weep_toolchain::jvm::registry_option`, `quoted`). HotSpot reads quotes in
+  `JAVA_TOOL_OPTIONS`: a run between `"` or between `'` is one word, the quotes dropped, and
+  runs join. So the option is one word on every system now, each run of its text in double
+  quotes and a `"` of the path in single ones. An `@argfile` there is no way: the JVM says
+  "Unrecognized option: @file" and does not start (`-XX:VMOptionsFile=` would do, and is
+  not needed). Tried on OpenJDK 8u514, 11.0.33, 17.0.21, 21.0.13 and 25.0.5 by hand; the
+  test `a_real_jvm_reads_a_registry_folder_with_white_space` runs the JDK on `PATH` with
+  folders named `a b`, `o'brien`, `say "x"` and `it's "a  b"`, the hosts file and a user's
+  own option beside it, and checks that an `@file` is refused. `weep-lsp`'s live Gradle
+  import now keeps its cache in a folder `weep cache`. OpenJ9 was not run (Semeru's binary
+  did not start on this machine).
+- **Maven test debugging's port** (`weep_dap::jvm`: `forked_debug_options`,
+  `forked_debug_port`, `free_port`; the app's `debug_jvm.rs`, `maven_debug`). A row's own
+  `-Dmaven.surefire.debug=<options>` (or `-Dmaven.failsafe.debug=`) stands and its
+  `address=` is the port waited on; one that names no port is refused in words. A row with
+  none gets WEEP's own `-Dmaven.surefire.debug=-agentlib:jdwp=…,address=localhost:<port>`
+  with a free port asked of the system, so two sessions run side by side and a busy 5005
+  no longer matters. Failsafe's switch is used when the row's goals run integration tests
+  alone (`failsafe:integration-test`, or a phase from `integration-test` on with `-Dit.test=`
+  and no `-Dtest=`). A Gradle row is as before (`--debug-jvm`, its "Listening" line).
+- **Stop ends what the session started** (`debugger.rs`, `StopEnds` and `stop_ends`, no
+  language named): a session that started a process that runs on beside it (a `Prelude`
+  whose line or port gave the attach: a Gradle or Maven build, .NET's test host) ends that
+  process, with all it started, on Stop. A session with no such process is as before: an
+  attach from `weep.jvm-attach`, `weep.go-attach` or the attach popup only detaches.
+- **The build tool's tab is named for the projects found** (`pack::titled_build_tools`,
+  a plain function; `workspace/cargo.rs` asks it for the tab's, the chooser's and the
+  actions' titles): the tools one of whose manifests was found, in the table's order; all
+  of the tools present while none is found yet, as before. A Gradle project is "Gradle"
+  whatever else its report folder holds; Cargo's and npm's cases are tested beside it.
+- **The Kotlin server's failed Gradle import is said once**, from its `window/logMessage`
+  ("Could not install Gradle distribution from '<address>'."), through the `kotlin-lsp`
+  row's `logged` entry in `packs/jvm/languages.toml`: a warning card, kept whole, naming
+  the address and the ways out (the Gradle tool's "Download the wrapper's Gradle",
+  `weep.jvm.network`). `weep_lsp::servers::logged` now reads a message of several lines
+  line by line (the server's message is a stack trace with the line inside it); a row's
+  said line that is no restore offer is a card of its own (`smart/projects.rs`; the .NET
+  restore link moved behind `workspace/dotnet.rs`' `offer_restore`).
+- **A lone file's `javac` line is a link**: the `java` row's `output_links` reads
+  `<file>.java:<line>`, and the run tab opens it against the step's folder.
+
+**Tested.** OpenJDK 21.0.13, Gradle 8.14.4, Maven 3.9.12 with Surefire 3.2.5, JDT LS 1.58.0,
+java-debug 0.53.2, kotlin-lsp 271.4960.0, all offline, every JVM's home a scratch folder.
+The real Surefire test (`the_real_surefire_waits_for_its_debugger_on_the_port_it_is_given`)
+holds 5005 itself, gives the fork a free port, finds it listening after the tests' banner,
+speaks JDWP's handshake to it and lets it run: one test passes, exit 0. `weep-lsp`'s four
+live JVM tests pass with the spaced cache. Plain functions: the quoting, the ports, Maven's
+switch per row, `stop_ends`, the title, the Kotlin line (the message recorded from the live
+server), the link's form. `tools/windows/cross.sh check --workspace --all-targets` passes once the C compiler is given
+MinGW's pthreads headers (`CFLAGS_x86_64_pc_windows_gnu=-I<pthreads>/include`); as the script
+stands, `aws-lc-sys` does not build on this machine (`sched.h` not found), this pass apart.
+
+**Seen** (headless, the debug build; fleet unless said):
+
+- The wrapper rule: a Gradle project whose wrapper asks for 8.7, not downloaded. The tab is
+  "Gradle" in both skins; the note under the tree reads "gradle from PATH; this project's
+  wrapper asks for Gradle 8.7, not yet downloaded" (cut at the tool's width in tui); the root
+  row's menu holds "Download the wrapper's Gradle" in both skins, and it starts
+  `gradlew --version` in a run tab; a run from the tree says the line with "(the build
+  tool's “Download the wrapper's Gradle” downloads it)" first in its tab, both skins.
+- Maven: a test debugged from the gutter's menu stopped at its breakpoint; the fork waited
+  on `localhost:46581`, nothing on 5005. Stop ended `mvn` and the fork; the tab shows the
+  failed mark. Gradle the same: Stop ended the client and the test worker, the daemon
+  stayed idle as Gradle's daemons do.
+- `java Bad.java` from the run icon, tui: "Bad.java:3" underlined in the tab.
+- The Kotlin card in the Notifications popup, whole, with Gradle's address in it.
+- A cache path with a space (`xp space/…/gradle-daemons`): JDT LS and the daemon it
+  started both carry the quoted option, and `gradle-daemons/8.14.4/registry.bin` is there.
+
+**Not seen or not run**: the Kotlin card and the debug stops in the tui skin; the link in the
+fleet skin; Failsafe live (the plugin is not in the offline repository: its switch is tested
+as a plain function alone); .NET's test host ended by Stop (no offline NuGet here: the rule
+is the common one, tested with a plain process); `weep.jvm-attach` after the change (its
+session has no process of its own, by `stop_ends`' test); Windows and macOS.
+
 ### Left
 
 For the pack as it stands. The lanes' own lists ("Left" in each rung's section) still hold
-where the join did not change them.
+where the join and the leftovers' pass did not change them.
 
 - **Windows and macOS**: nothing run there (`docs/platform-checks.md`, "Java and Kotlin").
 - **Kotlin**: no debugger (decision; "Rung 4"). **The Kotlin server on a Gradle project
-  without a wrapper** downloads a Gradle distribution of its own choosing
-  (`gradle-9.9.1-bin.zip`), which the guard stops: the import fails and the user gets syntax
-  help alone, with nothing said (the bolt's card still reads "Smart Mode is on"). With a
-  wrapper whose distribution is downloaded it works (seen). The server has no setting WEEP
-  knows of for a Gradle home; a notice from its log line, or `weep.jvm.network`, are the
-  ways out. It also writes `~/.java/.userPrefs/jetbrains` and its index (some 300 MB a
-  project) into the user's cache folder, and looks for an update of itself a minute after
-  its start (stopped by the guard).
+  without a downloaded wrapper** still gives syntax help alone (it wants a Gradle
+  distribution of its own choosing, which the guard stops), now said once with the ways
+  out. The card says to restart WEEP: nothing imports again while it runs. The server also
+  writes `~/.java/.userPrefs/jetbrains` and its index (some 300 MB a project) into the
+  user's cache folder, and looks for an update of itself a minute after its start (stopped
+  by the guard).
 - **One project's failed import fails them all**: in a folder holding a Gradle project and a
   Maven one, the Maven import failing (offline with a plugin missing from `~/.m2`) left
   every Java file of both "a non-project file", said only as JDT LS' problems in `pom.xml`.
   JDT LS' own behaviour; WEEP says nothing more.
-- **The build tool's tab names every build tool of the languages present**, not of the
-  projects found: "Gradle and Maven" for a Gradle project, and "npm, Gradle and Maven"
-  once Gradle's HTML test report (`build/reports`, with `.js` files) is in a workspace that
-  ignores no `build/` (the common title's rule, as "Cargo and npm").
-- **The daemons' registry is left out where WEEP's cache path holds white space**
-  (`JAVA_TOOL_OPTIONS` has no quoting): there a user's Gradle run can meet a guarded daemon
-  and resolve no host. A Windows user name with a space is the usual case. A way out: the
-  option in an `@argfile` named in `JAVA_TOOL_OPTIONS`; not built.
-- **The wrapper rule's cost** ("For the owner", 39, decided 2026-12-22): `PATH`'s Gradle
-  for a project whose wrapper is not downloaded, now said in the run tab, the Tests tool,
-  a debug session's build, Coverage and the tree, with "Download the wrapper's Gradle" (and
-  Maven's) on the tree's root row. `PATH`'s own version is not said (WEEP does not run
-  `gradle --version` to learn it). The said line and the action were tested as plain
-  functions only, not seen on screen.
-- **Maven test debugging takes port 5005** (Surefire's default): one such session at a time,
-  and a port in use before the run means no attach. A row's own
-  `-Dmaven.surefire.debug=<options>` with another port is not read. Failsafe's
-  `-Dmaven.failsafe.debug` is not offered.
-- **Stop on a Gradle or Maven debug session detaches** (an attach's rule: the program runs
-  on): the build goes on, runs the test to its end and says BUILD SUCCESS in the run tab;
-  nothing of it is left afterwards (seen with Maven). A user may expect Stop to end the
-  build: the session would have to end its own process too. Not changed here.
-- **A debugged test does not fill the Tests tool** (its run is the session's run tab).
+- **The wrapper rule's cost** ("For the owner", 39): `PATH`'s own version is not said (WEEP
+  does not run `gradle --version` to learn it).
+- **Maven test debugging attaches to the first fork**: in a reactor of several modules a
+  later module's fork waits on the same port with no one to attach (Stop ends the build).
+  Failsafe's switch was not run live.
+- **A debugged test does not fill the Tests tool** (its run is the session's run tab). Not
+  small: the tool owns the process it reads, so it would need a run fed from outside, the
+  init script (Gradle) or the XML reports at the end (Maven) on the debug line, and a rule
+  for Rerun and Stop over a process that is the session's.
+- **Rerun failed keeps the count of the first run** ("9 tests" with the passed rows kept):
+  the count is of the rows the common tree keeps, for every language; a rule for the tree,
+  not for this pack.
+- **A debug session's run tab** opens no relative link (its step has no folder of its own).
 - **The run tab cuts a long command line** at its width (the init script's path hides a
   Gradle line's task); the full line is in the row. Notification cards can cover the Debug
   tool's buttons until dismissed. An ended session stays in Processes. Common code, noted by
   the passes, not changed here.
-- **Rerun failed keeps the count of the first run** ("9 tests" with the passed rows kept):
-  the common tree's rule.
-- **A lone file's `javac` line in the run tab is no link** (it is relative; the finding in
-  Problems opens it).
 - Reloaded Gradle tasks are per window: a new window reads the scripts' plugins again until
   its own Reload.
 - **Not built**: the JDT LS install on a click (decision 9); the Maven effective model;
   Fleet's "Show Gradle / Maven project auto-import widget"
   (a row in Settings; this pack does nothing with it); rung 6 (candidates in "Rungs").
-- **Not run**: the real Maven Central.
+- **Not run**: the real Maven Central; OpenJ9's reading of a quoted `JAVA_TOOL_OPTIONS`.
+- **For the owner, from the leftovers' pass**: Stop's rule is common, so a .NET test's
+  `dotnet test` is ended at Stop too (before, when its session was dropped); the Failsafe rule above; the card's "Then
+  restart WEEP"; the tab named for every tool present while no project is found.
 
 ### For the owner
 
@@ -1966,15 +2036,17 @@ property `weep.jacoco.xml`, the row names `(class failed)` and `All tests in <pr
 folders `maven-central/` and `gradle/`, the init script's tasks `weepTasks` and `weepResolve`;
 Fleet's `maven.home` and `maven.user.settings` read. The join: Fleet's `choose-jdk` bound and
 `gradle.autoImportOnSave` read; the cache folder `gradle-daemons/`; the Problems source
-`javac`. For the tests: `WEEP_TEST_JDK`, `WEEP_TEST_JVM_DEPS`, `WEEP_TEST_KOTLIN_PLUGIN`,
+`javac`. The leftovers: nothing new under `weep.`; the `java` row's `output_links` and the
+`kotlin-lsp` row's `logged` (fields the table had). For the tests: `WEEP_TEST_JDK`, `WEEP_TEST_JVM_DEPS`, `WEEP_TEST_KOTLIN_PLUGIN`,
 `WEEP_TEST_GRADLE_USER_HOME`, `WEEP_TEST_MAVEN_REPO`, `WEEP_TEST_JAVA_DEBUG_JAR`,
 `WEEP_MAVEN_ONLINE`.
 
 ## Left
 
 "The join", "Left", is the list for the pack as it stands; each rung's section keeps its own.
-In short: rung 6; Kotlin's debugger; Windows and macOS; the Kotlin server on a Gradle project
-without a wrapper; the owner's 49 points ("For the owner"). From the probe: Maven in IDEA
+In short: rung 6; Kotlin's debugger; Windows and macOS; the Kotlin server's import on a Gradle
+project without a downloaded wrapper (said, not mended); a debugged test in the Tests tool;
+the owner's 49 points ("For the owner"). From the probe: Maven in IDEA
 (the probe's gap) and vscode-java-test were not looked at.
 
 ## Out, and why
