@@ -282,14 +282,27 @@ fn covered_row(candidates: &[RunConfig]) -> Option<&RunConfig> {
 /// Where a coverage run starts: the covered row's `workingDir` when it
 /// names a folder inside the project (its arguments are that folder's, as
 /// its own run's are: a Go row's `./...` in a module below a `go.work`),
-/// else the project's root.
-pub(super) fn coverage_folder(candidates: &[RunConfig], root: &Path, project: &Path) -> PathBuf {
-    covered_row(candidates)
-        .and_then(|row| row.working_dir.as_deref())
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| root.join(weep_run::config::expand_variables(dir, root, None)))
-        .filter(|dir| dir.starts_with(project) && dir.is_dir())
-        .unwrap_or_else(|| project.to_path_buf())
+/// else the project's root. With no row to cover (a run of everything),
+/// `part`: the active file's part of a project of several
+/// (`Project::part_of`, a workspace's member), so one part that does not
+/// build does not fail the run of another; else the project's root.
+pub(super) fn coverage_folder(
+    candidates: &[RunConfig],
+    root: &Path,
+    project: &Path,
+    part: Option<PathBuf>,
+) -> PathBuf {
+    let inside = |dir: &PathBuf| dir.starts_with(project) && dir.is_dir();
+    match covered_row(candidates) {
+        Some(row) => row
+            .working_dir
+            .as_deref()
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| root.join(weep_run::config::expand_variables(dir, root, None)))
+            .filter(inside),
+        None => part.filter(inside),
+    }
+    .unwrap_or_else(|| project.to_path_buf())
 }
 
 /// A project's label where several are shown: its folder in the workspace,
@@ -833,12 +846,20 @@ impl Workspace {
     /// else of the first project that measures coverage, with that
     /// project's root and where it builds; with no project read, the first
     /// build tool of a language present that measures it, at the
-    /// workspace's root.
+    /// workspace's root. Last, the active file's part of that project
+    /// (`Project::part_of`), for [`coverage_folder`].
+    #[allow(clippy::type_complexity)]
     fn coverage_target(
         &self,
         anchor: Option<PathBuf>,
         cx: &App,
-    ) -> Option<(Arc<BuildTool>, Coverer, PathBuf, Option<PathBuf>)> {
+    ) -> Option<(
+        Arc<BuildTool>,
+        Coverer,
+        PathBuf,
+        Option<PathBuf>,
+        Option<PathBuf>,
+    )> {
         let covering: Vec<(&Shown, Arc<BuildTool>, Coverer)> = self
             .cargo
             .model
@@ -860,6 +881,7 @@ impl Workspace {
                 *coverer,
                 project.root().to_path_buf(),
                 project.output_dir(),
+                active().and_then(|file| project.part_of(&file)),
             ));
         }
         let tool = self
@@ -868,7 +890,7 @@ impl Workspace {
             .into_iter()
             .find(|t| t.coverage.is_some())?;
         let coverer = tool.coverage?;
-        Some((tool, coverer, self.root.clone(), None))
+        Some((tool, coverer, self.root.clone(), None, None))
     }
 
     /// `weep/coverage/run`: the tests under coverage, its result into the
@@ -889,11 +911,11 @@ impl Workspace {
             .chain(self.run_icons.last_run.clone())
             .collect();
         let anchor = coverage_anchor(&candidates, &self.root);
-        let Some((tool, coverer, project, output)) = self.coverage_target(anchor, cx) else {
+        let Some((tool, coverer, project, output, part)) = self.coverage_target(anchor, cx) else {
             self.set_coverage_status(CoverageStatus::Failed(NO_BUILD_TOOL), cx);
             return;
         };
-        let root = coverage_folder(&candidates, &self.root, &project);
+        let root = coverage_folder(&candidates, &self.root, &project, part);
         let (what, args) = coverage_args(&tool.id, &coverer, &candidates);
         self.cargo.coverage_running = true;
         self.set_coverage_status(CoverageStatus::Running(what.clone()), cx);
@@ -1254,15 +1276,40 @@ mod tests {
         let row = |value: Value| serde_json::from_value::<RunConfig>(value).unwrap();
         let go_test = row(json!({"name": "t", "type": "go-test", "workingDir": "geo"}));
         assert_eq!(
-            coverage_folder(std::slice::from_ref(&go_test), root, root),
+            coverage_folder(std::slice::from_ref(&go_test), root, root, None),
             root.join("geo")
         );
         // Outside the project, or a folder that is not there: the project.
         let elsewhere = root.join("other");
-        assert_eq!(coverage_folder(&[go_test], root, &elsewhere), elsewhere);
+        assert_eq!(
+            coverage_folder(std::slice::from_ref(&go_test), root, &elsewhere, None),
+            elsewhere
+        );
         let gone = row(json!({"name": "t", "type": "go-test", "workingDir": "nope"}));
-        assert_eq!(coverage_folder(&[gone], root, root), root);
-        assert_eq!(coverage_folder(&[], root, root), root);
+        assert_eq!(coverage_folder(&[gone], root, root, None), root);
+        assert_eq!(coverage_folder(&[], root, root, None), root);
+        // No row to cover: the active file's part of the project (a
+        // workspace's member), where it is a folder inside the project; a
+        // row that is covered says where itself, whatever file is active.
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        let part = Some(root.join("app"));
+        assert_eq!(
+            coverage_folder(&[], root, root, part.clone()),
+            root.join("app")
+        );
+        assert_eq!(
+            coverage_folder(std::slice::from_ref(&go_test), root, root, part.clone()),
+            root.join("geo")
+        );
+        let bare = row(json!({"name": "t", "type": "go-test"}));
+        assert_eq!(coverage_folder(&[bare], root, root, part.clone()), root);
+        let run = row(json!({"name": "r", "type": "go", "workingDir": "geo"}));
+        assert_eq!(coverage_folder(&[run], root, root, part), root.join("app"));
+        assert_eq!(
+            coverage_folder(&[], root, root, Some(root.join("gone"))),
+            root
+        );
+        assert_eq!(coverage_folder(&[], root, root, Some(elsewhere)), root);
     }
 
     #[test]
