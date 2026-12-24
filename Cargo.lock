@@ -6816,6 +6816,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tree-sitter-http-request"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "tree-sitter-java"
 version = "0.23.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7798,6 +7806,7 @@ dependencies = [
  "weep-gomod",
  "weep-gradle",
  "weep-history",
+ "weep-http",
  "weep-keymap",
  "weep-lang",
  "weep-lsp",
@@ -7983,6 +7992,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "weep-http"
+version = "0.8.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "weep-keymap"
 version = "0.8.0"
 dependencies = [
@@ -8145,6 +8165,7 @@ dependencies = [
  "tempfile",
  "weep-cargo",
  "weep-cmake",
+ "weep-http",
  "weep-toolchain",
 ]
 
@@ -8193,6 +8214,7 @@ dependencies = [
  "tree-sitter-groovy",
  "tree-sitter-highlight",
  "tree-sitter-html",
+ "tree-sitter-http-request",
  "tree-sitter-java",
  "tree-sitter-javascript",
  "tree-sitter-jig",

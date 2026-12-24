@@ -49,6 +49,8 @@ tree-sitter-java.workspace = true
 tree-sitter-kotlin-ng.workspace = true
 tree-sitter-groovy.workspace = true
 tree-sitter-properties.workspace = true
+# The HTTP client pack's grammar (WEEP's own).
+tree-sitter-http-request.workspace = true
 ropey.workspace = true
 
 [dev-dependencies]

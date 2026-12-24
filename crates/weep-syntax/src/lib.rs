@@ -22,6 +22,7 @@ mod go;
 mod gotests;
 pub mod grammars;
 mod highlight;
+mod http;
 pub mod indent;
 mod jvm;
 mod jvm_tests;
@@ -108,6 +109,9 @@ pub enum Language {
     Kotlin,
     Groovy,
     Properties,
+    /// The HTTP client's request files (`.http`, `.rest`; `docs/http.md`), on
+    /// WEEP's own grammar: a host, its bodies and scripts layers ([`layers`]).
+    Http,
     /// Markdown's inline grammar (tree-sitter-md's second): emphasis, links,
     /// code spans and inline HTML inside a paragraph or a heading. Never a
     /// file's own grammar: a layer of a Markdown file per `inline` node
@@ -120,7 +124,7 @@ pub enum Language {
 }
 
 /// How many grammars WEEP ships ([`Language::all`]).
-pub(crate) const LANGUAGES: usize = 32;
+pub(crate) const LANGUAGES: usize = 33;
 
 impl Language {
     /// The grammar a file is parsed with: its language's in the language
@@ -206,6 +210,7 @@ impl Language {
             Language::Kotlin => "kotlin",
             Language::Groovy => "groovy",
             Language::Properties => "properties",
+            Language::Http => "http",
             Language::MarkdownInline => "markdown_inline",
             Language::Pack(grammar) => grammar.name(),
         }
@@ -326,6 +331,12 @@ impl Language {
     /// language (Java 25's `import module java.base;` reads as an error),
     /// Kotlin's and Groovy's are younger still, and the servers say what
     /// is wrong (`docs/java.md`, "Rung 0: text").
+    ///
+    /// A request file's are not: its grammar is WEEP's own, for colours,
+    /// folds and the list of requests, and reads a request still being
+    /// typed; what is wrong with a request is said when it is sent. Its
+    /// bodies' layers say none either (`{{variables}}` in JSON), its
+    /// scripts' JavaScript does.
     pub fn reports_syntax_errors(self) -> bool {
         !matches!(
             self,
@@ -350,6 +361,7 @@ impl Language {
                 | Language::Kotlin
                 | Language::Groovy
                 | Language::Properties
+                | Language::Http
         )
     }
 
@@ -386,6 +398,7 @@ impl Language {
             Language::Kotlin,
             Language::Groovy,
             Language::Properties,
+            Language::Http,
             Language::MarkdownInline,
         ]
     }
@@ -824,6 +837,13 @@ fn compile(language: Language) -> Option<Compiled> {
             "",
             "",
         ),
+        Language::Http => HighlightConfiguration::new(
+            tree_sitter_http_request::LANGUAGE.into(),
+            "http",
+            tree_sitter_http_request::HIGHLIGHTS_QUERY,
+            injections(language),
+            "",
+        ),
         Language::Pack(_) => return None,
     };
     match config {
@@ -978,7 +998,8 @@ fn injections(language: Language) -> &'static str {
         | Language::Astro
         | Language::Razor
         | Language::Markdown
-        | Language::MarkdownInline => layers::embeds(language),
+        | Language::MarkdownInline
+        | Language::Http => layers::embeds(language),
         Language::Json
         | Language::C
         | Language::Cpp

@@ -1,0 +1,587 @@
+//! The client against a local HTTP server on 127.0.0.1: a request sent as
+//! written, redirects, the time limit, a cancel, a cut body, and the
+//! launcher's run with environments. No outside host is asked.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use weep_http::env::Variables;
+use weep_http::{parse, resolve, send, Body, Call, Options, Outcome, Pick, Settings, Source};
+
+struct Server {
+    base: String,
+    port: u16,
+    asked: Arc<AtomicUsize>,
+    /// The last request as it came: head and body.
+    last: Arc<Mutex<String>>,
+}
+
+fn reply(stream: &mut std::net::TcpStream, status: &str, headers: &str, body: &[u8]) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(body);
+}
+
+impl Server {
+    fn start() -> Server {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let base = format!("http://127.0.0.1:{port}");
+        let asked = Arc::new(AtomicUsize::new(0));
+        let last: Arc<Mutex<String>> = Arc::default();
+        let (a, l) = (asked.clone(), last.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let (a, l) = (a.clone(), l.clone());
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !buf.ends_with(b"\r\n\r\n") {
+                        match stream.read(&mut byte) {
+                            Ok(1) => buf.push(byte[0]),
+                            _ => return,
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf).to_string();
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    let mut body = vec![0u8; length];
+                    if stream.read_exact(&mut body).is_err() {
+                        return;
+                    }
+                    a.fetch_add(1, Ordering::SeqCst);
+                    let whole = format!("{head}{}", String::from_utf8_lossy(&body));
+                    *l.lock().unwrap() = whole.clone();
+                    let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let path = path.split('?').next().unwrap_or("/");
+                    match path {
+                        "/json" => reply(
+                            &mut stream,
+                            "200 OK",
+                            "Content-Type: application/json\r\nX-Served: yes\r\n",
+                            b"{\"ok\":true,\"list\":[1,2]}",
+                        ),
+                        "/echo" => reply(
+                            &mut stream,
+                            "200 OK",
+                            "Content-Type: text/plain; charset=utf-8\r\n",
+                            whole.as_bytes(),
+                        ),
+                        "/redirect" => reply(&mut stream, "302 Found", "Location: /json\r\n", b""),
+                        "/loop" => reply(&mut stream, "302 Found", "Location: /loop\r\n", b""),
+                        "/latin1" => reply(
+                            &mut stream,
+                            "200 OK",
+                            "Content-Type: text/plain; charset=iso-8859-1\r\n",
+                            b"caf\xe9",
+                        ),
+                        "/binary" => reply(
+                            &mut stream,
+                            "200 OK",
+                            "Content-Type: application/octet-stream\r\n",
+                            &[0, 159, 146, 150],
+                        ),
+                        "/big" => reply(
+                            &mut stream,
+                            "200 OK",
+                            "Content-Type: text/plain\r\n",
+                            &vec![b'a'; 300_000],
+                        ),
+                        "/teapot" => reply(&mut stream, "418 I'm a teapot", "", b"short and stout"),
+                        "/hang" => std::thread::sleep(Duration::from_secs(30)),
+                        _ => reply(&mut stream, "404 Not Found", "", b""),
+                    }
+                });
+            }
+        });
+        Server {
+            base,
+            port,
+            asked,
+            last,
+        }
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+
+    fn last(&self) -> String {
+        self.last.lock().unwrap().clone()
+    }
+}
+
+fn wait(mut call: weep_http::send::Call) -> Outcome {
+    let started = Instant::now();
+    loop {
+        if let Some(outcome) = call.poll() {
+            // Handed out once.
+            assert!(call.poll().is_none());
+            return outcome;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "no outcome");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn run(text: &str, environment: Option<&Variables>, settings: Settings) -> Outcome {
+    let file = parse(text);
+    let root = Path::new("/nowhere");
+    let path = root.join("a.http");
+    let source = Source {
+        file: &file,
+        path: &path,
+        root,
+        environment,
+        options: Options::default(),
+    };
+    let resolved = resolve(&file.requests[0], &source).expect("resolved");
+    wait(send(resolved, settings))
+}
+
+fn response(outcome: Outcome) -> weep_http::Response {
+    match outcome {
+        Outcome::Response(response) => *response,
+        other => panic!("no response: {other:?}"),
+    }
+}
+
+#[test]
+fn a_request_is_sent_as_written_and_answered() {
+    let server = Server::start();
+    let r = response(run(
+        &format!("GET {}/json?a=1\nAccept: application/json\n", server.base),
+        None,
+        Settings::default(),
+    ));
+    assert_eq!((r.status, r.reason.as_str()), (200, "OK"));
+    assert_eq!(r.version, "HTTP/1.1");
+    assert!(r
+        .headers
+        .contains(&("x-served".to_string(), "yes".to_string())));
+    assert_eq!(
+        r.body,
+        Body::Text {
+            text: "{\"ok\":true,\"list\":[1,2]}".into(),
+            json: true
+        }
+    );
+    assert_eq!(r.size, 24);
+    assert!(!r.truncated && r.redirects.is_empty());
+    let shown = weep_http::show::shown(&r);
+    assert!(shown.starts_with("HTTP/1.1 200 OK\n"), "{shown}");
+    assert!(
+        shown.contains("{\n  \"ok\": true,\n  \"list\": [\n    1,\n    2\n  ]\n}\n"),
+        "{shown}"
+    );
+    assert!(shown.ends_with(", 24 bytes\n"), "{shown}");
+    let last = server.last();
+    assert!(last.starts_with("GET /json?a=1 HTTP/1.1\r\n"), "{last}");
+    assert!(last.to_lowercase().contains("accept: application/json\r\n"));
+    assert!(last.to_lowercase().contains("user-agent: weep/"), "{last}");
+    // No body, no length; and nothing of a cookie.
+    assert!(!last.to_lowercase().contains("content-length"), "{last}");
+    assert!(!last.to_lowercase().contains("cookie"));
+    assert_eq!(server.asked(), 1);
+}
+
+#[test]
+fn a_body_goes_with_any_method_and_the_requests_own_headers() {
+    let server = Server::start();
+    for method in ["POST", "PUT", "PATCH", "DELETE", "GET", "PURGE"] {
+        // A method outside the format's list is read as part of the
+        // address, so only the known ones are tried by name.
+        if method == "PURGE" {
+            continue;
+        }
+        let r = response(run(
+            &format!(
+                "{method} {}/echo\nContent-Type: application/json\nUser-Agent: mine/1\nX-A: b c\n\n{{\"n\": 1}}\n",
+                server.base
+            ),
+            None,
+            Settings::default(),
+        ));
+        assert_eq!(r.status, 200);
+        let Body::Text { text, json: false } = r.body else {
+            panic!("text")
+        };
+        let lower = text.to_lowercase();
+        assert!(
+            text.starts_with(&format!("{method} /echo HTTP/1.1\r\n")),
+            "{text}"
+        );
+        assert!(lower.contains("user-agent: mine/1\r\n"), "{text}");
+        assert!(lower.contains("x-a: b c\r\n"), "{text}");
+        assert!(lower.contains("content-length: 8\r\n"), "{text}");
+        assert!(text.ends_with("\r\n\r\n{\"n\": 1}"), "{text}");
+    }
+}
+
+#[test]
+fn redirects_are_followed_unless_the_request_or_the_settings_say_no() {
+    let server = Server::start();
+    let r = response(run(
+        &format!("GET {}/redirect\n", server.base),
+        None,
+        Settings::default(),
+    ));
+    assert_eq!(r.status, 200);
+    assert_eq!(r.redirects, [format!("{}/redirect", server.base)]);
+    assert!(weep_http::show::shown(&r).starts_with("Redirected from http://127.0.0.1:"));
+
+    let r = response(run(
+        &format!("# @no-redirect\nGET {}/redirect\n", server.base),
+        None,
+        Settings::default(),
+    ));
+    assert_eq!((r.status, r.reason.as_str()), (302, "Found"));
+    assert!(r
+        .headers
+        .contains(&("location".to_string(), "/json".to_string())));
+    assert_eq!(r.body, Body::Empty);
+
+    let off = Settings {
+        follow_redirects: false,
+        ..Settings::default()
+    };
+    let r = response(run(&format!("GET {}/redirect\n", server.base), None, off));
+    assert_eq!(r.status, 302);
+
+    let outcome = run(
+        &format!("GET {}/loop\n", server.base),
+        None,
+        Settings::default(),
+    );
+    assert_eq!(outcome, Outcome::Failed("More than 10 redirects".into()));
+}
+
+#[test]
+fn bodies_by_charset_binary_by_size_and_a_cut_at_the_limit() {
+    let server = Server::start();
+    let get = |path: &str, settings: Settings| {
+        response(run(&format!("GET {}{path}\n", server.base), None, settings))
+    };
+    assert_eq!(
+        get("/latin1", Settings::default()).body,
+        Body::Text {
+            text: "café".into(),
+            json: false
+        }
+    );
+    let binary = get("/binary", Settings::default());
+    assert_eq!(binary.body, Body::Binary { len: 4 });
+    assert!(weep_http::show::shown(&binary).contains("(a binary body of 4 bytes, not shown)"));
+    let teapot = get("/teapot", Settings::default());
+    assert_eq!(
+        (teapot.status, teapot.reason.as_str()),
+        (418, "I'm a teapot")
+    );
+    assert!(matches!(teapot.body, Body::Text { ref text, .. } if text == "short and stout"));
+    let small = Settings {
+        max_body: 100_000,
+        ..Settings::default()
+    };
+    let big = get("/big", small);
+    assert!(big.truncated);
+    assert_eq!(big.size, 100_000);
+    let whole = get("/big", Settings::default());
+    assert!(!whole.truncated);
+    assert_eq!(whole.size, 300_000);
+}
+
+#[test]
+fn a_server_that_never_answers_ends_at_the_time_limit_or_a_cancel() {
+    let server = Server::start();
+    let short = Settings {
+        timeout: Duration::from_millis(300),
+        ..Settings::default()
+    };
+    let started = Instant::now();
+    let outcome = run(&format!("GET {}/hang\n", server.base), None, short);
+    assert_eq!(
+        outcome,
+        Outcome::Failed("No answer within the time limit".into())
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+
+    // The request's own tag goes over the settings.
+    let started = Instant::now();
+    let outcome = run(
+        &format!("# @timeout 300 ms\nGET {}/hang\n", server.base),
+        None,
+        Settings::default(),
+    );
+    assert_eq!(
+        outcome,
+        Outcome::Failed("No answer within the time limit".into())
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+
+    // A cancel answers at once.
+    let file = parse(&format!("GET {}/hang\n", server.base));
+    let root = Path::new("/nowhere");
+    let path = root.join("a.http");
+    let source = Source {
+        file: &file,
+        path: &path,
+        root,
+        environment: None,
+        options: Options::default(),
+    };
+    let mut call = send(
+        resolve(&file.requests[0], &source).unwrap(),
+        Settings::default(),
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(call.poll().is_none());
+    let started = Instant::now();
+    call.cancel();
+    assert_eq!(call.poll(), Some(Outcome::Cancelled));
+    assert!(call.poll().is_none());
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn a_failures_words_never_carry_what_the_private_file_gave() {
+    // A port nothing listens on.
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let mut env = Variables::default();
+    env.insert("token", serde_json::json!("s3cret-token"), true);
+    let outcome = run(
+        &format!("GET http://127.0.0.1:{port}/a?t={{{{token}}}}\nX-Bad\u{1}: {{{{token}}}}\n"),
+        Some(&env),
+        Settings::default(),
+    );
+    let Outcome::Failed(why) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(!why.contains("s3cret"), "{why}");
+    let outcome = run(
+        &format!("GET http://127.0.0.1:{port}/a?t={{{{token}}}}\n"),
+        Some(&env),
+        Settings::default(),
+    );
+    let Outcome::Failed(why) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(!why.contains("s3cret"), "{why}");
+    assert!(!why.is_empty());
+}
+
+fn workspace(server: &Server) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().join("w");
+    std::fs::create_dir(root).unwrap();
+    std::fs::write(dir.path().join("outside.txt"), "not the workspace's").unwrap();
+    std::fs::write(
+        root.join("http-client.env.json"),
+        format!(
+            r#"{{"dev": {{"base": "{}"}}, "other": {{"base": "http://127.0.0.1:1"}}}}"#,
+            server.base
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("http-client.private.env.json"),
+        r#"{"dev": {"token": "s3cret-token"}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("body.json"), r#"{"from": "file"}"#).unwrap();
+    std::fs::write(
+        root.join("api.http"),
+        "\
+### login
+POST {{base}}/echo?t={{token}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+< ./body.json
+
+> {% client.global.set(\"t\", 1) %}
+
+### list
+GET {{base}}/json
+
+### missing
+GET {{base}}/{{nothing}}
+
+### outside
+POST {{base}}/echo
+
+< ../outside.txt
+",
+    )
+    .unwrap();
+    dir
+}
+
+fn launch(call: &Call) -> (i32, String) {
+    let mut out = Vec::new();
+    let code = weep_http::launcher::run(call, &mut out);
+    (code, String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn the_launcher_runs_a_request_with_its_environment() {
+    let server = Server::start();
+    let dir = workspace(&server);
+    let root = &dir.path().join("w");
+    let call = |request: Option<&str>, environment: Option<&str>| Call {
+        root: root.to_path_buf(),
+        file: root.join("api.http"),
+        request: request.map(Pick::parse),
+        environment: environment.map(str::to_string),
+        ..Call::default()
+    };
+
+    let (code, out) = launch(&call(Some("login"), Some("dev")));
+    assert_eq!(code, 0, "{out}");
+    // The request as written, with why the script was not run.
+    assert!(
+        out.starts_with(
+            "POST {{base}}/echo?t={{token}}\nLine 8: a response handler script is not run"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("\nHTTP/1.1 200 OK\n"), "{out}");
+    // The server saw the values and the file's body.
+    let last = server.last();
+    assert!(
+        last.starts_with("POST /echo?t=s3cret-token HTTP/1.1\r\n"),
+        "{last}"
+    );
+    assert!(last
+        .to_lowercase()
+        .contains("authorization: bearer s3cret-token\r\n"));
+    assert!(last.ends_with("{\"from\": \"file\"}"), "{last}");
+
+    // By place; a JSON body laid out.
+    let (code, out) = launch(&call(Some("#2"), Some("dev")));
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.starts_with("GET {{base}}/json\n\nHTTP/1.1 200 OK\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n{\n  \"ok\": true,"), "{out}");
+
+    // What is refused is said and not sent.
+    let before = server.asked();
+    let (code, out) = launch(&call(Some("missing"), Some("dev")));
+    assert_eq!(code, 1);
+    assert!(out.contains("Not sent: no value for {{nothing}}."), "{out}");
+    let (code, out) = launch(&call(Some("outside"), Some("dev")));
+    assert_eq!(code, 1);
+    assert!(out.contains("is outside the workspace"), "{out}");
+    let (code, out) = launch(&call(Some("list"), None));
+    assert_eq!(code, 1);
+    assert!(out.contains("Not sent: no value for {{base}}."), "{out}");
+    let (code, out) = launch(&call(Some("list"), Some("prod")));
+    assert_eq!(code, 2);
+    assert!(
+        out.contains("no environment \"prod\". The file's environments: dev, other."),
+        "{out}"
+    );
+    let (code, out) = launch(&call(Some("#9"), Some("dev")));
+    assert_eq!(code, 2);
+    assert!(out.contains("no request #9"), "{out}");
+    assert_eq!(server.asked(), before);
+
+    // A failure names no value of the private file.
+    std::fs::write(
+        root.join("http-client.private.env.json"),
+        r#"{"other": {"token": "s3cret-token"}}"#,
+    )
+    .unwrap();
+    let (code, out) = launch(&call(Some("login"), Some("other")));
+    assert_eq!(code, 1);
+    assert!(out.contains("No response: "), "{out}");
+    assert!(!out.contains("s3cret"), "{out}");
+}
+
+#[test]
+fn the_launcher_runs_every_request_of_a_file_in_order() {
+    let server = Server::start();
+    let dir = workspace(&server);
+    let root = &dir.path().join("w");
+    let before = server.asked();
+    let (code, out) = launch(&Call {
+        root: root.to_path_buf(),
+        file: root.join("api.http"),
+        environment: Some("dev".into()),
+        ..Call::default()
+    });
+    // Two answered, two refused.
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(server.asked(), before + 2);
+    let order: Vec<usize> = [
+        "### login\n",
+        "### list\n",
+        "### missing\n",
+        "### outside\n",
+    ]
+    .iter()
+    .map(|h| out.find(h).unwrap_or_else(|| panic!("{h} in {out}")))
+    .collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]));
+}
+
+#[test]
+fn the_launcher_as_a_program_answers_only_to_its_flag() {
+    let server = Server::start();
+    let dir = workspace(&server);
+    let root = &dir.path().join("w");
+    let program = env!("CARGO_BIN_EXE_weep-http-launcher");
+    let call = Call {
+        root: root.to_path_buf(),
+        file: root.join("api.http"),
+        request: Some(Pick::parse("list")),
+        environment: Some("dev".into()),
+        timeout: Some(20),
+        ..Call::default()
+    };
+    let out = std::process::Command::new(program)
+        .args(call.to_args())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("HTTP/1.1 200 OK"), "{text}");
+    // The command line carries names alone.
+    assert!(!call.to_args().join(" ").contains("s3cret"));
+    assert!(!call.display().contains("s3cret"));
+    assert_eq!(
+        server.port,
+        server
+            .base
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse::<u16>()
+            .unwrap()
+    );
+
+    assert_eq!(weep_http::launcher::main(&["--other".into()]), None);
+    assert_eq!(weep_http::launcher::main(&[]), None);
+    let bad = std::process::Command::new(program)
+        .args(["--weep-http", "--root"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+}
