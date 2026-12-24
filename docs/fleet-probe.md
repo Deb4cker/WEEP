@@ -7957,6 +7957,17 @@ not run.
 | Send to Python REPL | the menu's row and the Actions title; no chord | `keymap.rs`, `workspace/repl.rs` |
 | Titles of WEEP's own | "Interrupt Python REPL", "Restart Python REPL" | `keymap.rs` |
 
+2026-12-24 (`py-left`), estimates of WEEP's own as the rest: no size or colour constant was
+added.
+
+| What | Value | Where, and why |
+|---|---|---|
+| The completion list's form, Fleet skin | the editor's completion popup's row height, radius, ground, border and chosen row's colour (`completion_row`, `popup_radius`, `popup.background`'s tokens), anchored over the field's band at the code's column | `repl_tool.rs`; one form for one thing, nothing measured anew |
+| The same, tui skin | rows of cells over the rule, two cells in, on the island's ground with `background.secondary` under each name and the list's focused colour under the chosen one | `repl_tool.rs` |
+| Rows shown | 8, the rest scrolled to by Up and Down | `weep_repl::complete::ROWS` |
+| Names asked for at most | 500 | `weep_console.py` |
+| History kept | 1000 entries read, the file cut back past 2000 lines, an entry of at most 16 KiB | `weep-repl/src/history.rs` (`LIMIT`, `ENTRY_MAX`) |
+
 ## C# and F#: rung 6, Rider's own (WEEP's own, the `dotnet6b` lane, 2026-12-22)
 
 The C# and F# pack's rung 6 (`docs/csharp.md`, "Rung 6: F# Interactive, EF, packages, the fix's

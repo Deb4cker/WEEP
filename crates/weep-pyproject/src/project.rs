@@ -426,13 +426,28 @@ fn tool_table<'a>(table: &'a Table, path: &[&str]) -> Option<&'a Table> {
 }
 
 /// Hatch's environments out of its `envs` table (`[tool.hatch.envs]`, or
-/// a `hatch.toml`'s `[envs]`), `default` first where it is named.
+/// a `hatch.toml`'s `[envs]`), `default` first where it is named. An
+/// environment with a matrix (`[[tool.hatch.envs.<env>.matrix]]`) is the
+/// environments Hatch makes of it, by Hatch's names ([`matrix_names`]),
+/// each with the table's dependencies, features and scripts; the name
+/// written is no environment then.
 pub fn hatch_envs(envs: Option<&Table>) -> Vec<HatchEnv> {
-    let mut found: Vec<HatchEnv> = envs
-        .into_iter()
-        .flatten()
-        .filter_map(|(name, env)| {
-            let env = env.as_table()?;
+    let mut found: Vec<HatchEnv> = Vec::new();
+    for (name, env) in envs.into_iter().flatten() {
+        let Some(env) = env.as_table() else {
+            continue;
+        };
+        let features: Vec<String> = env
+            .get("features")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f.as_str().map(str::to_string))
+            .collect();
+        let dependencies = env.get("dependencies").map_or(0, count_value)
+            + env.get("extra-dependencies").map_or(0, count_value);
+        let mut made = Vec::new();
+        for name in matrix_names(name, env) {
             let scripts = env
                 .get("scripts")
                 .and_then(toml::Value::as_table)
@@ -446,27 +461,123 @@ pub fn hatch_envs(envs: Option<&Table>) -> Vec<HatchEnv> {
                     })
                 })
                 .collect();
-            let features = env
-                .get("features")
-                .and_then(toml::Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|f| f.as_str().map(str::to_string))
-                .collect();
-            Some(HatchEnv {
-                name: name.clone(),
-                dependencies: env.get("dependencies").map_or(0, count_value)
-                    + env.get("extra-dependencies").map_or(0, count_value),
-                features,
+            made.push(HatchEnv {
+                name,
+                dependencies,
+                features: features.clone(),
                 scripts,
-            })
-        })
-        .collect();
-    if let Some(ix) = found.iter().position(|e| e.name == "default") {
-        let default = found.remove(ix);
-        found.insert(0, default);
+            });
+        }
+        // `default`'s (a matrix of it has no `default.` before its names).
+        if name == "default" {
+            found.splice(0..0, made);
+        } else {
+            found.extend(made);
+        }
     }
     found
+}
+
+/// The names of the environments Hatch makes of the table `env` named
+/// `name`: the name alone without a matrix, else one per combination of
+/// each `[[matrix]]` table's variables, as Hatch 1.16 names them (checked
+/// against `hatch env show --json`): the values joined with `-`, the
+/// `python` (or `py`) variable first whatever its place and led by `py`
+/// unless it starts with it, each other value through
+/// `matrix-name-format` (`{value}` by default, `{variable}` too), and
+/// `<name>.` before it all unless the environment is `default`. A
+/// variable's last value changes fastest. Hatch's `overrides` change what
+/// an environment holds, not its name, and are not read.
+pub fn matrix_names(name: &str, env: &Table) -> Vec<String> {
+    let matrices: Vec<&Table> = env
+        .get("matrix")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_table)
+        .collect();
+    if matrices.is_empty() {
+        return vec![name.to_string()];
+    }
+    let format = env
+        .get("matrix-name-format")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("{value}");
+    let mut names: Vec<String> = Vec::new();
+    for matrix in matrices {
+        let mut variables: Vec<(&str, Vec<&str>)> = matrix
+            .iter()
+            .map(|(variable, values)| {
+                let values = values
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(toml::Value::as_str)
+                    .collect();
+                (variable.as_str(), values)
+            })
+            .collect();
+        let python = variables
+            .iter()
+            .position(|(v, _)| *v == "py")
+            .or_else(|| variables.iter().position(|(v, _)| *v == "python"));
+        if let Some(ix) = python {
+            let python = variables.remove(ix);
+            variables.insert(0, python);
+        }
+        if variables.is_empty() || variables.iter().any(|(_, values)| values.is_empty()) {
+            continue;
+        }
+        let mut at = vec![0usize; variables.len()];
+        loop {
+            let parts: Vec<String> = variables
+                .iter()
+                .zip(&at)
+                .enumerate()
+                .map(|(i, ((variable, values), ix))| {
+                    let value = values[*ix];
+                    if i == 0 && python.is_some() {
+                        if value.starts_with("py") {
+                            value.to_string()
+                        } else {
+                            format!("py{value}")
+                        }
+                    } else {
+                        format
+                            .replace("{variable}", variable)
+                            .replace("{value}", value)
+                    }
+                })
+                .collect();
+            let made = match name {
+                "default" => parts.join("-"),
+                _ => format!("{name}.{}", parts.join("-")),
+            };
+            if !names.contains(&made) {
+                names.push(made);
+            }
+            // The next combination, the last variable first.
+            let mut i = variables.len();
+            loop {
+                if i == 0 {
+                    break;
+                }
+                i -= 1;
+                at[i] += 1;
+                if at[i] < variables[i].1.len() {
+                    break;
+                }
+                at[i] = 0;
+            }
+            if at.iter().all(|ix| *ix == 0) {
+                break;
+            }
+        }
+    }
+    if names.is_empty() {
+        names.push(name.to_string());
+    }
+    names
 }
 
 /// How many requirements a list or a table of them holds (PEP 621's

@@ -676,6 +676,65 @@ all = { composite = ["lint", "start"] }
     );
 }
 
+/// 2026-12-24: a matrix is the environments Hatch makes of it, by its
+/// names (the real `hatch env show --json` in `tests/installers.rs`).
+#[test]
+fn a_hatch_matrix_is_expanded_into_its_environments() {
+    let table = parse(
+        r#"
+[envs.default]
+dependencies = ["pytest"]
+[[envs.default.matrix]]
+python = ["3.12", "3.13"]
+
+[envs.test]
+features = ["web"]
+scripts = { run = "pytest" }
+[[envs.test.matrix]]
+django = ["4.2", "5.0"]
+python = ["3.12", "pypy3.10"]
+[[envs.test.matrix]]
+py = ["313"]
+feature = ["foo"]
+
+[envs.fmt]
+matrix-name-format = "{variable}_{value}"
+[[envs.fmt.matrix]]
+version = ["1", "2"]
+
+[envs.plain]
+"#,
+    )
+    .unwrap();
+    let envs = hatch_envs(table.get("envs").and_then(toml::Value::as_table));
+    let names: Vec<&str> = envs.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "py3.12",
+            "py3.13",
+            "test.py3.12-4.2",
+            "test.py3.12-5.0",
+            "test.pypy3.10-4.2",
+            "test.pypy3.10-5.0",
+            "test.py313-foo",
+            "fmt.version_1",
+            "fmt.version_2",
+            "plain",
+        ]
+    );
+    // Each has the table's own: its dependencies, features and scripts,
+    // the scripts run in that environment.
+    assert_eq!(envs[0].dependencies, 1);
+    let one = &envs[3];
+    assert_eq!(one.features, ["web"]);
+    assert_eq!(one.scripts[0].env.as_deref(), Some("test.py3.12-5.0"));
+    assert_eq!(
+        task_run(&one.scripts[0]),
+        ["hatch", "run", "test.py3.12-5.0:run"]
+    );
+}
+
 /// Hatch's environments with their scripts; the install creates the
 /// default environment, and no check box (Hatch's own table says).
 #[test]

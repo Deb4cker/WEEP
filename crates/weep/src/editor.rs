@@ -4159,6 +4159,23 @@ impl EditorView {
         cx.notify();
     }
 
+    /// One caret at the first character of the 0-based row that is not
+    /// blank, brought into view without centring: where a console's send
+    /// leaves the caret, on the next statement (`workspace/repl.rs`).
+    pub fn move_caret_to_line_start(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.go(cx, |c, b| {
+            let column = b
+                .line(row)
+                .chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .count();
+            c.goto(b, row, column)
+        });
+        self.reveal_carets(cx);
+        self.restart_blink(cx);
+        cx.notify();
+    }
+
     /// The selection, or the whole current line when there is none (what
     /// Fleet copies on a bare Ctrl+C). Several carets copy their selections
     /// joined by newlines.

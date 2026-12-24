@@ -383,6 +383,16 @@ impl Settings {
         self.bool("weep.pypi.registryLookups").unwrap_or(false)
     }
 
+    /// `weep.console.keepHistory` (WEEP's own): whether a language's
+    /// console (the Python REPL, F# Interactive) keeps the entries run in
+    /// a file between runs of WEEP (`console-history/` in WEEP's config
+    /// folder, per language and workspace). On by default, as a shell's
+    /// history is; off, nothing is read or written (a file already there
+    /// is left as it is).
+    pub fn weep_console_keep_history(&self) -> bool {
+        self.bool("weep.console.keepHistory").unwrap_or(true)
+    }
+
     /// `weep.nuget.registryLookups` (the C# and F# pack's decision 8):
     /// whether WEEP may ask nuget.org. Rung 5's package help in project
     /// files (`weep_dotnet`'s manifest help, whose `lookups_key` this is,

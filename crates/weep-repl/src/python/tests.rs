@@ -525,3 +525,90 @@ fn a_missing_interpreter_is_said() {
     let err = Session::start(&s, || {}).err().expect("refused");
     assert!(err.contains("could not start"), "{err}");
 }
+
+/// 2026-12-24: completion from the live namespace, through the driver:
+/// a name defined by an entry, a module's attributes, an object's
+/// methods, a keyword and a builtin without rlcompleter's `(` and space,
+/// private names only once asked for; asked while the code waits for a
+/// line too; and the console runs on after it.
+#[test]
+fn the_driver_completes_from_the_live_namespace() {
+    let Some(python) = python() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let mut p = Probe::start(&python, root.path(), Vec::new());
+    let ask = |p: &mut Probe, text: &str| -> (String, Vec<String>) {
+        p.session.complete(text).unwrap();
+        let got = p.until(|e| matches!(e, Event::Completions { .. }));
+        match got.last() {
+            Some(Event::Completions { word, items }) => (word.clone(), items.clone()),
+            other => panic!("{other:?}"),
+        }
+    };
+    // Nothing of that name yet.
+    assert_eq!(ask(&mut p, "x = weep_va"), ("weep_va".into(), Vec::new()));
+    p.run("import os\nweep_value = 41\nweep_vault = {}\nclass Thing:\n    def greet(self): pass\n    _hidden = 1\nthing = Thing()");
+    assert_eq!(
+        ask(&mut p, "x = weep_va"),
+        (
+            "weep_va".into(),
+            vec!["weep_value".into(), "weep_vault".into()]
+        )
+    );
+    let (word, items) = ask(&mut p, "print(os.pa");
+    assert_eq!(word, "os.pa");
+    assert!(
+        items.contains(&"os.path".to_string()) && items.contains(&"os.pardir".to_string()),
+        "{items:?}"
+    );
+    assert!(items.iter().all(|i| i.starts_with("os.pa")), "{items:?}");
+    // An object's own: the method without its bracket, no private name.
+    let (_, items) = ask(&mut p, "thing.");
+    assert!(items.contains(&"thing.greet".to_string()), "{items:?}");
+    assert!(!items.iter().any(|i| i.contains("._")), "{items:?}");
+    let (_, items) = ask(&mut p, "thing._h");
+    assert_eq!(items, ["thing._hidden"]);
+    // A builtin and a keyword, the names alone.
+    let (_, items) = ask(&mut p, "prin");
+    assert_eq!(items, ["print"]);
+    let (_, items) = ask(&mut p, "    retu");
+    assert_eq!(items, ["return"]);
+    // No word, a number, a name nothing has: nothing, and no error.
+    for text in ["x = ", "12", "no_such_name.at", "(1).real."] {
+        let (_, items) = ask(&mut p, text);
+        assert!(items.is_empty(), "{text}: {items:?}");
+    }
+    // An attribute whose lookup raises says nothing and breaks nothing.
+    p.run("class Bad:\n    def __dir__(self): raise RuntimeError('no')\nbad = Bad()");
+    let (_, _) = ask(&mut p, "bad.x");
+    // While the code waits for a line.
+    p.session.execute("answer = input('? ')").unwrap();
+    p.until(|e| matches!(e, Event::Input(_)));
+    let (_, items) = ask(&mut p, "weep_val");
+    assert_eq!(items, ["weep_value"]);
+    p.session.answer("yes").unwrap();
+    p.until(|e| matches!(e, Event::Done(_)));
+    let (out, err, status) = p.run("answer, weep_value + 1");
+    assert_eq!(
+        (out.as_str(), err.as_str(), status),
+        ("('yes', 42)\n", "", Status::Ok)
+    );
+}
+
+/// 2026-12-24: where the caret goes after a statement was sent.
+#[test]
+fn the_next_statement_after_one_sent() {
+    let text = "import os\n\n# a comment\ndef f(a,\n      b):\n    return a\n\n\nx = f(1,\n      2)\ny = 3\n";
+    let next = |from: usize| crate::next_statement(text, from, statement_at);
+    // After `import os` (line 0): past the blank line and the comment.
+    assert_eq!(statement_at(text, 0), Some(0..1));
+    assert_eq!(next(1), Some(3));
+    // After the definition (3..6): the call over two lines.
+    assert_eq!(statement_at(text, 3), Some(3..6));
+    assert_eq!(next(6), Some(8));
+    assert_eq!(statement_at(text, 8), Some(8..10));
+    assert_eq!(next(10), Some(10));
+    // After the last: nowhere.
+    assert_eq!(next(11), None);
+    // A line inside a statement that started before `from` is not its start.
+    assert_eq!(next(9), Some(10));
+}

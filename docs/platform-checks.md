@@ -572,6 +572,22 @@ Ctrl+C (a process group's SIGINT, as Linux), and `sys_platform == "darwin"` for 
 Seen 2026-12-22, on macOS 27.2 (Apple silicon, Rust 1.100): the console and its Ctrl+C in the app;
 the rest by the library tests only.
 
+14. The console's history and completion (2026-12-24, `docs/python.md`). Run two entries, quit
+    WEEP, start it, open a console: Up brings them back. The file is
+    `%APPDATA%\weep\console-history\python\<root>.txt` on Windows (the root `C:\Users\me\proj`
+    flattened to `C__Users_me_proj.txt`: check the name is valid and that two roots differing
+    only in `\` and `_` are not a worry in practice), `~/Library/Application Support/weep/...`
+    or wherever WEEP's config folder is on macOS. On Unix its mode is 0600; on Windows it has
+    the folder's ACL (nothing set: note whether `%APPDATA%` is the user's alone, as it is by
+    default). `"weep.console.keepHistory": false` in settings.json: no file grows. Then Tab
+    after `os.pa` (after `import os`): the list over the field, a name taken with Enter; on
+    Windows the driver's answer comes through the same pipes (CRLF must not reach the names:
+    look for a stray box or `\r` at a row's end). F# Interactive: Tab indents, the history file
+    under `console-history\fsharp`. A Hatch project with a `[[tool.hatch.envs.test.matrix]]`:
+    the Python tool lists `test.py3.12-…` rows, by `hatch env show`'s names.
+
+    Not looked at on either system.
+
 ## Packs and the pack index
 
 Windows:
