@@ -1827,7 +1827,7 @@ typed (the same program, a new subcommand; not narrowed to its call).
     mnemonics and no lists. macOS and Windows unseen; the macOS chords
     Ctrl+digit meet Mission Control's where the user has those on.
 
-#### M13 The terminal knows what runs in it (M; built 2026-12-23 on macOS, Linux and Windows unseen)
+#### M13 The terminal knows what runs in it (M; built 2026-12-23 on macOS, seen and measured on Linux 2026-12-24, Windows unseen)
 
 Not from Fleet and not from an IDE: the behaviour is Rex's (Superlogical's
 terminal multiplexer, 1.0.1; its public documentation read and its server
@@ -1945,9 +1945,98 @@ failed in the tui skin; Claude Code 2.1.357 at its trust question; the
 question for a program that reports nothing; one question for unsaved files
 and programs together; a closed terminal back with the same process id, and
 after the wait a new shell in the same folder. The scanner alone reads 1.2 to
-4.3 GB/s, two to three times what `vte`'s parser does. **Not seen yet**: a
-system notification (it needs the app bundle), Claude Code's `done` after a
-turn, a terminal among the editor's tabs, Linux, Windows.
+4.3 GB/s, two to three times what `vte`'s parser does. **Not seen yet** on
+macOS: a system notification (it needs the app bundle), a terminal among
+the editor's tabs.
+
+**Seen on Linux (2026-12-24)**, lane `m13-linux`, the release build
+headless through `xprobe.py` (displays 200 to 202, scale 2, bash 5.3 as the
+terminal's shell), the reports sent by three small scripts (`printf` of an
+OSC 7501 or 9;4, then `sleep`), in both skins:
+
+- **The marks**, in the Terminal tool's tab and, the tab dragged there,
+  among the editor's tabs: working (the green dot; `▶`), working with a
+  progress (the bar; the tui skin `▶`, the percent in its tooltip), blocked
+  (the yellow dot; `?`), error (the red badge; `!`), done (the blue dot;
+  `✓`). The tooltip reads "build: working (compiling crate 3 of 7)",
+  "build: waiting for your permission (may I…", "build: stopped by an
+  error (it broke)"; in the Fleet skin a long message is cut by the
+  tooltip's own width, the folder after it first.
+- **A record's end.** The foreground group rule holds on Linux
+  (`/proc/<pid>/stat`'s `tpgid`, tested on a made-up line too): `working`
+  and `blocked` went within a second of the script's end, by Ctrl+C and by
+  itself with no key typed; `done` and `error` stayed past their script's
+  end and went at the first key. A `printf` typed at the prompt showed its
+  dot and lost it between one and four seconds later. `7501;?` followed by
+  `CSI c` was answered in that order (`]7501;?:states=…` before `[?6c`).
+- **OSC 9;4**: the bar for `1;65`, the dot for `3`, the badge for `2`,
+  nothing after `0`, each gone with its script. In a terminal that has
+  heard a 7501 report it shows nothing until `reset`, as the draft has it.
+- **Closing.** A reporting program: "Close the terminal?", "build is
+  running in it. Reopen Closed Tab gets it back within 60 seconds."; Cancel
+  left the keyboard in the terminal. `sleep 300`, which reports nothing:
+  the same question naming `sleep`. With something unsaved (`autoSave`
+  off), Alt+F4 and Ctrl+Q each asked once: "Save changes before closing?
+  Some files have unsaved changes. sleep is running in a terminal and will
+  be ended."; with nothing unsaved "Close the window?" and "Quit WEEP?".
+- **Undo.** Closed with `sleep 300` running, the shell and its `sleep` ran
+  on unseen (`ps`); Ctrl+Shift+T brought the tab back in its place, among
+  the editor's tabs too, and `echo $$` gave the same process id. With
+  `weep.terminal.undoCloseSeconds` 5, the shell was gone seven seconds
+  after the close, and reopening gave a new shell (another id) in `src`,
+  the folder the old one had been in.
+- **A system notification**, with `weep.terminal.statusNotifications` on:
+  gpui sends it over D-Bus (`org.freedesktop.Notifications`), so it was
+  seen without the desktop, on a session bus made for the run
+  (`XPROBE_BUS`) with dunst 1.13.2 on the run's own display and another
+  program's window active: "ws: Terminal", "build: waiting for your
+  permission (may I write to Cargo.toml)". A click on it brought WEEP's
+  window forward with that terminal focused. With WEEP's window active a
+  `done` sent none. Not tried: a desktop's own notification service, the
+  five seconds between two.
+- **The quiet test** (`tools/fleet-probe/quiet.py`, this tree's release
+  build against `main`'s, `46af4e4`, built from `git archive`; all 59
+  scenes with WEEP steps, 8 at once, every WEEP under `strace -f -e
+  trace=execve`): every play ended well, and both builds started the same
+  programs (`.cargo-wrapped`, `bash`, `cargo`, `clear`, `dircolors`, `git`,
+  `harper-ls`, `less`, `ps`, `rust-analyzer` and its proc-macro server,
+  `rustc`, `seq`, `sh`); only one build: none. Of 425 shots a build 376 are
+  equal to the pixel. The 49 others: 22 the fixture's own folder in a
+  terminal's prompt or a tooltip (the harness gives each build its
+  folder); 8 the Settings list's scroll bar, the list longer by this
+  milestone's four rows; 5 the caret's blink; 1 the process ids in the
+  attach list; 13 (`popups`, `splits`, `goto`, `leftovers`,
+  `settings-live`, `debug`) by what had arrived when the shot was taken (a
+  completion list, rust-analyzer's hints, a key hint fading), each equal
+  when those six scenes were played again, where 3 of 51 differed: the
+  process ids, a caret, the Settings scroll bar. No Fleet shots were
+  compared. The build with the scanner's fix below, on the four terminal
+  scenes, `tabs` and `run`: the same programs again, and of 60 shots the
+  22 with the fixture's folder differ.
+- **Heavy output** (`cargo run --release -p weep-terminal --example
+  heavy_output`, 200 MB each of plain lines, coloured words, and OSC 8
+  links with titles; the best of three, three rounds, on a machine other
+  builds kept busy). The scanner alone: 1.7 to 2.4, 1.4 to 1.6 and 0.83 to
+  0.87 GB/s; Alacritty's parser alone, into a grid: 69 to 90 MB/s. `cat` of
+  the file in a terminal until its shell had ended, with the scanner 3.50,
+  3.86 and 4.42 s at best, without it (`46af4e4`) 3.43, 3.60 and 4.13 s:
+  2 to 7 % more, less than the same build differs from one round to the
+  next (3.5 to 4.0 s). The links' figure was 0.34 to 0.47 GB/s before the
+  scanner passed over a string it does not read to that string's end
+  (`status.rs`, fixed here).
+
+Found on Linux and left as it is, for the owner: a shell started inside
+the terminal's shell (`bash`, and so `nix-shell`) is a program in the
+foreground like any other. Closing asks ("bash is running in it"), and a
+report that shell itself sends (a `printf` at its prompt) stays until the
+shell ends, another report takes it back or the terminal is reset: the two
+seconds' rule knows only the terminal's own shell, and a shell's name does
+not tell a prompt from a script that waits for an answer.
+
+**Not seen yet**: Claude Code's `done` after a turn (the real program was
+not run on Linux, so `blocked` at its question is macOS' sighting alone),
+Windows (`docs/platform-checks.md`, "M13"), and on macOS the two things
+above.
 
 **For the owner**
 
