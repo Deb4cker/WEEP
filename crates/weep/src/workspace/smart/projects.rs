@@ -84,6 +84,14 @@ impl Workspace {
         }
         let name = server.client.name().to_string();
         // Rung 5: a project not restored is said with the Restore offer.
-        self.notify_restorable(Level::Warning, name, says, cx);
+        if self.offer_restore(Level::Warning, name.clone().into(), &says, cx) {
+            return;
+        }
+        // WEEP's own words for a log line say what to do about it: shown
+        // whole, as a card cut at three lines would lose the ways out.
+        self.notifications.update(cx, |n, cx| {
+            let id = n.push(Level::Warning, name, Some(says), cx);
+            n.show_whole(id);
+        });
     }
 }
