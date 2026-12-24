@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::formatters::{Cli, Formatter, Mode, Runs, Source};
+use crate::formatters::{Cli, Formatter, Mode, Param, Runs, Source};
 use crate::{
     AtRule, Bundles, Documents, ImportPaths, Install, Language, Marker, OpenProjects, Package,
     Program, Reworded, Roots, Rows, Section, SemanticKey, Server, Text, Then, ToldOf, TsPlugin,
@@ -383,14 +383,26 @@ enum SourceDoc {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct ParamDoc {
+    flag: String,
+    setting: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct FormatterDoc {
     id: String,
     name: String,
     mode_key: String,
     mode_default: ModeDoc,
-    glob_key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mode_switch: bool,
+    glob_key: Option<String>,
     glob_default: String,
     binary_key: Option<String>,
+    params_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    params: Vec<ParamDoc>,
     runs: RunsDoc,
     #[serde(default)]
     reformats: bool,
@@ -602,9 +614,20 @@ impl FormatterDoc {
                 ModeDoc::Disabled => Mode::Disabled,
                 ModeDoc::Enabled => Mode::Enabled,
             },
-            glob_key: text(self.glob_key),
+            mode_switch: self.mode_switch,
+            glob_key: opt(self.glob_key),
             glob_default: text(self.glob_default),
             binary_key: opt(self.binary_key),
+            params_key: opt(self.params_key),
+            params: Vec::leak(
+                self.params
+                    .into_iter()
+                    .map(|p| Param {
+                        flag: text(p.flag),
+                        setting: text(p.setting),
+                    })
+                    .collect(),
+            ),
             runs: match self.runs {
                 RunsDoc::Cli(c) => Runs::Cli(Cli {
                     package: text(c.package),
@@ -843,9 +866,19 @@ pub(crate) fn to_toml(rows: &Rows) -> String {
                     Mode::Disabled => ModeDoc::Disabled,
                     Mode::Enabled => ModeDoc::Enabled,
                 },
-                glob_key: s(f.glob_key),
+                mode_switch: f.mode_switch,
+                glob_key: o(f.glob_key),
                 glob_default: s(f.glob_default),
                 binary_key: o(f.binary_key),
+                params_key: o(f.params_key),
+                params: f
+                    .params
+                    .iter()
+                    .map(|p| ParamDoc {
+                        flag: s(p.flag),
+                        setting: s(p.setting),
+                    })
+                    .collect(),
                 runs: match &f.runs {
                     Runs::Cli(c) => RunsDoc::Cli(CliDoc {
                         package: s(c.package),

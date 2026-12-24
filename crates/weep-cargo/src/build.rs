@@ -184,6 +184,16 @@ pub trait Project: Send + Sync + std::fmt::Debug {
     /// member's), so that it is not read again as a project of its own.
     fn covers(&self, manifest: &Path) -> bool;
 
+    /// The folder of the project's own part that `file` lies in, where
+    /// the project is several parts the tool's commands run in one at a
+    /// time (a workspace file over its members): a run of everything that
+    /// no row gives a folder starts there for the active file, not at the
+    /// root, where it would take every part at once and fail with any one
+    /// of them. `None`: the project is one part, or the file is in none.
+    fn part_of(&self, _file: &Path) -> Option<PathBuf> {
+        None
+    }
+
     /// Where the build tool builds (cargo's target directory).
     fn output_dir(&self) -> Option<PathBuf> {
         None

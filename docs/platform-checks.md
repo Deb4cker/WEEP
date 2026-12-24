@@ -860,7 +860,20 @@ Windows:
    `conditions_hit_counts_log_points_and_function_breakpoints` says it never does. The
    Debug tool needs the GUI: not looked at.
 
-macOS (Intel and Apple Silicon): items 1 to 5, with Delve's own code signing (`dlv` from
+6. The leftovers pass (2026-12-24, built and seen on Linux only; `docs/go.md`, "The leftovers
+   pass"): with `"go.imports": true`, Reformat Code on a Go file organises its imports through
+   gopls (CRLF files too: the edit is gopls' own, applied as any server's); the run icon on a
+   `//go:generate` line runs that line alone (`go generate -run '^<line>$' <file>`: the pattern
+   is one argument, no shell, but `go generate` itself splits the directive's words and starts
+   the command, which on Windows must be a program on `PATH`, not a shell's builtin; a line
+   holding a `"` or a `\` inside the pattern is the case to try); a literal subtest's row opens
+   its own `t.Run` line (the read takes `\r\n` lines: the column counts chars from the line's
+   start); Run with Coverage in a `go.work` root with a file of one module active covers that
+   module (`Project::part_of` compares paths by prefix: a drive's letter in another case, or a
+   module reached through a link, is the root's run as before); the build constraint's
+   `go:build` in the text's colour and a struct tag's first value pink.
+
+macOS (Intel and Apple Silicon): items 1 to 6, with Delve's own code signing (`dlv` from
 `go install` is unsigned: macOS asks for the developer tools' permission on the first debug,
 `DevToolsSecurity -enable`; note the words), the usual folders `/usr/local/go` and
 `/opt/homebrew/opt/go/libexec`.

@@ -7595,7 +7595,7 @@ was chosen by meaning.
 | Token | Fleet (dark) | WEEP's key |
 | --- | --- | --- |
 | `//` comments, a doc comment, `// TODO: more` (no TODO colour here) | `#909191` | `comment` |
-| `//go:build linux && amd64` | `//` and the condition `#8F97A0`, `go:build` `#E0E1E4` | `comment` whole (Fleet's `go:build` is `comment.buildConstraint.go`, `Neutral_140`; a query cannot split the comment) |
+| `//go:build linux && amd64` | `//` and the condition `#8F97A0`, `go:build` `#E0E1E4` | `comment`, its `go:build` laid over it in Fleet's `comment.buildConstraint.go` (`Neutral_140`) since 2026-12-24 (`weep_syntax`'s `go::marks`: a span inside the comment's node, from the tree, where a query cannot split it) |
 | `package import const var type func return if for range switch case default goto go defer select interface struct map chan`, `.(type)`'s `type` | `#82D2CE` | `keyword` |
 | `iota true nil`; a builtin where called (`len append make panic`) | `#82D2CE` | `keyword` |
 | a type where used: `int float64 string error comparable any`, `Color` in `Red Color`, `*Square` (a receiver's, a `case`'s), `Shape` in `[]Shape` and a parameter, `Canvas` in `&Canvas{…}` and an embedded field, `K`, `V`, `T` where used, `fmt.Stringer` whole | `#82D2CE` | `keyword` |
@@ -7604,7 +7604,7 @@ was chosen by meaning.
 | every other name: `shapes` (the package), `str`, `errors`, `New`, `fmt`, `Sprintf`, `Println`, `ToUpper`, a function's and a method's name where declared (`Area`, `String`, `Max`, `Add`, `main`), fields, parameters, receivers, `Limit` where used, the label `end` | `#E0E1E4` | the text's (`identifier.variable`) |
 | strings, an import's path, a rune `'x'`, a raw string over two lines; `%v` and `\n` in a string | `#E394DC` | `string` |
 | numbers (`10`, `0x1F`, `2.5`) | `#EBC88D` | `number` |
-| a struct tag `` `json:"side" xml:"s,attr"` `` | the backquotes and `xml:"s,attr"` `#E0E1E4`, `json:` `#AF9CFF`, `"side"` `#E394DC` | `metadata.structTag.key.go` whole (`Neutral_140`, the text's colour) |
+| a struct tag `` `json:"side" xml:"s,attr"` `` | the backquotes and `xml:"s,attr"` `#E0E1E4`, `json:` `#AF9CFF`, `"side"` `#E394DC` | `metadata.structTag.key.go` (`Neutral_140`, the text's colour), its first value `"side"` laid over it in `metadata.structTag.value.go` (`Pink`) since 2026-12-24; `json:` stays the tag's: Fleet's violet there is the colour of none of its Go keys (`metadata.structTag.key.go` is `Neutral_140` in all three themes), so no key is guessed for it |
 | operators and punctuation | the text's | `punctuation.operator`, `punctuation` |
 
 **`go.mod`** (and `go.work`, which Fleet reads the same way)
@@ -7627,7 +7627,12 @@ imag max min new print println real recover` where called keywords, as the four 
 estimates, of the pack's other surfaces: the symbol kinds of the Symbols tool (Fleet's tool not
 seen on Go), `complete-statement`'s Go form, Enter's indent after `case …:` and `default:`
 (`weep_syntax::indent`), the tui glyph `G` in `icon_blue`, the name "Go Checksums" for
-`go.sum`'s row.
+`go.sum`'s row. The leftovers pass (2026-12-24): `go.imports`' default `false` and the Settings
+rows' words "Organize imports", "goimports arguments" with the sub-heading "Go" (Fleet's "On
+reformat" page was not seen with its Go plugin's rows; no size or colour of their own: the
+group's checkbox and text rows); the name "go generate: <command>" of a `//go:generate` line's
+run; which comment is a build constraint (one starting its line with `//go:build` and a blank)
+and that a tag's later values stay the tag's colour, as Fleet's text highlighting showed.
 
 ## Java and Kotlin: the colours of a file (Linux, `xprobe.py` display 410, scale 2, 2026-12-22)
 

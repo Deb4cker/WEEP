@@ -101,7 +101,11 @@ A pack is a folder:
   a test runner is `{ run_type = "cargo", runner = "libtest" }`, and an enum is its variant's
   snake_case name (`roots = "marker"`) or a one-key table (`marker = { files = ["*.x"] }`,
   `tsdk = { arg = "--tsdk=" }`). A server's `defaults` and `init_options` stay JSON text in a
-  string. A key the format does not know refuses the file. A test writes every row of the
+  string. A formatter's mode key is one of Fleet's three modes, or with `mode_switch = true` a
+  boolean (Fleet's `go.imports`: `mode_default` then `enabled` or `disabled`); its `glob_key`
+  may be left out (the glob is `glob_default`); `params_key` names a key for more arguments
+  and `params` those of them that are settings of a server's tool's server (`{ flag =
+  "-local", setting = "local" }`). A key the format does not know refuses the file. A test writes every row of the
   table in this form and reads it back equal (`toml_rows.rs`), so no row needs Rust. A
   language's `manifest_alone` (on unless set) says whether one of its `manifests` alone makes
   the language present; Python's is off (`pyproject.toml` is read only beside a `.py` file,
