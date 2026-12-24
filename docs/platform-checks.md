@@ -1054,3 +1054,49 @@ matched no file of the workspace; a debugged program that ended well was marked 
 sending no exit code (every system). Not checked: Homebrew's JDKs. Kotlin's launchers are not
 notarized.
 
+
+## M13: a terminal's program status and safe closing
+
+Built on macOS (2026-12-23) and looked at on Linux (2026-12-24, `docs/roadmap.md`, M13, "Seen
+on Linux"); nothing of it was run on Windows. A reporting program for the checks is one line of
+shell (PowerShell 7: `` "`e]7501;state=working:app=build`a" ``, then `Start-Sleep 600`; a POSIX
+shell: `printf '\033]7501;state=working:app=build\007'; sleep 600`), with `blocked`, `done` and
+`error` for `working`, `:progress=40` after the state for the bar, and `` `e]9;4;1;40`a `` for
+OSC 9;4 in a terminal that has not heard a 7501 report.
+
+Windows (ConPTY may swallow an OSC it does not know; part 1 hangs on this, so look first):
+
+1. In the Terminal tool, the working report: the tab's icon gets the green dot, and the tab's
+   tooltip reads "build: working" before the profile and folder. If nothing shows, try the OSC
+   9;4 line (ConPTY knows that one) and note which of the two reached WEEP.
+2. `progress=40`: a bar along the icon's bottom; `blocked`: a yellow dot; `error`: the red
+   badge; `done`: a blue dot. `done` and `error` go at the first key typed in that terminal.
+3. Windows has no foreground group: after Ctrl+C on the reporting line the green dot is expected
+   to stay until another report or the shell's end (the roadmap's "to be tried"). Note what it
+   does, and whether a `working` left over by a killed program is a nuisance.
+4. The query: `` "`e]7501;?`e\`e[c" `` in PowerShell prints an answer that begins
+   `]7501;?:states=idle,working,done,blocked,error` before the `[?6c`.
+5. Closing: with `ping -t localhost` running, the tab's cross asks "Close the terminal?" naming
+   the program or the profile (a shell is busy while it has a child process: Toolhelp's
+   snapshot); at an empty prompt it closes without a question. Cancel leaves the keyboard in the
+   terminal.
+6. Close Terminal, then `tabs/reopen-closed-tab` (Ctrl+Shift+T) within 60 seconds: the same
+   terminal with `ping` still printing (`$PID` the same); with
+   `"weep.terminal.undoCloseSeconds": 5` and a wait of ten, a new shell in the folder the old one
+   was in.
+7. With `autoSave` off, an unsaved file and `ping` running: closing the window (Alt+F4) and
+   Quit (Ctrl+Q) each ask once, "Save changes before closing?", its text ending with the
+   program that will be ended.
+8. A terminal's tab dragged among the editor's tabs: the same marks in the icon's place, the
+   same question, and reopening puts it back there.
+9. `"weep.terminal.statusNotifications": true`, another program's window active, a `blocked`
+   report after `Start-Sleep 5`: one system notification "<workspace>: Terminal" with the
+   program's words; a click on it brings WEEP forward with that terminal.
+
+macOS (the marks, the questions and the undo were seen there when it was built):
+
+1. From the app bundle (`tools/macos/package.sh`), item 9 above: macOS delivers a notification
+   only from a bundle, and asks for permission the first time.
+2. Item 8 above: a terminal among the editor's tabs.
+3. `cmd+q` from the Dock with a program running: it cannot be refused
+   (`workspace/closing.rs`); note what is lost.
