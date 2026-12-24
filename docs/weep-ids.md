@@ -495,14 +495,16 @@ with its two `quickFixes.preview.*` keys, already taken. WEEP's own:
 ## The Go pack (`docs/go.md`)
 
 Rungs 0, 1, 2 and 5 add no action. Fleet's `go.imports`, `go.imports.params`, `go.roots` and the
-run.json types `go` and `go-test` are Fleet's and come with the rungs that do what they name.
+run.json types `go` and `go-test` are Fleet's and come with the rungs that do what they name
+(`go.imports` and `go.imports.params` since the leftovers pass, 2026-12-24: the "On reformat"
+row `goimports`, below).
 The rows' ids `go`, `go.mod`, `go.work`, `go.sum` are VS Code's and gopls'. Names of WEEP's own:
 
 | Id | Kind | What |
 |---|---|---|
 | `go` | bundled pack id | The pack, "Go" in the Plugins tab, `packs/go`; `weep.packs.disabled` takes it out whole |
 | `gomod`, `gowork`, `gosum` | grammar names | The module files' grammars (`crates/tree-sitter-go-modules`), named by the rows `go.mod`, `go.work`, `go.sum` |
-| `go.tag` | highlight capture name | `weep-syntax`'s capture table: a struct field's tag, painted Fleet's `metadata.structTag.key.go` |
+| `go.tag` | highlight capture name | `weep-syntax`'s capture table: a struct field's tag, painted Fleet's `metadata.structTag.key.go` (its first value laid over it in Fleet's `metadata.structTag.value.go`, the leftovers pass) |
 | `Go Checksums` | row name | `go.sum`'s name in the status bar (Fleet showed "Plain Text") |
 | `weep.gopls.*` | settings prefix | gopls' own settings by their names (`weep.gopls.hints.parameterNames`, `weep.gopls.semanticTokens`, `weep.gopls.gofumpt`), its `workspace/configuration` section `gopls` and its `initializationOptions`; the row's defaults turn the two vulnerability lenses off; `weep.gopls.env`, `weep.gopls.buildFlags`, `weep.gopls.vulncheck` and `weep.gopls.codelenses` read from the user's own settings alone (`servers::USER_ONLY`) |
 | `servers/gopls` | folder in WEEP's data folder | Where the click's `go install` puts gopls (`GOBIN`) |
@@ -514,6 +516,22 @@ The rows' ids `go`, `go.mod`, `go.work`, `go.sum` are VS Code's and gopls'. Name
 | `gomod` | build tool name | The Go row's `build_tool` (rung 5, `weep-gomod`): the build tool's tool ("Go", "Modules") over `go.mod` and `go.work`. A manifest help registered under the same name is found by it |
 | `weep.go.registryLookups` | setting, bool, default `false` | Lets WEEP ask the module proxy `GOPROXY` names (proxy.golang.org by default) for the versions, retractions and deprecation of the modules a `go.mod` requires (rung 5, as `weep.pypi.registryLookups`). Read from the user's own settings. Never for a path `GOPRIVATE` or `GONOPROXY` names, a replaced requirement or a path with no dot in its first element, nor with `GOPROXY` `off` or `direct` first. Its Settings row ("Look up modules on the Go module proxy", beside PyPI's) shows only where the `gomod` build tool is present |
 | `goproxy/` in WEEP's cache folder | file location | Earlier module proxy answers, `goproxy/modules/<escaped path>.json` (each `/` written `!!`), the versions, `@latest`, retractions and deprecation, used for 30 minutes |
+
+The leftovers pass (`docs/go.md`, "The leftovers pass", `lane/go-left`, 2026-12-24). Fleet's
+own taken: the settings `go.imports` (a boolean; off where not set, WEEP's estimate) and
+`go.imports.params` (a string of words or a list of them), the theme keys
+`comment.buildConstraint.go` and `metadata.structTag.value.go`. No action id or settings key of
+WEEP's own. WEEP's own names:
+
+| Id | Kind | What |
+|---|---|---|
+| `goimports` | formatter row id (`packs/go`) | The "On reformat" row behind Fleet's `go.imports`: gopls' code action `source.organizeImports` after its formatting, on Reformat Code and on a save with `editor.formatOnSave`; named "gopls (imports)" in messages |
+| `mode_switch` | formatter row field (pack format) | The row's `mode_key` holds a boolean, not one of Fleet's three modes: `true` runs the tool on every file its glob takes, `false` never; its Settings row is a checkbox |
+| `glob_key` left out | formatter row field (pack format) | A tool with no glob key of its own: `glob_default` is its glob |
+| `params_key`, `params` | formatter row fields (pack format) | Fleet's key for more arguments of the tool, and for a server's tool the arguments that are settings of its server, `{ flag = "-local", setting = "local" }`: goimports' `-local <prefixes>` under `go.imports.params` is gopls' `local`, unless `weep.gopls.local` says it |
+| `go generate: <command>` | run configuration name | What a run icon on a `//go:generate` line starts, in memory: a `command` row of `go generate -run '^<the line>$' <file>` in the file's folder, `GOTOOLCHAIN=local` |
+| "Organize imports", "goimports arguments", the sub-heading "Go" | Settings rows (On reformat) | WEEP's words for `go.imports` and `go.imports.params` (Fleet's page was not seen with them); shown where a `.go` file is |
+| `Project::part_of` | build tool seam (`weep_cargo::build`) | The folder of a project's own part a file lies in (a `go.work`'s module): where Run with Coverage starts when no test row says where |
 
 Rung 3, the tests (`docs/go.md`, "Rung 3: tests", `lane/go-test`). Fleet's own taken: the
 run.json type `go-test` with `buildParams`, `goExecPath`, `testRunParams` and `testRunPattern`
