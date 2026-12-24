@@ -654,7 +654,7 @@ impl Workspace {
     /// Hands the tool the model, with what the projects say under the tree
     /// (cargo: the caveats of the features' rust-analyzer form).
     fn push_build_model(&mut self, cx: &mut Context<Self>) {
-        self.cargo.model.words = self.present.build_tools().first().map(|t| t.words.clone());
+        self.cargo.model.words = self.titled_build_tools().first().map(|t| t.words.clone());
         let mut notes: Vec<String> = self
             .cargo
             .model
@@ -799,14 +799,28 @@ impl Workspace {
         answers
     }
 
+    /// The build tools the build tool's tool is named for here: those
+    /// with a project found, else every one present
+    /// (`pack::titled_build_tools`).
+    fn titled_build_tools(&self) -> Vec<Arc<BuildTool>> {
+        let found: Vec<&str> = self
+            .cargo
+            .read
+            .iter()
+            .filter(|(_, manifests)| !manifests.is_empty())
+            .map(|(id, _)| id.as_str())
+            .collect();
+        crate::pack::titled_build_tools(&self.present.build_tools(), &found)
+    }
+
     /// The tools this workspace calls otherwise than by their own name:
-    /// the build tool's tool, by the build tools present
-    /// (`pack::build_tool_title`: "npm" in a web workspace, "Cargo and
-    /// npm" where both are), for its tab, the `+` chooser and Goto's
-    /// Tools; and each pack tool here by its own title and icon.
+    /// the build tool's tool, by the build tools of the projects found
+    /// (`pack::build_tool_title` of `pack::titled_build_tools`: "npm" in
+    /// a web workspace, "Cargo and npm" where both have a project,
+    /// "Gradle" for a Gradle project), for its tab, the `+` chooser and
+    /// Goto's Tools; and each pack tool here by its own title and icon.
     pub(super) fn tool_titles(&self) -> ToolTitles {
-        self.present
-            .build_tool_title()
+        crate::pack::build_tool_title(&self.titled_build_tools())
             .map(|(name, icon)| (Tool::Cargo, name.into(), icon))
             .into_iter()
             // A pack's tool, by the title and icon it gives (`packs.rs`).
@@ -817,8 +831,7 @@ impl Workspace {
     /// The titles of the build tool's tool's actions here, for Goto's
     /// Actions.
     pub(super) fn tool_action_titles(&self) -> Vec<(&'static str, String)> {
-        self.present
-            .build_tool_title()
+        crate::pack::build_tool_title(&self.titled_build_tools())
             .map(|(name, _)| crate::pack::build_tool_action_titles(&name))
             .unwrap_or_default()
     }

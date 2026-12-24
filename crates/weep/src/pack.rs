@@ -754,6 +754,28 @@ pub fn build_tool_title(tools: &[Arc<BuildTool>]) -> Option<(String, &'static st
     Some((name, crate::cargo_tool::fixed(&tools.first()?.words.icon)))
 }
 
+/// The build tools the build tool's tool is named for: of those of the
+/// languages present (`present`, in the table's order), the ones with a
+/// project found in the workspace (`found`: the ids of the build tools
+/// whose manifests were read, [`build_tools_among`]). A language's file
+/// alone names no build tool it has no project of: a Gradle project is
+/// "Gradle", not "Gradle and Maven", and a build's own `.js` files bring
+/// no "npm". Where no project is found at all the tool keeps the names of
+/// every build tool present, as it must be called something (a lone
+/// source file's "Cargo", "npm").
+pub fn titled_build_tools(present: &[Arc<BuildTool>], found: &[&str]) -> Vec<Arc<BuildTool>> {
+    let with: Vec<Arc<BuildTool>> = present
+        .iter()
+        .filter(|tool| found.contains(&&*tool.id))
+        .cloned()
+        .collect();
+    if with.is_empty() {
+        present.to_vec()
+    } else {
+        with
+    }
+}
+
 /// The titles of the build tool's tool's actions under that name, by
 /// their ids (Goto's Actions).
 pub fn build_tool_action_titles(name: &str) -> Vec<(&'static str, String)> {
@@ -1373,7 +1395,9 @@ impl Present {
         keys
     }
 
-    /// What the build tool's tool is called here ([`build_tool_title`]).
+    /// What the build tool's tool is called where every tool present has a
+    /// project ([`build_tool_title`]); the app asks [`titled_build_tools`].
+    #[cfg(test)]
     pub fn build_tool_title(&self) -> Option<(String, &'static str)> {
         build_tool_title(&self.build_tools())
     }
@@ -2627,6 +2651,61 @@ mod tests {
         }
     }
 
+    /// The tab's rule (`docs/java.md`, the join's "Left"): the build
+    /// tools of the projects found, not of every language with a file.
+    #[test]
+    fn the_build_tools_tool_is_named_for_the_projects_found() {
+        let title = |paths: &[&str]| {
+            let found = build_tools_among(paths);
+            let ids: Vec<&str> = found.iter().map(|m| &*m.tool.id).collect();
+            build_tool_title(&titled_build_tools(&present(paths).build_tools(), &ids))
+                .map(|(name, _)| name)
+        };
+        // Cargo's and npm's: each alone, both where both have a project.
+        assert_eq!(
+            title(&["Cargo.toml", "src/main.rs"]).as_deref(),
+            Some("Cargo")
+        );
+        assert_eq!(
+            title(&["web/package.json", "web/a.ts"]).as_deref(),
+            Some("npm")
+        );
+        assert_eq!(
+            title(&["Cargo.toml", "src/main.rs", "web/package.json", "web/a.ts"]).as_deref(),
+            Some("Cargo and npm")
+        );
+        // A Rust project with a stray script has no npm project.
+        assert_eq!(
+            title(&["Cargo.toml", "src/main.rs", "docs/site.js"]).as_deref(),
+            Some("Cargo")
+        );
+        // A Gradle project is Gradle's, a Maven one Maven's, both both.
+        let gradle = ["build.gradle", "src/main/java/A.java"];
+        assert_eq!(title(&gradle).as_deref(), Some("Gradle"));
+        assert_eq!(
+            title(&["pom.xml", "src/main/java/A.java"]).as_deref(),
+            Some("Maven")
+        );
+        assert_eq!(
+            title(&["g/build.gradle.kts", "g/A.kt", "m/pom.xml", "m/A.java"]).as_deref(),
+            Some("Gradle and Maven")
+        );
+        // Gradle's HTML test report brings JavaScript files and no npm; a
+        // library's POM unpacked into the build's output no Maven.
+        let built = [
+            "build.gradle",
+            "src/main/java/A.java",
+            "build/reports/tests/test/js/report.js",
+            "build/tmp/expanded/org.jacoco.agent/pom.xml",
+        ];
+        assert_eq!(title(&built).as_deref(), Some("Gradle"));
+        // No project found: every build tool present, as before (the
+        // tool must be called something).
+        assert_eq!(title(&["Hello.java"]).as_deref(), Some("Gradle and Maven"));
+        assert_eq!(title(&["a.js"]).as_deref(), Some("npm"));
+        assert_eq!(title(&["README.md"]), None);
+    }
+
     #[test]
     fn the_build_tools_tool_is_called_by_the_build_tools_present() {
         let title = |paths: &[&str]| present(paths).build_tool_title();
@@ -3376,6 +3455,53 @@ mod tests {
         assert!(extensions.contains(&"cs") && extensions.contains(&"fs"));
         assert!(!extensions.contains(&"razor"));
         assert!(test_naming(Path::new("/w/main.rs")).is_none());
+    }
+
+    /// The Java and Kotlin pack (`docs/java.md`, 2026-12-24): a lone
+    /// file's `javac` line and its stack frames are links in the run tab,
+    /// the bare name found in the folder the step ran in; only where a
+    /// Java file is, and never for a name that is no file there.
+    #[test]
+    fn a_lone_java_files_lines_are_links_in_its_own_folder() {
+        use weep_terminal::links::{find_links, Resolver, Target};
+        assert!(present(&["build.gradle", "pom.xml", "a.kt"])
+            .link_forms()
+            .is_empty());
+        let forms = present(&["plain/Bad.java"]).link_forms();
+        assert_eq!(forms.len(), 1);
+        let bases = [PathBuf::from("/w/plain"), PathBuf::from("/w")];
+        let is_file = |p: &Path| p == Path::new("/w/plain/Bad.java");
+        let resolver = Resolver {
+            bases: &bases,
+            home: None,
+            is_file: &is_file,
+            forms: &forms,
+        };
+        let line = "Bad.java:3: error: incompatible types: String cannot be converted to int";
+        let links = find_links(line, &resolver);
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].range, 0..10);
+        assert_eq!(
+            links[0].target,
+            Target::File {
+                path: PathBuf::from("/w/plain/Bad.java"),
+                position: Some((3, 1))
+            }
+        );
+        let frame = find_links("\tat Bad.main(Bad.java:7)", &resolver);
+        assert_eq!(frame.len(), 1, "{frame:?}");
+        assert_eq!(frame[0].range, 13..23);
+        // A project's frame names a file that is not in the run's folder.
+        assert!(find_links("\tat demo.Calc.twice(Calc.java:12)", &resolver).is_empty());
+        // A path with its folders is the link it always was.
+        let deep = |p: &Path| p == Path::new("/w/src/main/java/A.java");
+        let resolver = Resolver {
+            is_file: &deep,
+            ..resolver
+        };
+        let links = find_links("src/main/java/A.java:4: error: x", &resolver);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].range, 0..22);
     }
 
     /// A Markdown table's actions only where a Markdown file is.

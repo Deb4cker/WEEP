@@ -345,22 +345,29 @@ impl Missing {
 /// whose middle is a path outside `root` is not about the user's project
 /// (roslyn-ls' own project for loose files, in the temporary folder) and
 /// says nothing. Whatever comes before the entry's start in the line (its
-/// time, its context) is passed over.
+/// time, its context) is passed over. A message of several lines (the
+/// Kotlin server's, an exception with its stack) is read line by line:
+/// its first line an entry knows.
 pub fn logged(
     server: &'static weep_lang::Server,
     line: &str,
     root: &Path,
 ) -> Option<(&'static weep_lang::Reworded, String)> {
-    server.logged.iter().find_map(|entry| {
-        // A log line carries a prefix of the server's own before its words
-        // (roslyn-ls': the request it was in, `[project/open] `).
-        let line = &line[line.find(entry.starts)?..];
-        let middle = entry.middle(line)?.trim();
-        let path = Path::new(middle);
-        if path.is_absolute() && !path.starts_with(root) {
-            return None;
-        }
-        Some((entry, entry.words(line)?))
+    if server.logged.is_empty() {
+        return None;
+    }
+    line.lines().find_map(|line| {
+        server.logged.iter().find_map(|entry| {
+            // A log line carries a prefix of the server's own before its words
+            // (roslyn-ls': the request it was in, `[project/open] `).
+            let line = &line[line.find(entry.starts)?..];
+            let middle = entry.middle(line)?.trim();
+            let path = Path::new(middle);
+            if path.is_absolute() && !path.starts_with(root) {
+                return None;
+            }
+            Some((entry, entry.words(line)?))
+        })
     })
 }
 
@@ -2464,6 +2471,51 @@ mod tests {
         let other =
             "[LanguageServerProjectLoader] Successfully completed load of /w/App/App.csproj";
         assert_eq!(logged(row, other, root), None);
+    }
+
+    /// The Java and Kotlin pack (`docs/java.md`, 2026-12-24): the Kotlin
+    /// server's Gradle import of a project with no Gradle to import with
+    /// fails under the guard, and says so in its log alone. The message is
+    /// `kotlin-lsp` 271.4960.0's `window/logMessage` (type 1) as it came
+    /// over the wire for a project with no wrapper, its stack cut short.
+    #[test]
+    fn the_kotlin_servers_failed_gradle_import_is_said_from_the_log() {
+        let row = weep_lang::server("kotlin-lsp").unwrap();
+        let root = Path::new("/w");
+        let message = "Unable to import a Gradle project:\n\
+            java.util.concurrent.ExecutionException: org.gradle.tooling.GradleConnectionException: \
+            Could not install Gradle distribution from \
+            'https://services.gradle.org/distributions/gradle-9.9.1-bin.zip'.\n\
+            \tat java.base/java.util.concurrent.CompletableFuture.wrapInExecutionException(CompletableFuture.java:345)\n\
+            \tat com.jetbrains.ls.imports.gradle.RemoteGradleTool.executeGradleSync(RemoteGradleTool.kt:393)\n\
+            Caused by: org.gradle.tooling.GradleConnectionException: Could not install Gradle \
+            distribution from 'https://services.gradle.org/distributions/gradle-9.9.1-bin.zip'.\n\
+            Caused by: java.net.UnknownHostException: services.gradle.org\n";
+        let (entry, says) = logged(row, message, root).unwrap();
+        assert_eq!(entry.starts, "Could not install Gradle distribution from '");
+        // What it wanted, and both ways out.
+        assert!(
+            says.contains("https://services.gradle.org/distributions/gradle-9.9.1-bin.zip"),
+            "{says}"
+        );
+        assert!(says.contains("weep.jvm.network"), "{says}");
+        assert!(says.contains("Download the wrapper's Gradle"), "{says}");
+        assert!(says.contains("syntax"), "{says}");
+        assert!(!says.contains("{}") && !says.contains("\tat "), "{says}");
+        // Its other log lines say nothing, and JDT LS' row has no such entry.
+        assert_eq!(logged(row, "Importing with Gradle: /w", root), None);
+        assert_eq!(
+            logged(
+                row,
+                "Unable to import a Gradle project:\nsome other reason",
+                root
+            ),
+            None
+        );
+        assert_eq!(
+            logged(weep_lang::server("jdtls").unwrap(), message, root),
+            None
+        );
     }
 
     /// The Java and Kotlin pack's rung 4: JDT LS is handed the plugins its

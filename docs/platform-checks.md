@@ -1009,9 +1009,10 @@ Windows:
    `%LOCALAPPDATA%\weep\...\server-state`; **the guard**: `JAVA_TOOL_OPTIONS` holds
    `-Djdk.net.hosts.file=NUL` (check that no host resolves: the server's log says
    `UnknownHostException: services.gradle.org`) and `-Dorg.gradle.daemon.registry.base=<cache>\gradle-daemons`.
-   A cache path with a space in it (a user name with one) leaves the registry option out:
-   a user's Gradle run can then reuse the server's daemon, guard and all (`docs/java.md`,
-   "Left"): note it.
+   A cache path with a space or a `'` in it (a user name with one) is written quoted
+   (`docs/java.md`, "The leftovers, 2026-12-24"): check that the server starts, that
+   `gradle-daemons\<version>\registry.bin` appears under it, and that a user's Gradle run
+   starts a daemon of its own.
 3. Runs: `gradlew.bat` and `mvnw.cmd` once their distribution is under
    `%USERPROFILE%\.gradle\wrapper\dists` or `%USERPROFILE%\.m2\wrapper\dists`, else
    `gradle.bat` and `mvn.cmd` from `PATH` (found through the resolver: a bare `mvn` must start
@@ -1024,7 +1025,12 @@ Windows:
 5. Debugging: java-debug's jar installed on the click into `%APPDATA%\weep\adapters`, a
    source file launched to a stop, a Gradle test with `--debug-jvm` attached at "Listening for
    transport dt_socket", `weep.jvm-attach`; the launched program's `JAVA_TOOL_OPTIONS` without
-   the guard.
+   the guard. Since 2026-12-24 (seen on Linux alone): a Maven test debugged with 5005 taken
+   (`mvn.cmd` must pass `-Dmaven.surefire.debug=-agentlib:jdwp=…,address=localhost:<port>`
+   whole: the argument holds `=` and `,`, which `cmd` splits unquoted); Stop on a Gradle or
+   Maven session ending the build with its fork (`taskkill /T` on the wrapper's `cmd`; a
+   process group on macOS) while a `weep.jvm-attach` session's JVM runs on; `java Bad.java`'s
+   `Bad.java:3: error:` a link in the run tab (a drive letter in the path on Windows).
 6. The build tool's tool: Gradle's and Maven's trees, "Reload project" (the listing file in the
    cache), "Download dependencies"; a wrapper not yet downloaded named in the tree.
 
