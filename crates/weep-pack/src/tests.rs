@@ -785,6 +785,7 @@ fn the_bundled_grammars_are_unchanged() {
             "kotlin",
             "groovy",
             "properties",
+            "http",
             "markdown_inline"
         ]
     );

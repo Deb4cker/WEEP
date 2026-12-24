@@ -97,6 +97,7 @@ pub(crate) fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::GoMod => tree_sitter_go_modules::LANGUAGE_GOMOD.into(),
         Language::GoSum => tree_sitter_go_modules::LANGUAGE_GOSUM.into(),
         Language::GoWork => tree_sitter_go_modules::LANGUAGE_GOWORK.into(),
+        Language::Http => tree_sitter_http_request::LANGUAGE.into(),
         Language::Pack(grammar) => grammar.language().clone(),
     })
 }
@@ -953,6 +954,8 @@ fn region_fold(language: Language, node: Node<'_>, text: &str) -> Option<Fold> {
             line_region_fold(node, text)
         }
         (Language::Toml, "table" | "table_array_element") => line_region_fold(node, text),
+        // A request file's requests and its scripts over several lines.
+        (Language::Http, _) => crate::http::fold(node, text),
         // The Go pack: a `go.mod`'s or `go.work`'s directive block between
         // its parentheses (`require (` … `)`).
         (

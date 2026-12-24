@@ -301,8 +301,44 @@ pub fn line_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::buil
 /// whose rows run them is present (rule 4).
 pub fn file_places(path: &Path, present: &Present) -> Option<weep_cargo::build::Places> {
     let launches = present.runs_type(weep_run::dotnet::LAUNCH_SETTINGS);
-    (launches && weep_run::dotnet::is_launch_settings(path)).then_some(dotnet_launch_places)
+    (launches && weep_run::dotnet::is_launch_settings(path))
+        .then_some(dotnet_launch_places as weep_cargo::build::Places)
+        // The HTTP client: a request file's requests.
+        .or_else(|| {
+            requests_file(path, present).then_some(request_places as weep_cargo::build::Places)
+        })
 }
+
+/// Whether the file at `path` is a request file whose requests WEEP runs
+/// (the HTTP client, `docs/http.md`): its language's row names the run
+/// type `weep.http`, and a file of that language is in the workspace
+/// (rule 4).
+pub fn requests_file(path: &Path, present: &Present) -> bool {
+    let kind = weep_run::http::TYPE;
+    present.runs_type(kind)
+        && weep_lang::of_path(path).is_some_and(|row| row.run_types.contains(&kind))
+}
+
+/// A request file's run icons: one on each request's line. Never
+/// debugged. Reads the text alone; nothing is sent before a click.
+fn request_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::build::Place> {
+    weep_http::rows::places(path, root, text)
+        .into_iter()
+        .map(|(name, row)| weep_cargo::build::Place {
+            name,
+            launch: weep_cargo::build::Launch { row, debug: false },
+        })
+        .collect()
+}
+
+/// The HTTP client's settings keys: their rows show only where a request
+/// file is ([`Present::lookups_keys`], as the lookups keys' do).
+pub const HTTP_KEYS: [&str; 4] = [
+    "weep.http.followRedirects",
+    "weep.http.timeout",
+    "weep.http.filesOutsideWorkspace",
+    "weep.http.systemEnvironment",
+];
 
 fn dotnet_launch_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::build::Place> {
     weep_run::dotnet::launch_places(path, root, text)
@@ -539,6 +575,7 @@ pub fn is_lookups_key(key: &str) -> bool {
                 .filter_map(|name| manifest_help_named(name)),
         )
         .any(|help| help.lookups_key == key)
+        || HTTP_KEYS.contains(&key)
 }
 
 /// The build tools WEEP has a native manifest help for: their lookups
@@ -1087,6 +1124,8 @@ pub const LANGUAGE_ACTIONS: &[(&str, &str)] = &[
     // of the JDK kind is.
     ("choose-jdk", "java"),
     ("choose-jdk", "kotlin"),
+    // The HTTP client: the environment's selector, where a request file is.
+    ("weep/http/", "http"),
 ];
 
 /// The test-to-tested jump (`workspace/test_jump.rs`): offered where a
@@ -1326,6 +1365,10 @@ impl Present {
             if !keys.contains(&help.lookups_key) {
                 keys.push(help.lookups_key);
             }
+        }
+        // The HTTP client's rows, where a request file is.
+        if self.runs_type(weep_run::http::TYPE) {
+            keys.extend(HTTP_KEYS);
         }
         keys
     }
@@ -3416,6 +3459,47 @@ mod tests {
             assert!(!here
                 .hidden_language_actions()
                 .contains(&"weep/fsharp/interactive/"));
+        }
+    }
+
+    /// The HTTP client (`docs/http.md`): rule 4, and that a request's row
+    /// never carries its address.
+    #[test]
+    fn a_request_files_icons_settings_and_action_wait_for_a_request_file() {
+        let root = Path::new("/w");
+        let path = root.join("api/users.http");
+        let quiet = present(&["README.md", "src/main.rs", "http-client.env.json"]);
+        assert!(!requests_file(&path, &quiet));
+        assert!(file_places(&path, &quiet).is_none());
+        assert!(!quiet.lookups_keys().iter().any(|k| HTTP_KEYS.contains(k)));
+        assert!(quiet.hidden_language_actions().contains(&"weep/http/"));
+        assert!(HTTP_KEYS.iter().all(|k| is_lookups_key(k)));
+
+        for file in ["api/users.http", "x.rest"] {
+            let here = present(&["README.md", file]);
+            assert!(requests_file(&path, &here), "{file}");
+            // Only a request file has them.
+            assert!(!requests_file(&root.join("README.md"), &here));
+            assert!(!requests_file(&root.join("http-client.env.json"), &here));
+            let places = file_places(&path, &here).expect("requests' icons");
+            let text =
+                "### login\nPOST http://h/login?t={{token}}\n\n###\nGET http://h/secret-path\n";
+            let places = places(&path, root, text);
+            assert_eq!(places.len(), 2);
+            assert!(places.iter().all(|p| !p.launch.debug));
+            assert_eq!(places[0].launch.row["type"], "weep.http");
+            assert_eq!(places[0].launch.row["name"], "login");
+            assert_eq!(places[0].launch.row["file"], "api/users.http");
+            assert_eq!(places[1].launch.row["name"], "users.http #2");
+            assert_eq!(places[1].launch.row["request"], "#2");
+            // The rows are configurations the run tool starts, never debugged.
+            let icons = crate::run_icons::place_icons(places);
+            assert_eq!(icons.len(), 2);
+            assert!(icons
+                .iter()
+                .all(|(_, g)| !g.debug && g.config.kind == "weep.http"));
+            assert!(HTTP_KEYS.iter().all(|k| here.lookups_keys().contains(k)));
+            assert!(!here.hidden_language_actions().contains(&"weep/http/"));
         }
     }
 }

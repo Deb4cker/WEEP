@@ -36,6 +36,7 @@ members = [
     "crates/weep-spell",
     "crates/weep-plugin",
     "crates/weep-pack-index",
+    "crates/weep-http",
 ]
 exclude = [
     "crates/tree-sitter-scss",
@@ -47,6 +48,7 @@ exclude = [
     "crates/tree-sitter-go-modules",
     "crates/tree-sitter-kotlin-ng",
     "crates/tree-sitter-groovy",
+    "crates/tree-sitter-http-request",
 ]
 
 [workspace.package]
@@ -87,6 +89,7 @@ weep-dotnet = { path = "crates/weep-dotnet" }
 weep-gradle = { path = "crates/weep-gradle" }
 weep-maven = { path = "crates/weep-maven" }
 weep-cmake = { path = "crates/weep-cmake" }
+weep-http = { path = "crates/weep-http" }
 weep-vim = { path = "crates/weep-vim" }
 weep-spell = { path = "crates/weep-spell" }
 weep-plugin = { path = "crates/weep-plugin" }
@@ -151,6 +154,9 @@ tree-sitter-properties = "0.3"
 # (go.mod, go.sum, go.work) vendored in crates/tree-sitter-go-modules (its Cargo.toml).
 tree-sitter-go = "0.25"
 tree-sitter-go-modules = { path = "crates/tree-sitter-go-modules" }
+# The HTTP client's request files (`.http`, `.rest`; MIT): WEEP's own grammar, written in
+# crates/tree-sitter-http-request with its generated parser; not on crates.io.
+tree-sitter-http-request = { path = "crates/tree-sitter-http-request" }
 tempfile = "3"
 regex = "1"
 # The workspace walk behind Goto and the Search tool (the walker ripgrep uses: .gitignore, hidden files).

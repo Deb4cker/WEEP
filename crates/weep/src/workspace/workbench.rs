@@ -256,6 +256,9 @@ impl Workspace {
                 this.toolchains_indexed(cx);
                 // M12: the build tools' manifests below the root are known now.
                 this.build_tools_indexed(found.manifests, cx);
+                // A file whose own text names what it starts (a request
+                // file), opened before the index knew its language here.
+                this.places_indexed(cx);
                 // The databases pack: its tool shows once a file of it is here.
                 this.databases.files = found.databases;
                 this.databases_indexed(cx);

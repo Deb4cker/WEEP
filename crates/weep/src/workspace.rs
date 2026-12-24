@@ -36,6 +36,7 @@ mod folders; // files other programs create, delete or rename: the tree and Goto
 mod git_forms; // M10: the git-forms lane (History chips, the main menu's Git rows)
 mod goto_kinds; // M12 (lane 8): run configurations, Git and snapshots in Goto
 mod grid_edits; // the databases pack, step 7: a result grid's edits submitted, the questions
+mod http; // the HTTP client: a request file's environment, its status item, the request at the caret
 mod junctions; // WEEP's own: resizing at the junctions of two gaps
 mod main_icons; // C and C++: a run icon on a source's `main`
 mod manifest; // M9: the crates lane
@@ -1322,6 +1323,8 @@ pub struct Workspace {
     /// The web pack: the documents whose tests the syntax tree names.
     test_icons: test_icons::State,
     main_icons: main_icons::State,
+    /// The HTTP client's chosen environment (`workspace/http.rs`).
+    http: http::State,
     /// M8: the debug sessions this workspace started, the last one debugged.
     debug: debug::DebugState,
     /// M8: the Debug, Breakpoints and Debugger Console tools' views.
@@ -1543,6 +1546,8 @@ impl Workspace {
         let todo = todo::TodoState::new(root.clone(), cx); // M12
                                                            // M10: the mute is kept with the workspace's layout.
         let muted = Layout::load_notifications_muted(&root);
+        // The HTTP client's environment, kept the same way.
+        let http = http::State::load(&root);
         let mut first_pane = Pane::new(cx);
         // The splits are not kept, so the one a workspace opens with takes
         // the zoom of the split that was active (`zoom.rs`).
@@ -1630,6 +1635,7 @@ impl Workspace {
             run_icons: Default::default(),
             test_icons: Default::default(),
             main_icons: Default::default(),
+            http,
             debug: debug::DebugState::default(),
             debug_views,
             debug_panel: cx.new(crate::debug_panel::DebugPanel::new), // M8 (agent E)
@@ -6685,19 +6691,24 @@ impl Workspace {
                     }))
                     // The databases pack: a SQL file's connection, the last
                     // item (`workspace/console.rs`); a click chooses it.
-                    .children(self.console_status(cx).map(|status| {
-                        let entity = entity.clone();
-                        div()
-                            .id("status-connection")
-                            .cursor_pointer()
-                            .when(status.bad, |d| d.text_color(theme.text_dangerous))
-                            .tooltip(Tooltip::text(status.tooltip))
-                            .on_click(move |_, window, cx| {
-                                entity
-                                    .update(cx, |this, cx| this.console_status_clicked(window, cx))
-                            })
-                            .child(status.text)
-                    }))
+                    .children(
+                        self.console_status(cx)
+                            .or_else(|| self.http_status(cx))
+                            .map(|status| {
+                                let entity = entity.clone();
+                                div()
+                                    .id("status-connection")
+                                    .cursor_pointer()
+                                    .when(status.bad, |d| d.text_color(theme.text_dangerous))
+                                    .tooltip(Tooltip::text(status.tooltip))
+                                    .on_click(move |_, window, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.file_status_clicked(window, cx)
+                                        })
+                                    })
+                                    .child(status.text)
+                            }),
+                    )
                     // Packs' items after WEEP's own (`workspace/packs.rs`):
                     // the text, its tooltip, its action on a click, as the
                     // toolchain's item.
@@ -6868,20 +6879,25 @@ impl Workspace {
             }))
             // The databases pack: a SQL file's connection as the last
             // segment (`workspace/console.rs`).
-            .children(self.console_status(cx).into_iter().flat_map(|status| {
-                let entity = entity.clone();
-                let item = div()
-                    .id("status-connection")
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.list_bg_hovered))
-                    .when(status.bad, |d| d.text_color(theme.text_dangerous))
-                    .on_click(move |_, window, cx| {
-                        entity.update(cx, |this, cx| this.console_status_clicked(window, cx))
-                    })
-                    .child(seg(format!(" {} ", status.text)));
-                [rule("│").into_any_element(), item.into_any_element()]
-            }))
+            .children(
+                self.console_status(cx)
+                    .or_else(|| self.http_status(cx))
+                    .into_iter()
+                    .flat_map(|status| {
+                        let entity = entity.clone();
+                        let item = div()
+                            .id("status-connection")
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.list_bg_hovered))
+                            .when(status.bad, |d| d.text_color(theme.text_dangerous))
+                            .on_click(move |_, window, cx| {
+                                entity.update(cx, |this, cx| this.file_status_clicked(window, cx))
+                            })
+                            .child(seg(format!(" {} ", status.text)));
+                        [rule("│").into_any_element(), item.into_any_element()]
+                    }),
+            )
             // Packs' items as the last segments (`workspace/packs.rs`).
             .children(
                 self.pack_status_items()
@@ -7426,6 +7442,7 @@ impl Render for Workspace {
             .map(|d| dotnet::actions(d, cx))
             .map(|d| toolchains::actions(d, cx))
             .map(|d| settings_menu::actions(d, cx))
+            .map(|d| http::actions(d, cx))
             // The main menu's Save As... and Unsplit All (`main_menu.rs`).
             .on_action(
                 cx.listener(|this, _: &crate::actions::SaveFileAs, window, cx| {

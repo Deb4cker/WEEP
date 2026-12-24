@@ -934,7 +934,8 @@ mod tests {
                 "python",
                 "dotnet",
                 "go",
-                "jvm"
+                "jvm",
+                "http"
             ]
         );
         for pack in crate::bundled_packs() {
@@ -1133,6 +1134,7 @@ mod tests {
                 "kotlinscript",
                 "groovy",
                 "java-properties",
+                "http",
             ]
         );
         let order: Vec<&str> = crate::SERVERS.iter().map(|s| s.id).collect();

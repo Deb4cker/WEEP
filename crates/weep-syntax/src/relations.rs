@@ -58,7 +58,7 @@ pub fn super_via(language: Language) -> Option<SuperVia> {
         | Language::Python
         | Language::Go
         | Language::Java => Some(SuperVia::Supertypes),
-        Language::GoMod | Language::GoSum | Language::GoWork => None,
+        Language::GoMod | Language::GoSum | Language::GoWork | Language::Http => None,
         // Kotlin's waits for a server that answers a type hierarchy
         // (`docs/java.md`, "Rung 1").
         Language::Kotlin | Language::Groovy | Language::Properties => None,
@@ -118,7 +118,7 @@ impl SyntaxTree {
             Language::Go => crate::go::declarations(root, text, &mut out),
             Language::Java => crate::jvm::java_declarations(root, text, &mut out),
             Language::Kotlin | Language::Groovy | Language::Properties => {}
-            Language::GoMod | Language::GoSum | Language::GoWork => {}
+            Language::GoMod | Language::GoSum | Language::GoWork | Language::Http => {}
             Language::C
             | Language::Cpp
             | Language::Json

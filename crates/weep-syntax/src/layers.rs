@@ -197,6 +197,7 @@ impl Language {
             "svelte" => Language::Svelte,
             "astro" => Language::Astro,
             "jig" => Language::Jig,
+            "http" => Language::Http,
             _ => return None,
         })
         // A disabled pack's language (`weep.packs.disabled`) is no layer:
@@ -242,6 +243,7 @@ pub(crate) fn embeds(language: Language) -> &'static str {
         Language::Razor => crate::dotnet::RAZOR_INJECTIONS,
         Language::Markdown => crate::markdown::INJECTIONS,
         Language::MarkdownInline => crate::markdown::INLINE_INJECTIONS,
+        Language::Http => crate::http::INJECTIONS,
         _ => "",
     }
 }

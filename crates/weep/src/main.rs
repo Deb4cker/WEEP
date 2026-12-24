@@ -582,6 +582,12 @@ fn main() {
     if let Some(code) = weep_cmake::launcher::main(&helper_args) {
         std::process::exit(code);
     }
+    // The HTTP client: WEEP as the launcher a `weep.http` row starts
+    // (`weep_http::launcher`): one request sent, its response printed into
+    // the run tab. It answers only to its flag.
+    if let Some(code) = weep_http::launcher::main(&helper_args) {
+        std::process::exit(code);
+    }
     // The databases' SSH tunnels: WEEP as the `SSH_ASKPASS` of the `ssh` it
     // runs (`weep_db::ssh`), which hands over a passphrase or a password
     // the session was given. It answers only to its variable.

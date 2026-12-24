@@ -295,6 +295,9 @@ impl Workspace {
     pub(super) fn launch_config(&mut self, config: &RunConfig, cx: &mut Context<Self>) -> bool {
         // A toolchain gone from the disk is found again first.
         self.toolchains_before_start(cx);
+        // The HTTP client: the request file's unsaved text is written
+        // first, since the launcher reads the file.
+        self.http_before_start(config, cx);
         // M9: a test configuration the Tests tool runs itself (the tests
         // lane), after its dependencies (in a run tab, through the chain's
         // gate) when it has any.
@@ -325,6 +328,11 @@ impl Workspace {
         // build row.
         if config.kind == weep_run::dotnet::BUILD {
             Self::dotnet_build_settings(&mut command, cx);
+        }
+        // The HTTP client: the workspace's chosen environment and the
+        // user's own `weep.http.*` keys on a `weep.http` row's call.
+        if weep_run::http::is_row(&config.kind) {
+            weep_run::http::apply(&mut command, &self.http_start(cx));
         }
         Ok(command)
     }
@@ -1013,7 +1021,11 @@ impl Workspace {
                 return;
             }
         }
-        let at_caret = self.run_icon_at_caret(cx).map(|g| g.config);
+        // In a request file, the request the caret is in.
+        let at_caret = self
+            .run_icon_at_caret(cx)
+            .map(|g| g.config)
+            .or_else(|| self.http_request_at_caret(cx));
         if let Some(config) = at_caret.or_else(|| self.run_icons.last_run.clone()) {
             self.run_generated(config, cx);
             return;

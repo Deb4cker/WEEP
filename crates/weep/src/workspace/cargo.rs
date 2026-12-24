@@ -405,6 +405,27 @@ impl Workspace {
         self.set_manifest_places(doc, cx);
     }
 
+    /// The index was read again: a document opened before its language
+    /// was known to be here (a file named on the command line) gets its
+    /// places now.
+    pub(super) fn places_indexed(&mut self, cx: &mut Context<Self>) {
+        let unwatched: Vec<Entity<Document>> = self
+            .documents
+            .iter()
+            .filter(|d| {
+                !self
+                    .cargo
+                    .places
+                    .iter()
+                    .any(|(w, _, _)| w.upgrade().is_some_and(|w| w == **d))
+            })
+            .cloned()
+            .collect();
+        for doc in unwatched {
+            self.manifest_places_opened(&doc, cx);
+        }
+    }
+
     /// What names the places in the text of the file at `path`: its build
     /// tool, for a manifest read here (rule 4: one that waits for its
     /// language's file waits for it here too); else the file's own kind of
