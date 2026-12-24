@@ -337,3 +337,60 @@ fn a_missing_coverage_module_is_said_with_its_install_line() {
         .collect();
     assert!(!names.iter().any(|n| n.contains("cov")), "{names:?}");
 }
+
+/// 2026-12-24: a uv project with no environment at all is told apart from
+/// files, and said with the line that makes one.
+#[test]
+fn a_uv_project_without_an_environment_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("mono");
+    let member = root.join("packages/core");
+    std::fs::create_dir_all(&member).unwrap();
+    let system = dir.path().join("usr/bin/python3");
+    std::fs::create_dir_all(system.parent().unwrap()).unwrap();
+    std::fs::write(&system, "").unwrap();
+    let ask = |dir: &Path, python: &Path| uv_project_without_environment(dir, Some(python), None);
+    // No uv: nothing to say.
+    std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"mono\"\n").unwrap();
+    assert_eq!(ask(&root, &system), None);
+    // uv's table, or its lock file; a member is its workspace's.
+    std::fs::write(
+        root.join("pyproject.toml"),
+        "[project]\nname = \"mono\"\n\n[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
+    )
+    .unwrap();
+    assert_eq!(ask(&root, &system), Some(root.clone()));
+    assert_eq!(ask(&member, &system), Some(root.clone()));
+    std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"mono\"\n").unwrap();
+    std::fs::write(root.join("uv.lock"), "version = 1\n").unwrap();
+    assert_eq!(ask(&root, &system), Some(root.clone()));
+    assert_eq!(
+        uv_project_without_environment(&root, None, None),
+        Some(root.clone())
+    );
+    // Another environment chosen for the workspace: the run is in it.
+    let other = dir.path().join("envs/other");
+    std::fs::create_dir_all(other.join("bin")).unwrap();
+    std::fs::write(other.join("pyvenv.cfg"), "version = 3.13.1\n").unwrap();
+    assert_eq!(ask(&root, &other.join("bin/python")), None);
+    // uv's named environment, then its `.venv`: an environment is there.
+    let named = root.join("env-x");
+    std::fs::create_dir_all(&named).unwrap();
+    std::fs::write(named.join("pyvenv.cfg"), "").unwrap();
+    assert_eq!(
+        uv_project_without_environment(&root, Some(&system), Some("env-x".as_ref())),
+        None
+    );
+    assert_eq!(ask(&root, &system), Some(root.clone()));
+    std::fs::create_dir_all(root.join(".venv")).unwrap();
+    std::fs::write(root.join(".venv/pyvenv.cfg"), "").unwrap();
+    assert_eq!(ask(&root, &system), None);
+    // The words name the project and the line.
+    let said = missing_without_environment("pytest-cov", &root, Some(&system));
+    assert!(
+        said.starts_with("pytest-cov is not installed in the interpreter the tests ran under (")
+            && said.contains("has no environment yet: `uv sync` there makes it")
+            && said.ends_with("then: uv add --dev pytest-cov"),
+        "{said}"
+    );
+}
