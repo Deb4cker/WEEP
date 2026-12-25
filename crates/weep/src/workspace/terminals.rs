@@ -280,6 +280,7 @@ impl Workspace {
         .detach();
         let id = self.next_terminal;
         self.next_terminal += 1;
+        self.debuggee_terminals.push(id);
         self.terminals.push((id, view));
         let panel = self.panel_mut(Side::Bottom);
         panel.tools.push(ToolTab {

@@ -1757,16 +1757,15 @@ typed (the same program, a new subcommand; not narrowed to its call).
   with the editor's badge counting 2 (two true reports the pull's answer
   used to wipe one of; whether to fold them is not settled, and Fleet was
   not seen on it); once, not again, a closed file's check warning was
-  missing from the Problems tool for some seconds; in a narrow panel the
-  tui headers of the TODO, Search and Problems tools and the Snapshots
-  row run their button into the words, the fleet skin's Tests header
-  shows a bare `…` for each count and at the narrowest lets the buttons
-  past the edge, and the fleet skin's Problems row drops its message and
-  cuts its place; the Settings search field's tui prompt has no blank
-  cell. Older than M12: in the tui skin an island's frame line runs
-  through the active tab's text; a keymap preset is applied at startup
-  only; the recent files list keeps a renamed file's old name; which
-  tools a panel held is not kept across a restart. Still different from
+  missing from the Problems tool for some seconds. The rest of that list
+  is settled (`docs/fleet-probe.md`, "Narrow panels, and the panels'
+  tools over a restart"): a keymap preset has been applied while WEEP
+  runs since 2026-12-14, and on 2026-12-25 the narrow headers and rows of
+  the TODO, Search, Problems, Snapshots and Tests tools, the badge over
+  an editor row's last tab, the frame line through the active tab's text,
+  the Settings search field's prompt, a renamed file in the recent files,
+  also when another program renamed it, and the panels' tools, which come
+  back after a restart as Fleet's do. Still different from
   Fleet in the Symbols tool: a TypeScript type alias keeps its name
   (Fleet's row reads `interface`), the popup keeps Goto's indent, a JSX
   badge's `<>` is the font's ligature.

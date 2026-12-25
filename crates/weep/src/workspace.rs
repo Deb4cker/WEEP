@@ -47,6 +47,7 @@ mod packs; // packs with code: their instances, actions, outcomes and processes
 mod packs_live; // packs taking effect while WEEP runs: what went taken away, languages detected again
 pub(crate) use packs::packs_gone_globally;
 mod dotnet_tools; // the C# and F# pack's rung 6: NuGet packages checked, EF Core's commands
+mod kept_tools; // the panels' tools over a restart
 mod panel_keys; // a panel's tool tabs by keys, the tab's menu by `show-context-menu`
 mod plugins; // the Plugins tab's menus, install and Remove, the packs' notifications
 mod problems; // M12: the Problems tool's side (the common tools)
@@ -290,6 +291,53 @@ impl Tool {
         }
     }
 
+    /// The tool's name in `layout.json`, never to be changed: a tool that
+    /// is one of a kind, and the terminal, whose tab starts a new shell.
+    /// `None` for a tab whose content is gone with WEEP (a run, a console
+    /// and its output, a docked file) and for a pack's tool.
+    pub fn saved_name(self) -> Option<&'static str> {
+        Some(match self {
+            Tool::Bookmarks => "bookmarks",
+            Tool::Breakpoints => "breakpoints",
+            Tool::BuildOutput => "buildOutput",
+            Tool::CallHierarchy => "hierarchy",
+            Tool::Cargo => "buildTool",
+            Tool::Coverage => "coverage",
+            Tool::Database => "database",
+            Tool::Debug => "debug",
+            Tool::DebuggerConsole => "debuggerConsole",
+            Tool::Disassembly => "disassembly",
+            Tool::Files => "files",
+            Tool::Gallery => "gallery",
+            Tool::Git => "git",
+            Tool::History => "history",
+            Tool::Memory => "memory",
+            Tool::Notifications => "notifications",
+            Tool::DotnetPackages => "packages",
+            Tool::ParallelStacks => "parallelStacks",
+            Tool::Preview => "preview",
+            Tool::Problems => "problems",
+            Tool::Search => "search",
+            Tool::Snapshots => "snapshots",
+            Tool::Structure => "symbols",
+            Tool::Todo => "todo",
+            Tool::Terminal => "terminal",
+            Tool::Tests => "tests",
+            Tool::Run
+            | Tool::PythonConsole
+            | Tool::FsharpConsole
+            | Tool::QueryOutput
+            | Tool::Docked
+            | Tool::Pack(_) => return None,
+        })
+    }
+
+    /// The tool of a [`saved_name`](Self::saved_name); `None` for a name
+    /// another version of WEEP wrote.
+    pub fn of_saved(name: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.saved_name() == Some(name))
+    }
+
     pub fn icon(self) -> &'static str {
         match self {
             Tool::Bookmarks => "expui/gutter/bookmark",
@@ -526,13 +574,6 @@ impl Panel {
             self.halves.remove(ix);
             self.current = 0;
             self.ratio = 0.5;
-        }
-    }
-
-    fn layout(&self) -> PanelLayout {
-        PanelLayout {
-            open: self.open,
-            size: self.size,
         }
     }
 }
@@ -1291,6 +1332,9 @@ pub struct Workspace {
     packs: packs::PackState,
     /// Files shown in this workspace, most recent first (`goto/recent-file`).
     recent: Vec<PathBuf>,
+    /// Which files the recent ones are, for one another program renames
+    /// (`Workspace::reindex`).
+    recent_ids: std::collections::HashMap<PathBuf, weep_search::watch::FileId>,
     /// M12: the places the caret has been (`workspace/recent_locations.rs`),
     /// and the editor that was active, whose caret is a place once left.
     locations: crate::recent_locations::RecentLocations,
@@ -1313,6 +1357,9 @@ pub struct Workspace {
     /// The terminals (M5), by the id their panel tab carries.
     terminals: Vec<(usize, Entity<TerminalView>)>,
     next_terminal: usize,
+    /// The terminals that ran a debuggee, not a shell: not kept over a
+    /// restart.
+    debuggee_terminals: Vec<usize>,
     /// The Python pack's consoles, by their tabs' instance, and the one
     /// used last (where the editor's code goes).
     repls: Vec<(usize, Entity<crate::repl_tool::ReplView>)>,
@@ -1486,7 +1533,8 @@ impl Workspace {
             },
         )
         .detach();
-        let layout = Layout::load(&root);
+        let mut layout = Layout::load(&root);
+        let kept_tools = std::mem::take(&mut layout.tools);
         let name_menu = workspace_menu::NameState::load(&root);
         let locations = Self::load_locations(&root);
         let panels = [
@@ -1626,6 +1674,7 @@ impl Workspace {
             dotnet_views: Default::default(),
             packs: Default::default(),
             recent: layout.recent.clone(),
+            recent_ids: Default::default(),
             locations,
             locations_left: None,
             goto_preview_hidden: layout.goto_preview_hidden,
@@ -1638,6 +1687,7 @@ impl Workspace {
             notifications_return: None,
             terminals: Vec::new(),
             next_terminal: 0,
+            debuggee_terminals: Vec::new(),
             repls: Vec::new(),
             next_repl: 0,
             last_repl: None,
@@ -1704,7 +1754,9 @@ impl Workspace {
         // M12: the bookmarks the same way, and the tool's events.
         this.init_bookmarks(window, cx);
         // `launchTerminalOnOpen`: a shell in the bottom panel, the editor keeping the focus.
-        if Self::settings(cx).launch_terminal_on_open() {
+        // The panels' tools as they were left (`workspace/kept_tools.rs`).
+        this.restore_tools(kept_tools, window, cx);
+        if Self::settings(cx).launch_terminal_on_open() && !this.show_restored_terminal() {
             this.new_terminal(None, false, window, cx);
         }
         this.refresh_git(cx);
@@ -1758,10 +1810,12 @@ impl Workspace {
     }
 
     fn layout(&self) -> Layout {
+        let [left, bottom, right] = self.kept_panels();
         Layout {
-            left: self.panels[0].layout(),
-            bottom: self.panels[1].layout(),
-            right: self.panels[2].layout(),
+            left: left.0,
+            bottom: bottom.0,
+            right: right.0,
+            tools: [left.1, bottom.1, right.1].map(Some),
             recent: self.recent.clone(),
             goto_preview_hidden: self.goto_preview_hidden,
             recent_runs: self.recent_runs.clone(),
@@ -3936,16 +3990,17 @@ impl Workspace {
                                 })
                                 .child("×"),
                         );
+                    let over_line = |fill| crate::skin::over_line(fill, theme.island_background);
                     let label = div()
                         .h(px(cell.h))
                         .flex()
                         .flex_shrink_0()
                         .map(|d| {
                             if focused {
-                                d.bg(theme.tab_bg_selected_focused)
+                                d.bg(over_line(theme.tab_bg_selected_focused))
                                     .text_color(theme.tab_text_selected)
                             } else if selected {
-                                d.bg(theme.tab_bg_selected)
+                                d.bg(over_line(theme.tab_bg_selected))
                                     .text_color(theme.tab_text_selected)
                             } else {
                                 d.bg(theme.island_background)
@@ -5352,6 +5407,7 @@ impl Workspace {
         // the selected one filled (reverse video while the panel has the
         // focus), the others plain text on the line, one cell of line after
         // each. A closable tab's `×` takes that cell on hover.
+        let over_line = |fill| crate::skin::over_line(fill, theme.island_background);
         let label = |text: String, active: bool, focused: bool| {
             let chars = text.chars().count();
             div()
@@ -5362,10 +5418,10 @@ impl Workspace {
                 .cursor_pointer()
                 .map(|d| {
                     if focused {
-                        d.bg(theme.tab_bg_selected_focused)
+                        d.bg(over_line(theme.tab_bg_selected_focused))
                             .text_color(theme.tab_text_selected)
                     } else if active {
-                        d.bg(theme.tab_bg_selected)
+                        d.bg(over_line(theme.tab_bg_selected))
                             .text_color(theme.tab_text_selected)
                     } else {
                         d.bg(theme.island_background)
@@ -5378,9 +5434,12 @@ impl Workspace {
         };
         // Every tab is in the strip; when they do not fit they scroll by
         // whole cells in the room before the ` + `, which keeps its place
-        // (the frame's top edge less two cells at either end and the
-        // three of the `+`), as Fleet's row does (`workspace/tab_strip.rs`).
-        let room = cols.saturating_sub(4).saturating_sub(3);
+        // (the frame's top edge less two cells at either end, a docked
+        // editor's badge and the three of the `+`), as Fleet's row does
+        // (`workspace/tab_strip.rs`).
+        let tab = panel.tools.get(panel.active).copied();
+        let edges = self.tool_tui_edges(tab, cell, theme, m, cx);
+        let room = crate::skin::strip_cols(cols, edges.top_end_cols).saturating_sub(3);
         let mut tabs: Vec<gpui::AnyElement> = Vec::new();
         for (slot, row) in self.half_row(side, h).into_iter().enumerate() {
             let ix = match row {
@@ -5602,8 +5661,6 @@ impl Workspace {
                 .child(label(" + ".into(), false, false))
                 .into_any_element(),
         );
-        let tab = panel.tools.get(panel.active).copied();
-        let edges = self.tool_tui_edges(tab, cell, theme, m, cx);
         crate::skin::framed_edges(
             cell,
             &panel.tui_grid,

@@ -32,6 +32,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use weep_git::StatusEntry;
+use weep_search::watch::{renamed, FileId};
 use weep_search::{match_chars, FileIndex, GrepQuery};
 
 /// What runs when a confirm dialog's button is pressed: the button's index.
@@ -211,8 +212,11 @@ impl Workspace {
         };
         let root = self.root.clone();
         let exclude = crate::settings::for_root(cx, &root).files_exclude(); // M10
+        let before = self.file_index.clone();
+        let recent = self.recent.clone();
+        let ids = self.recent_ids.clone();
         cx.spawn(async move |this, cx| {
-            let (index, stamps, took, found) = cx
+            let (index, stamps, took, found, recent) = cx
                 .background_spawn(async move {
                     let start = std::time::Instant::now();
                     let (index, stamps) = FileIndex::build_stamped(&root, &exclude);
@@ -221,7 +225,14 @@ impl Workspace {
                     // over a tree of 277,000 files it took 770 ms, which on
                     // the main thread held the window (`docs/fleet-probe.md`).
                     let found = Indexed::of(&root, index.entries());
-                    (index, stamps, took, found)
+                    // The recent files another program renamed since the
+                    // last walk, and which files the others are now.
+                    let renames = renamed(&before, &index, &recent, &ids);
+                    let ids: HashMap<PathBuf, FileId> = recent
+                        .into_iter()
+                        .filter_map(|p| FileId::read(&p).map(|id| (p, id)))
+                        .collect();
+                    (index, stamps, took, found, (renames, ids))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -233,6 +244,7 @@ impl Workspace {
                     return;
                 }
                 let before = std::mem::replace(&mut this.file_index, Arc::new(index));
+                this.recent_renamed(recent.0, recent.1);
                 // Its folders are looked at for files other programs make,
                 // the next look waiting by the walk's time too.
                 this.folders_walked(stamps, took);
@@ -326,6 +338,33 @@ impl Workspace {
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_path_buf());
         self.recent.truncate(50);
+        if let Some(id) = FileId::read(path) {
+            self.recent_ids.insert(path.to_path_buf(), id);
+        }
+    }
+
+    /// After a walk: the recent files another program renamed take their
+    /// new names, in their places in the list. Their tabs, and all else
+    /// kept under the old path, stay as they are: the open document is
+    /// shown as deleted, as when the walk could not tell.
+    fn recent_renamed(&mut self, renames: Vec<(PathBuf, PathBuf)>, ids: HashMap<PathBuf, FileId>) {
+        for (path, id) in ids {
+            self.recent_ids.insert(path, id);
+        }
+        for (from, to) in &renames {
+            for path in self.recent.iter_mut().filter(|p| *p == from) {
+                *path = to.clone();
+            }
+            if let Some(id) = self.recent_ids.remove(from) {
+                self.recent_ids.insert(to.clone(), id);
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        self.recent.retain(|path| seen.insert(path.clone()));
+        self.recent_ids.retain(|path, _| seen.contains(path));
+        if !renames.is_empty() {
+            self.save_layout();
+        }
     }
 
     /// Focus moves after the current update, through this workspace's window.

@@ -49,6 +49,49 @@ use std::rc::Rc;
 /// What a tool asks of the workspace (the debugger tools' event).
 pub use crate::debug_tool::DebugViewEvent as ToolEvent;
 
+/// How the fleet skin's header of counts and buttons shows in its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderForm {
+    /// `9 failed  1 ignored`, the buttons in the same row.
+    Words,
+    /// `9  1` in their colours, as Fleet's problems widget folds to the
+    /// bare count in a narrow split.
+    Numbers,
+    /// Not even the numbers fit beside the buttons.
+    Stacked,
+}
+
+/// The form of a header in a row `room` wide (0: not laid out yet), its
+/// counts `words` or `numbers` wide and its buttons `buttons`, `gap` apart.
+pub fn header_form(room: f32, words: f32, numbers: f32, gap: f32, buttons: f32) -> HeaderForm {
+    if room <= 0. || words + gap + buttons <= room {
+        HeaderForm::Words
+    } else if numbers + gap + buttons <= room {
+        HeaderForm::Numbers
+    } else {
+        HeaderForm::Stacked
+    }
+}
+
+/// Measures its parent's width into `width` while painting.
+pub fn measure_width(width: &Rc<std::cell::Cell<f32>>) -> impl IntoElement {
+    let width = width.clone();
+    gpui::canvas(
+        move |bounds, window, _| {
+            let w = f32::from(bounds.size.width);
+            if (width.get() - w).abs() > 0.01 {
+                width.set(w);
+                skin::redraw(window);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// What every M9 tool view holds.
 pub struct ToolShell {
     focus_handle: FocusHandle,
@@ -235,6 +278,19 @@ impl RustTools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_headers_counts_fold_to_numbers_then_leave_the_row() {
+        // The Tests tool's 7 buttons (188) beside "1 failed 2 passed 1
+        // ignored" (about 170): a wide panel, the default one, the least.
+        let form = |room| header_form(room, 170., 38., 8., 188.);
+        assert_eq!(form(0.), HeaderForm::Words);
+        assert_eq!(form(500.), HeaderForm::Words);
+        assert_eq!(form(366.), HeaderForm::Words);
+        assert_eq!(form(336.), HeaderForm::Numbers);
+        assert_eq!(form(234.), HeaderForm::Numbers);
+        assert_eq!(form(176.), HeaderForm::Stacked);
+    }
 
     /// Every tool here has a panel to open in and a place in the chooser.
     #[test]

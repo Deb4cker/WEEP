@@ -103,7 +103,9 @@ as UI), tmux and vim (status line, command line), Neovide (a grid editor on a GP
 ### Tabs (the island's top edge)
 - Set into the frame's top edge from the third column: ` ◆ name ● ` per tab. Selected and focused:
   filled with `tab_bg_selected_focused` (reverse video); selected: `tab_bg_selected`. Others are
-  plain text on the frame line, with one cell of line between tabs.
+  plain text on the frame line, with one cell of line between tabs. The fill is laid over
+  `island_background` (`skin::over_line`), as the tokens are translucent and the frame's line
+  ran through the name.
 - `●` dirty; `×` replaces it on hover (one cell, not two: no reserved gap when clean). Preview tabs
   are italic.
 - The panel's tool tabs (Files, Search, Git, History, `+`) use the same form.
@@ -170,7 +172,9 @@ as UI), tmux and vim (status line, command line), Neovide (a grid editor on a GP
 - **Problems badge:** set into the frame's top edge at the right: ` ✓ ` on success, ` ✗ 3  ▲ 1 `
   with error and warning colours, a filled cell when hovered. The problems widget opens under it as
   a box with one row per problem: `✗ 12:5  message`. M10: a ` ≡ ` after the box's title opens the
-  "Sort by" menu (Line Number, Severity, the current one checked) under the pointer.
+  "Sort by" menu (Line Number, Severity, the current one checked) under the pointer. The tabs
+  end where the badge begins (`Edges::top_end_cols`, `skin::strip_cols`), a docked editor's
+  tabs and ` + ` in a panel too: before 2026-12-25 the badge covered the last tab's end.
 - **Quick fixes (M10):** a box under the caret's row (over it when there is no room), the problem
   as its title (`✗ message`), a row per fix (the selected filled, a disabled one dim), "Preview fix
   Ctrl+P" set into the bottom edge; the preview a second box under it, a row per changed line: its
@@ -528,6 +532,8 @@ Vim mode's forms, drawn by the same code (`workspace/vim.rs`), with Helix's word
   tooltip ("Reset to default: On focus change"); it is a Tab stop before the row's control
   (`tui_stops`; a link row's mark is its only stop), filled while focused, showing `↩` then
   too. Enter or Space on it resets and hands the focus to the stop after it.
+- The search field: the painted lens, `›` while focused, a blank cell, the query
+  (`TextInput::tui_blank`; before 2026-12-25 without the blank).
 - The scope row (M10): ` Global ` and ` workspace ` side by side after the search field, the scope
   shown filled as a selected tab, the other a click away; the workspace scope's toolchain row is
   `[ Rust 1.95.0  ▾ ]` and opens the Toolchains box.
@@ -793,7 +799,9 @@ Each lane adds its tool's own form here as it builds it.
   `text_tertiary`, the changed files (`main.rs, lib.rs +3`, or `Before restore: …`) in
   `list_text`, cut with `…` a blank cell before the time (2026-12-07, before the `…` touched
   it), the time (`10:01 Dec 2, 2026`) in `list_text_secondary` at the right; the
-  selected row filled, with `[ Restore ]` after the time. A right click opens the row menu
+  selected row filled, with `[ Restore ]` after the time. In a narrow panel the button stays
+  whole and the time gives way (`10:01 …`), then goes; the files keep at least eight cells
+  before that (`tui_row_cols`). A right click opens the row menu
   (Show Changes, Restore..., Delete...). Empty: the empty tool's rows (`◶`, "No snapshots",
   `[ Make Snapshot ]`).
 - **Banners** (`banner.rs`): a floating banner is a box framed in its style's
@@ -829,7 +837,8 @@ its symbols", "This file type is not supported" or "No symbols in this file").
 - Row 1: a rule with the counter set in (the Search tool's words, `3 results in 2 files`, or a
   bad pattern's error in `text_dangerous`) and `[Refresh]` at its right end, as the
   Search tool's `[≡]` and the Problems tool's `[Sort]` (the font has no `↻`; 2026-12-07, before
-  `[↻]`, drawn from a fallback font).
+  `[↻]`, drawn from a fallback font). In a narrow panel the counter is cut with `…`, a blank
+  cell before the button (`skin::section_title`), as the Search tool's.
 - Then the Search tool's result rows (`search_tool::ResultList::tui_row`): a file row
   `▾ ◆ name  dir` (the blank cell after the chevron since 2026-12-07) with its count at the right end, a match `├─ 12│ text` with the match
   filled in `search.match.*`; scrolled by whole rows, the bar on the island's right edge.
@@ -904,7 +913,9 @@ Seen on SQLite under `xprobe.py`, 2026-12-06.
   is left out), and `[Sort]` right-aligned in `text_secondary`, one cell from the frame. A click
   on the warnings' or the weak warnings' count takes its kind out of the list or puts it back
   (errors always show); a kind left out is drawn in `text_tertiary`. `[Sort]` opens the
-  widget's "Sort by" menu.
+  widget's "Sort by" menu. `[Show]` and `[Preview]` stand before it. Where the row is too
+  narrow the buttons are `[◉] [◫] [≡]`, with their words as tooltips, then the counts
+  `✗ 2  ▲ 1  △ 3`, then the buttons bare (`tui_header_form`).
 - Then the list on whole rows (`tui_list`, its scroll bar on the frame). A file's row:
   ` ▾ name folder` (`▸` when closed; the folder in `list_text_secondary`) and the count of its
   listed problems right-aligned, one cell from the frame. A problem's row: three cells in, the

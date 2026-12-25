@@ -5917,9 +5917,9 @@ same done again. WEEP's rows are `workspace/tab_strip.rs` (`row_follow`) on
 
 WEEP's own cases: while a dragged tab has left its row or the row shows the gap, the row is
 left alone; it follows after the release or Escape (a band that opened a panel beside a full
-row). In the tui skin the panel's rows follow in whole cells, a cell clear; an editor row's
-last tab can still end under the badge at the frame's right (`× 2`), as when it is opened: the
-badge lies over the row's end, before this change too. Not measured: a row whose tabs change
+row). In the tui skin the panel's rows follow in whole cells, a cell clear; an editor row ends
+where the badge at the frame's right begins (since 2026-12-25; the badge lay over the last
+tab's end before). Not measured: a row whose tabs change
 their own width (a zoom step, a title that grows), Fleet's bottom and right panels, and Fleet's
 row while a tab is dragged. No constant was added.
 
@@ -8545,3 +8545,44 @@ Fleet has no HTTP client, so nothing was measured; every value is an estimate.
 | "Open response" under a run's output | the run tab's fix row (`OutLine::Offer`): `link`, `ghost_hovered` under the pointer | the fix row |
 | A request file looked at again for unresolved names | 500 ms after the last edit (`INSPECT_DELAY`) | estimate |
 | A response document's file name | cut after 60 characters | estimate |
+
+## Narrow panels, and the panels' tools over a restart (Linux, `xprobe.py` displays 1080 to 1093, scale 2, 2026-12-25)
+
+Fleet 1.48 on the probe fixture, its left panel dragged to its least width (200 px) and its
+editor split dragged to 196, 120 and 89 px.
+
+| Fleet | Seen |
+|---|---|
+| Search at 200 px | the counter ("1000+ results in 22 files") and the sliders icon both whole; a file's row keeps its name and its count, the folder is shortened in the middle |
+| History at 200 px | a commit's second line and each filter's word cut with `…`, the chevrons whole |
+| The problems widget in a narrow split | a row's message cut with `…`, its place (`:37`) always whole; the tags "1 error", "3 warnings" fold to the count alone in its colour |
+| Closed and started again from its workspace entry | each panel's tools in their order, the one shown, the open panels, their sizes, a panel's two halves; a Terminal tab with a new shell |
+| Stored for it | an entity a tool, `ToolAnchor`: `position` ("LeftPanelBottom", "BottomPanel") and `toolKind` ("breakpoints") |
+| Killed (`SIGTERM`), or started with a path | the tools partly lost and the panels shut; a path makes a new entry with the default tools |
+
+Fleet has no Tests, Problems, TODO or Snapshots tool, so WEEP's follow the nearest row above.
+Its own values, all estimates; no size or colour was added:
+
+| What | Value |
+|---|---|
+| Header of counts and buttons, fleet skin (Tests, Problems; `rust_tools::header_form`) | the counts in words while they fit beside the buttons, else the bare numbers in their colours with the words in the tooltip; in the Tests tool, where not even those fit, the buttons in a second `breakpoints_header` row, `problems_tag_gap` apart when `debug_toolbar_gap` is too wide. The totals take what is left, cut with `…`, and go when not a letter fits |
+| Problems row, fleet skin | the place whole; who reports it at most half of what is left, the message the rest (the tui row's rule) |
+| Problems header, tui skin | `[◉]` Show, `[◫]` Editor Preview, `[≡]` Sort by, then the counts as `✗ 2  ▲ 1  △ 3`, then the glyphs without brackets |
+| Snapshots row, tui skin | the files keep 8 cells before the time is cut; the time goes below 6 cells |
+| Snapshots row, fleet skin | both lines cut with `…`, `debug_chevron_gap` before the button (cut hard under it before) |
+| Settings search field, tui skin | 13 cells at least, one more than before, for the prompt's blank cell; a field the chips leave under 8 cells has no blank |
+
+The panels' tools over a restart are in `layout.json`, in the panel's entry: `halves`, each with
+its `tools` by name (`Tool::saved_name`) and the `active` one, and `ratio` for two halves
+(`workspace/kept_tools.rs`). As in Fleet a terminal's tab comes back with a new shell; a run, a
+console and its output, a docked file, a debuggee's terminal and a pack's tool do not, and a
+panel that held nothing else opens shut. Unlike Fleet a path on the command line brings them
+back too, as WEEP keeps a layout a folder, and they are saved at each change of the panels, not
+only at the end (the tab shown at the end). `launchTerminalOnOpen` shows a terminal that came
+back and starts no second one.
+
+A recent file renamed by another program is found when the file index is built again: the file
+gone from its path is the one, by the file system's number and the time it was made, now under a
+new path (`weep_search::watch::renamed`). Its tab stays as a deleted file's. Not told: a rename
+while WEEP is not running, a new file written in the old one's place (a checkout), a move out of
+the index.
