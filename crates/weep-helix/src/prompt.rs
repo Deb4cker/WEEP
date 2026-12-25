@@ -3,7 +3,7 @@
 //! show their result while typed, and the shell prompts. The search itself
 //! (`n`, `N`, `*`) is here too, on weep-text's regex.
 
-use crate::engine::{Exec, Helix, Mode};
+use crate::engine::{Exec, Helix, Mode, ShellError};
 use crate::text::{self, ch, line_start, Range};
 use regex::Regex;
 use std::ops::Range as Span;
@@ -78,7 +78,9 @@ pub(crate) struct Prompt {
     history_at: Option<usize>,
     /// The selections when it opened: what a regex prompt works from, and
     /// what Escape puts back.
-    origin: (Vec<Range>, usize),
+    /// Moved through what is edited outside the engine meanwhile
+    /// (`Exec::observe`).
+    pub origin: (Vec<Range>, usize),
     register: Option<char>,
     wait_register: bool,
     extend: bool,
@@ -809,43 +811,80 @@ impl Exec<'_> {
     /// the text's end with `search.wrap-around`: it becomes the primary
     /// selection, or with `extend` one more.
     pub(crate) fn search_with(&mut self, re: &Regex, forward: bool, extend: bool) {
+        self.search_steps(re, forward, extend, 1);
+    }
+
+    /// `n` such steps, over the matches found once.
+    fn search_steps(&mut self, re: &Regex, forward: bool, extend: bool, n: usize) {
         let all: Vec<Span<usize>> = char_matches(&self.buf.text(), re)
             .into_iter()
             .filter(|m| !m.is_empty())
             .collect();
-        let primary = self.primary();
-        let found = if forward {
-            all.iter().find(|m| m.start >= primary.to())
+        let count = all.len();
+        // Round the text more than twice is where one round less ends.
+        let n = if n > 2 * count {
+            count + n % count.max(1)
         } else {
-            all.iter().rev().find(|m| m.end <= primary.from())
+            n
         };
-        let found = match found {
-            Some(m) => Some(m.clone()),
-            None if self.hx.options.wrap_around => {
-                let m = if forward { all.first() } else { all.last() };
-                if m.is_some() {
-                    self.msg("Wrapped around document");
+        let wrap = self.hx.options.wrap_around;
+        let direction = self.primary().forward();
+        // What the primary selection covers: the match last gone to, with
+        // the selections it ran into.
+        let mut here = self.primary();
+        let mut wrapped = false;
+        let mut missed = false;
+        let mut added: Vec<Range> = Vec::new();
+        for _ in 0..n.max(1) {
+            let found = if forward {
+                all.get(all.partition_point(|m| m.start < here.to()))
+            } else {
+                let before = all.partition_point(|m| m.end <= here.from());
+                before.checked_sub(1).and_then(|i| all.get(i))
+            };
+            let found = match found {
+                None if wrap => {
+                    let m = if forward { all.first() } else { all.last() };
+                    wrapped |= m.is_some();
+                    m
                 }
-                m.cloned()
+                found => found,
+            };
+            let Some(m) = found else {
+                missed = true;
+                break;
+            };
+            let range = Range::new(m.start, m.end).directed(direction);
+            if extend {
+                added.push(range);
+                here = with_overlapping(range, &self.view.sel);
+            } else {
+                let mut ranges = self.view.sel.clone();
+                let at = self.view.primary;
+                ranges[at] = range;
+                self.set_sel(ranges, at);
+                here = self.primary();
             }
-            None => None,
-        };
-        let Some(m) = found else {
-            self.err("No more matches");
-            return;
-        };
-        let range = Range::new(m.start, m.end).directed(primary.forward());
-        let mut ranges = self.view.sel.clone();
-        let mut at = self.view.primary;
-        if extend {
-            ranges.push(range);
-            at = ranges.len() - 1;
-        } else {
-            ranges[at] = range;
+            if self.out_of_time() {
+                break;
+            }
         }
-        self.set_sel(ranges, at);
-        self.out
-            .push(Effect::ScrollCaret(weep_vim::ScrollTo::Center));
+        if !added.is_empty() {
+            let mut ranges = self.view.sel.clone();
+            ranges.extend(added);
+            let last = ranges.len() - 1;
+            self.set_sel(ranges, last);
+        }
+        if wrapped {
+            self.msg("Wrapped around document");
+        }
+        if missed {
+            self.err("No more matches");
+        }
+        if !missed || n > 1 {
+            self.out
+                .push(Effect::ScrollCaret(weep_vim::ScrollTo::Center));
+        }
     }
 
     fn search_register(&mut self, forward: bool, extend: bool) {
@@ -858,9 +897,7 @@ impl Exec<'_> {
         match self.regex(&pattern) {
             Ok(re) => {
                 self.push_jump();
-                for _ in 0..n {
-                    self.search_with(&re, forward, extend);
-                }
+                self.search_steps(&re, forward, extend, n);
             }
             Err(e) => self.err(format!("Invalid regex: {e}")),
         }
@@ -926,7 +963,7 @@ impl Exec<'_> {
             return;
         };
         let inputs: Vec<String> = self.view.sel.iter().map(|r| r.text(self.buf)).collect();
-        let mut outputs: Vec<Result<String, String>> = Vec::new();
+        let mut outputs: Vec<Result<String, ShellError>> = Vec::new();
         for input in &inputs {
             let out = shell(line, input).map(|mut out| {
                 // A selection without a final line break takes none back.
@@ -935,7 +972,14 @@ impl Exec<'_> {
                 }
                 out
             });
-            outputs.push(out);
+            match out {
+                // The first failure ends it, nothing being changed; for `$` a
+                // failure is an answer, but no time left is not.
+                Err(e) if kind != PromptKind::KeepPipe || matches!(e, ShellError::OutOfTime(_)) => {
+                    return self.err(e.message());
+                }
+                out => outputs.push(out),
+            }
         }
         if kind == PromptKind::KeepPipe {
             let ranges: Vec<Range> = self
@@ -953,11 +997,7 @@ impl Exec<'_> {
             }
             return;
         }
-        if let Some(Err(e)) = outputs.iter().find(|o| o.is_err()) {
-            self.err(e.clone());
-            return;
-        }
-        let outputs: Vec<String> = outputs.into_iter().map(Result::unwrap_or_default).collect();
+        let outputs: Vec<String> = outputs.into_iter().flatten().collect();
         match kind {
             PromptKind::PipeTo => {}
             PromptKind::Pipe => self.replace_with_texts(outputs),
@@ -1126,7 +1166,7 @@ impl Exec<'_> {
             "run-shell-command" => match self.ctx.shell {
                 Some(shell) => match shell(args, "") {
                     Ok(out) => self.msg(out.trim_end().to_string()),
-                    Err(e) => self.err(e),
+                    Err(e) => self.err(e.message()),
                 },
                 None => self.err("No shell to run a command with here"),
             },
@@ -1232,6 +1272,17 @@ impl Exec<'_> {
     }
 }
 
+/// `range` with those of `others` (in order and apart) it overlaps.
+fn with_overlapping(range: Range, others: &[Range]) -> Range {
+    let first = others.partition_point(|o| o.to() <= range.from());
+    let (mut from, mut to) = (range.from(), range.to());
+    for o in others[first..].iter().take_while(|o| o.from() < range.to()) {
+        from = from.min(o.from());
+        to = to.max(o.to());
+    }
+    Range::new(from, to).directed(range.forward())
+}
+
 /// A regex's matches in `text` as char ranges.
 pub(crate) fn char_matches(text: &str, re: &Regex) -> Vec<Span<usize>> {
     let mut out = Vec::new();
@@ -1248,47 +1299,57 @@ pub(crate) fn char_matches(text: &str, re: &Regex) -> Vec<Span<usize>> {
 }
 
 /// `:reflow`: each paragraph's words laid out again in lines of at most
-/// `width` columns, under the paragraph's first line's indent and comment
-/// mark.
+/// `width` columns. The first line keeps its own indent and comment mark,
+/// the lines after it take the second one's, as Helix has it (a paragraph
+/// of one line: its own). A mark is one only where every line has it;
+/// elsewhere it is a word like another, so no text is lost.
 pub fn reflow(text: &str, width: usize, tab: usize) -> String {
+    /// A line's blanks and marks before its text.
+    fn lead(line: &str) -> &str {
+        let mark = |c: char| c.is_whitespace() || matches!(c, '/' | '#' | '*' | '>' | '-' | ';');
+        &line[..line.find(|c| !mark(c)).unwrap_or(line.len())]
+    }
+    fn blanks(line: &str) -> &str {
+        &line[..line.len() - line.trim_start().len()]
+    }
     let ends = text.ends_with('\n');
     let mut out: Vec<String> = Vec::new();
     let mut para: Vec<&str> = Vec::new();
     let flush = |para: &mut Vec<&str>, out: &mut Vec<String>| {
-        if para.is_empty() {
+        let Some(first) = para.first().copied() else {
             return;
-        }
-        let first = para[0];
-        let prefix_len = first
-            .char_indices()
-            .find(|(_, c)| !(c.is_whitespace() || matches!(c, '/' | '#' | '*' | '>' | '-' | ';')))
-            .map_or(first.len(), |(i, _)| i);
-        let mut prefix = &first[..prefix_len];
-        // A mark is a prefix only when every line has it.
-        if !para.iter().all(|l| l.starts_with(prefix)) {
-            let blank = first.len() - first.trim_start().len();
-            prefix = &first[..blank];
-        }
+        };
+        let mark = lead(first).trim();
+        let marked = para.iter().all(|l| lead(l).trim() == mark);
+        let prefix = if marked { lead } else { blanks };
+        let rest = prefix(para.get(1).copied().unwrap_or(first));
         let cols = |s: &str| {
             s.chars()
                 .map(|c| if c == '\t' { tab } else { 1 })
                 .sum::<usize>()
         };
+        let mut head = prefix(first);
         let mut line = String::new();
+        let mut used = 0;
         for word in para
             .iter()
-            .flat_map(|l| l[prefix.len().min(l.len())..].split_whitespace())
+            .flat_map(|l| l[prefix(l).len()..].split_whitespace())
         {
-            if !line.is_empty() && cols(prefix) + cols(&line) + 1 + cols(word) > width {
-                out.push(format!("{prefix}{line}"));
+            let wide = cols(word);
+            if !line.is_empty() && cols(head) + used + 1 + wide > width {
+                out.push(format!("{head}{line}"));
                 line.clear();
+                head = rest;
+                used = 0;
             }
             if !line.is_empty() {
                 line.push(' ');
+                used += 1;
             }
             line.push_str(word);
+            used += wide;
         }
-        out.push(format!("{prefix}{line}").trim_end().to_string());
+        out.push(format!("{head}{line}").trim_end().to_string());
         para.clear();
     };
     for l in text.lines() {

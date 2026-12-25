@@ -2609,7 +2609,7 @@ impl EditorView {
         let doc = self.document.read(cx);
         self.cursor.sync(&doc.buffer);
         // Helix mode: the char its block cursor stands on (`editor/vim.rs`).
-        if let Some(at) = self.helix_cursor() {
+        if let Some(at) = self.helix_cursor(cx) {
             return doc.buffer.offset_to_point(at.min(doc.buffer.len_chars()));
         }
         self.cursor.cursor_point(&doc.buffer)
@@ -4537,6 +4537,7 @@ impl EditorView {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.helix_flush(cx);
         self.focus_handle.focus(window, cx);
         if self.press_bar(event, cx) || self.press_hbar(event, cx) {
             return;
@@ -5778,6 +5779,7 @@ impl EntityInputHandler for EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.helix_flush(cx);
         let start = match range.or_else(|| {
             self.marked
                 .clone()

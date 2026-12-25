@@ -21,6 +21,8 @@ pub use buffer::{
 pub use editor::{Cursor, LineStep, Selection, TextEditor};
 pub use indent::Indent;
 pub use rename::{Lost, Rename};
+/// [`Buffer::rope`]'s type.
+pub use ropey::Rope;
 pub use session::{prefix_before, Jump, Session};
 
 /// Spaces per tab stop, the Fleet default ("Indent: 4 spaces").

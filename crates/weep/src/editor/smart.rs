@@ -834,6 +834,7 @@ impl EditorView {
         }
         let handle = self.focus_handle.clone();
         self.smart.blur = Some(cx.on_focus_out(&handle, window, |this, _, _, cx| {
+            this.helix_flush(cx);
             if this.smart.completion.is_some() || this.smart.signature.is_some() {
                 this.smart.completion = None;
                 this.smart.signature = None;
@@ -982,6 +983,7 @@ impl EditorView {
     /// typed prefix) and its additional edits in one undo step, a snippet
     /// as plain text with its first tabstop selected.
     fn accept_completion(&mut self, cx: &mut Context<Self>) -> bool {
+        self.helix_flush(cx);
         let Some(popup) = self.smart.completion.take() else {
             return false;
         };

@@ -230,7 +230,12 @@ impl Workspace {
         {
             chords.push(c);
         }
-        if crate::helix::route(key, mode, popup, takes, &chords) != Route::Engine {
+        let route = crate::helix::route(key, mode, popup, takes, &chords);
+        if route == Route::Keymap {
+            // Round the engine: the keys it holds are typed first.
+            editor.update(cx, |e, cx| e.helix_flush(cx));
+        }
+        if route != Route::Engine {
             return false;
         }
         let Some(key) = key else {

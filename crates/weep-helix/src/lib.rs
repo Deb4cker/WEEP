@@ -29,7 +29,8 @@ pub mod text;
 pub use commands::{Command, COMMANDS};
 pub use config::Listed;
 pub use engine::{
-    Completions, Context, Helix, HelixView, Info, Listing, Mode, ObjectKind, Options, Syntax,
+    Completions, Context, Helix, HelixView, Info, Listing, Mode, ObjectKind, Options, ShellError,
+    Syntax, Wants, KEY_TIME, MAX_COUNTED, MAX_MADE,
 };
 pub use keymap::{key_name, keys_text, parse_key, parse_keys, Binding, Keymaps, Menu};
 pub use persist::REGISTER_LIMIT;

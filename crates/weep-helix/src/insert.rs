@@ -4,11 +4,11 @@
 //! followed. The selection each caret came from is kept by its other end,
 //! moved through the edits, and is the selection again on Escape.
 
-use crate::engine::{Exec, Mode};
+use crate::engine::{Exec, Mode, Step};
 use crate::keymap::Binding;
 use crate::text::Range;
 use weep_text::{Buffer, Cursor};
-use weep_vim::{Key, KeyCode};
+use weep_vim::{Effect, Key, KeyCode};
 
 impl Exec<'_> {
     /// Moves the kept ends through what was edited since the last key.
@@ -39,8 +39,13 @@ impl Exec<'_> {
     }
 
     pub(crate) fn insert_key(&mut self, key: Key) -> bool {
-        if let Some(ins) = &mut self.view.insert {
-            ins.keys.push(key);
+        let plain = !key.ctrl && !key.alt;
+        let held = !self.view.path.is_empty();
+        if held && plain && key.code == KeyCode::Esc {
+            // Escape lets go of the keys held (`j` of `jk`): they are typed
+            // and insert mode goes on, as Helix has it.
+            self.type_held();
+            return true;
         }
         let mut path = self.view.path.clone();
         path.push(key);
@@ -56,23 +61,24 @@ impl Exec<'_> {
                 self.run_in_insert(&binding);
                 true
             }
-            None => {
-                // Keys held for a longer binding (`jk`) are typed after all.
-                let held = std::mem::take(&mut self.view.path);
-                self.view.typed.clear();
-                if !held.is_empty() {
-                    for k in held {
-                        self.type_key(k);
-                    }
-                    if self.hx.keymaps.lookup(Mode::Insert, &[key]).is_some() {
-                        if let Some(ins) = &mut self.view.insert {
-                            ins.keys.pop();
-                        }
-                        return self.insert_key(key);
-                    }
+            None if held => {
+                self.type_held();
+                if plain && matches!(key.code, KeyCode::Char(_)) {
+                    // Typed with them, even one that begins a binding: `jjk`
+                    // is three chars, as in Helix.
+                    return self.type_key(key);
                 }
-                self.type_key(key)
+                self.insert_key(key)
             }
+            None => self.type_key(key),
+        }
+    }
+
+    /// The keys held for a longer binding typed after all.
+    pub(crate) fn type_held(&mut self) {
+        self.view.typed.clear();
+        for k in std::mem::take(&mut self.view.path) {
+            self.type_key(k);
         }
     }
 
@@ -81,16 +87,33 @@ impl Exec<'_> {
     fn type_key(&mut self, key: Key) -> bool {
         match key.code {
             KeyCode::Char(c) if !key.ctrl && !key.alt => {
-                self.cur
-                    .type_char(self.buf, c, self.ctx.auto_pairs, self.ctx.indenter);
+                self.step(&Step::Type(c));
                 true
             }
-            _ => {
-                if let Some(ins) = &mut self.view.insert {
-                    ins.keys.pop();
-                }
-                false
+            _ => false,
+        }
+    }
+
+    /// Does one step of an insert, and keeps it for `.`.
+    pub(crate) fn step(&mut self, step: &Step) {
+        match step {
+            Step::Type(c) => {
+                self.cur
+                    .type_char(self.buf, *c, self.ctx.auto_pairs, self.ctx.indenter);
+                self.note(Step::Type(*c));
             }
+            Step::Register(name) => {
+                let values = self.read_register(*name);
+                self.insert_values(&values);
+                self.note(Step::Register(*name));
+            }
+            Step::Run(binding) => self.run_in_insert(binding),
+        }
+    }
+
+    fn note(&mut self, step: Step) {
+        if let Some(ins) = &mut self.view.insert {
+            ins.steps.push(step);
         }
     }
 
@@ -98,6 +121,21 @@ impl Exec<'_> {
     /// on the carets; any other sees a cursor at each caret, and insert
     /// mode goes on after it unless it left the mode.
     fn run_in_insert(&mut self, binding: &Binding) {
+        let serial = self.view.insert.as_ref().map(|i| i.serial);
+        let said = self.out.len();
+        self.run_at_carets(binding);
+        // A step of this insert, if it still is one; not what only asked the
+        // app or waits for more (completion, a prompt, a register's name).
+        let asked = self.out[said..]
+            .iter()
+            .any(|e| !matches!(e, Effect::Message(_) | Effect::Error(_)));
+        let same = self.view.insert.as_ref().map(|i| i.serial) == serial;
+        if same && !asked && self.view.wait.is_none() && self.view.prompt.is_none() {
+            self.note(Step::Run(binding.clone()));
+        }
+    }
+
+    fn run_at_carets(&mut self, binding: &Binding) {
         let aware = match binding {
             Binding::Command(ix) => INSERT_AWARE.contains(&crate::commands::COMMANDS[*ix].name),
             _ => false,
@@ -137,45 +175,89 @@ impl Exec<'_> {
     /// step.
     pub(crate) fn leave_insert(&mut self) {
         self.track_insert();
+        let ranges = self.insert_ranges();
         let Some(ins) = self.view.insert.take() else {
             self.view.mode = Mode::Normal;
             return;
         };
-        let carets: Vec<usize> = self.cur.selections().iter().map(|s| s.head).collect();
         let primary = self.cur.primary_order();
-        let ranges: Vec<Range> = if ins.anchors.len() == carets.len() {
-            carets
-                .iter()
-                .zip(&ins.anchors)
-                .map(|(&c, a)| match a {
-                    Some(a) if ins.append && *a < c => Range::new(*a, c),
-                    Some(a) if !ins.append && *a > c => Range::new(*a, c),
-                    _ => Range::point(c),
-                })
-                .collect()
-        } else {
-            carets.iter().map(|&c| Range::point(c)).collect()
-        };
         self.buf.merge_undo_steps(ins.depth);
         self.cur.commit();
         self.view.mode = Mode::Normal;
         self.set_sel(ranges, primary);
-        if self.hx.replaying == 0 {
-            let mut keys = ins.keys;
-            // Without the key that left the mode.
-            keys.pop();
-            self.hx.last_insert = Some((ins.started, keys));
+        // A macro's insert is the last one too; `.`'s own is the same again.
+        if let (false, Some(command)) = (self.repeating, ins.command) {
+            self.hx.last_insert = Some((command, ins.steps));
         }
     }
 
-    /// A register's values typed at the carets, each caret its own.
-    pub(crate) fn insert_values(&mut self, values: &[String]) {
-        let n = self.cur.selections().len();
-        if values.len() == n && n > 1 {
-            self.cur.paste(self.buf, &values.join("\n"));
-        } else {
-            self.cur.insert(self.buf, &values.join("\n"));
+    /// The selection behind each caret of insert mode, as Escape makes it.
+    fn insert_ranges(&self) -> Vec<Range> {
+        let carets = self.cur.selections();
+        let anchors = self
+            .view
+            .insert
+            .as_ref()
+            .filter(|i| i.anchors.len() == carets.len());
+        carets
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let c = s.head;
+                match anchors.map(|ins| (ins.anchors[i], ins.append)) {
+                    Some((Some(a), true)) if a < c => Range::new(a, c),
+                    Some((Some(a), false)) if a > c => Range::new(a, c),
+                    _ => Range::point(c),
+                }
+            })
+            .collect()
+    }
+
+    /// The selections as a register reads them (`.`, `#`): in insert mode
+    /// those behind the carets, `a`'s with the char the cursor is on.
+    pub(crate) fn live_ranges(&mut self) -> Vec<Range> {
+        if self.view.mode != Mode::Insert {
+            return self.view.sel.clone();
         }
+        self.track_insert();
+        let len = self.len();
+        self.insert_ranges()
+            .into_iter()
+            .map(|r| {
+                if r.forward() && !r.is_empty() {
+                    Range::new(r.anchor, (r.head + 1).min(len))
+                } else {
+                    r.widened(self.buf)
+                }
+            })
+            .collect()
+    }
+
+    /// A register's values typed at the carets, each caret its own; carets
+    /// past the last value take that one again, as a paste does.
+    pub(crate) fn insert_values(&mut self, values: &[String]) {
+        let Some(last) = values.len().checked_sub(1) else {
+            return;
+        };
+        let carets = self.cur.selections();
+        let made = (0..carets.len())
+            .map(|i| values[i.min(last)].len())
+            .fold(0, usize::saturating_add);
+        if !self.fits(made, carets.len() > values.len()) || !self.replay_fits(made) {
+            return;
+        }
+        let primary = self.cur.primary_order();
+        let edits = carets
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let text = values[i.min(last)].clone();
+                let end = text.chars().count();
+                (s.range(), text, end)
+            })
+            .collect();
+        self.cur
+            .replace_ranges_with_carets(self.buf, edits, primary);
     }
 
     pub(crate) fn insert_newline(&mut self) {

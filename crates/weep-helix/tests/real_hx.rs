@@ -58,12 +58,20 @@ fn bytes(keys: &str) -> Vec<Vec<u8>> {
 }
 
 fn real(hx: &std::path::Path, n: usize, text: &str, keys: &str) -> String {
-    real_in(hx, n, None, text, keys)
+    real_in(hx, n, None, "", text, keys)
 }
 
 /// [`real`], the file first committed with the text `base` in a git
 /// repository of its own (the changes are against it).
-fn real_in(hx: &std::path::Path, n: usize, base: Option<&str>, text: &str, keys: &str) -> String {
+/// `more` is put after the harness's own config.
+fn real_in(
+    hx: &std::path::Path,
+    n: usize,
+    base: Option<&str>,
+    more: &str,
+    text: &str,
+    keys: &str,
+) -> String {
     let dir = std::env::temp_dir().join(format!("weep-helix-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("home")).unwrap();
@@ -95,7 +103,7 @@ fn real_in(hx: &std::path::Path, n: usize, base: Option<&str>, text: &str, keys:
     }
     std::fs::write(&file, text).unwrap();
     // Spaces, as the engine's default indent, and no popups over the text.
-    std::fs::write(&config, "[editor]\nauto-info = false\n").unwrap();
+    std::fs::write(&config, format!("[editor]\nauto-info = false\n{more}")).unwrap();
     std::fs::write(dir.join("languages.toml"), "").unwrap();
     let line = format!(
         "stty rows 40 cols 120; {} -c {} {}",
@@ -193,7 +201,7 @@ fn the_changes_keys_do_as_the_real_helix() {
             .enumerate()
             .map(|(n, keys)| {
                 let hx = &hx;
-                s.spawn(move || real_in(hx, 9000 + n, Some(GIT_BASE), GIT_TEXT, keys))
+                s.spawn(move || real_in(hx, 9000 + n, Some(GIT_BASE), "", GIT_TEXT, keys))
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
@@ -515,7 +523,101 @@ const CASES: &[(&str, &str)] = &[
     ("c\nb\na\n", "%<A-s>:sort<ret>"),
     ("one\ntwo\nthree\n", ":3<ret>d"),
     ("one\ntwo\nthree\n", ":goto 2<ret>d"),
+    // The fixes of 2026-12-24. `.` is the command again, not its count.
+    ("one\ntwo\n", "2oadd<esc>."),
+    ("one\ntwo\n", "2oadd<esc>3."),
+    ("ab\ncd\n", "3iX<esc>."),
+    ("abc\ndef\n", "2cX<esc>j."),
+    ("ab\ncd\n", "5i<ret>x<esc>."),
+    ("abc\ndef\n", "y\"_cX<esc>j.p"),
+    ("one two\nthree\n", "iab<C-w>c<esc>j."),
+    ("abc\ndef\n", "QiX<esc>QoY<esc>qj."),
+    ("one\n", "2oa<esc>u"),
+    ("one\n", "2oa<esc>.u"),
+    // A register at several carets.
+    ("ab\ncd\nef\n", "Cyi<C-r>\"<esc>"),
+    ("ab\ncd\nef\n", "xCyi<C-r>\"<esc>"),
+    ("ab\ncd\nef\n", "CCy,i<C-r>\"<esc>"),
+    ("ab\ncd\nef\n", "xyCCi<C-r>\"<esc>"),
+    ("abc def\n", "wi<C-r>.<esc>"),
+    ("abc def\n", "wixy<C-r>.<esc>"),
+    ("abc def\n", "wa<C-r>.<esc>"),
+    ("ab\ncd\nef\n", "CCi<C-r>#<esc>"),
+    // Counts over matches.
+    ("ab ab ab ab\n", "/ab<ret>5nd"),
+    ("ab ab ab ab\n", "/ab<ret>2Nd"),
+    ("ab ab ab ab\n", "/ab<ret>7Nd"),
+    ("ab ab ab ab\n", "/ab<ret>v2nd"),
+    ("ab ab ab ab\n", "/ab<ret>v9nd"),
+    ("ab ab ab ab\n", "/ab<ret>v5n,d"),
+    ("ab ab ab ab\n", "/ab<ret>vn,6nd"),
+    ("ab ab ab ab\n", "/ab<ret>v2Nd"),
+    // The jumplist through edits.
+    ("0\n1\n2\n3\n4\n5\n", "3j<C-s>ggOnew<esc>jj<C-o>x<esc>d"),
+    ("0\n1\n2\n3\n4\n5\n", "3j<C-s>gg2xd<C-o>xd"),
+    // Text of lines indented unlike each other.
+    ("    one two three\nfour five six\n", "%:reflow 12<ret>"),
+    ("    one two three\n  four five six\n", "%:reflow 12<ret>"),
+    ("one two three\n    four five\n", "%:reflow 12<ret>"),
 ];
+
+/// Keys bound otherwise: the config, the text, the keys.
+const JK: &str = "[keys.insert]\nj = { k = \"normal_mode\" }\n";
+const ESC_D: &str = "[keys.normal]\nesc = \"delete_selection\"\n";
+const ESC_L: &str = "[keys.normal]\nesc = \"move_char_right\"\n";
+const Q_SEQ: &str = "[keys.normal]\nC-q = [\"move_char_right\", \"insert_mode\"]\n";
+const CONFIG_CASES: &[(&str, &str, &str)] = &[
+    (JK, "ab\n", "ifoo jk."),
+    (JK, "ab\ncd\n", "ixjy<esc>j."),
+    (JK, "ab\n", "ixjjk<esc>"),
+    (JK, "ab\n", "ixj<esc>y<esc>"),
+    (JK, "ab\n", "ixj<esc><esc>."),
+    (JK, "ab\n", "ixj<left>y<esc>"),
+    (JK, "ab\n", "ixj<backspace>y<esc>"),
+    (JK, "ab\n", "ixj<ret>y<esc>"),
+    (JK, "ab\n", "ixjzkj<ret>k<esc>."),
+    (ESC_D, "abcdef\n", "<esc>l"),
+    (ESC_D, "abcdef\n", "g<esc>l"),
+    (ESC_D, "abcdef\n", "f<esc>l"),
+    (ESC_L, "abcdef\n", "2<esc>rX"),
+    (ESC_L, "abcdef\n", "<esc>rX"),
+    ("[keys.select]\nesc = \"no_op\"\n", "abcdef\n", "v<esc>ld"),
+    (Q_SEQ, "abc\ndef\n", "<C-q>x<esc>j."),
+];
+
+#[test]
+fn a_config_does_as_the_real_helix() {
+    let (Some(hx), Some(_)) = (on_path("hx"), on_path("script")) else {
+        eprintln!("skipped: `hx` and `script` are not both on PATH (nix-shell -p helix)");
+        return;
+    };
+    let results: Vec<String> = std::thread::scope(|s| {
+        let handles: Vec<_> = CONFIG_CASES
+            .iter()
+            .enumerate()
+            .map(|(n, (config, text, keys))| {
+                let hx = &hx;
+                s.spawn(move || real_in(hx, 8000 + n, None, config, text, keys))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut failed = Vec::new();
+    for ((config, text, keys), theirs) in CONFIG_CASES.iter().zip(results) {
+        let mut run = Run::new(text);
+        assert_eq!(run.hx.load_config(config, true), Vec::<String>::new());
+        run.keys(keys);
+        // As the harness ends each case.
+        run.keys("<esc>");
+        if run.text() != theirs {
+            failed.push(format!(
+                "{config}{text:?} {keys}\n     hx {theirs:?}\n   weep {:?}",
+                run.text()
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "differ:\n{}", failed.join("\n"));
+}
 
 #[test]
 fn the_engine_does_as_the_real_helix() {

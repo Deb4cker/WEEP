@@ -1724,6 +1724,10 @@ impl Workspace {
                 this.set_native_menus(cx);
             }
             if !window.is_window_active() && auto_save == AutoSave::OnFocus {
+                let editors: Vec<_> = this.every_tab().filter_map(Tab::editor).cloned().collect();
+                for editor in editors {
+                    editor.update(cx, |e, cx| e.helix_flush(cx));
+                }
                 this.autosave(cx);
             }
         })

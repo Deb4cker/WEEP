@@ -3,7 +3,9 @@
 //! acts on every selection; what only the app can do goes out as an
 //! [`Effect`], an IDE action by its Fleet or WEEP id.
 
-use crate::engine::{Exec, Info, InsertState, Mode, Motion, ObjectKind, Wait};
+use crate::engine::{
+    Exec, Info, InsertState, Mode, Motion, ObjectKind, Step, Wait, KEY_TIME, MAX_COUNTED,
+};
 use crate::movement::{self, Word};
 use crate::prompt::PromptKind;
 use crate::text::{
@@ -757,12 +759,7 @@ impl Exec<'_> {
                 self.view.typed.clear();
                 self.keep_pending = true;
             }
-            Wait::InsertRegister => {
-                let values = self.read_register(c);
-                if !values.is_empty() {
-                    self.insert_values(&values);
-                }
-            }
+            Wait::InsertRegister => self.step(&Step::Register(c)),
             Wait::SurroundAdd => self.surround_add_with(c),
             Wait::SurroundReplaceFrom => {
                 self.view.wait = Some(Wait::SurroundReplaceTo(c));
@@ -920,6 +917,8 @@ impl Exec<'_> {
     }
 
     fn goto_last_modification(&mut self) {
+        // `push_jump` below brings it up to date first.
+        self.follow_places();
         if let Some(at) = self.view.last_modification {
             let e = self.extend();
             self.push_jump();
@@ -1020,9 +1019,13 @@ impl Exec<'_> {
 
     /// `]f` and its kin: the `count`th object starting after the cursor
     /// (ending before it, backward), selected whole.
-    fn goto_object(&mut self, objects: Vec<Span<usize>>, forward: bool) {
+    fn goto_object(&mut self, mut objects: Vec<Span<usize>>, forward: bool) {
         if objects.is_empty() {
             return;
+        }
+        if !forward {
+            // The nearest end first.
+            objects.sort_by_key(|o| (std::cmp::Reverse(o.end), o.start));
         }
         let n = self.count();
         let e = self.extend();
@@ -1031,10 +1034,8 @@ impl Exec<'_> {
             let found = if forward {
                 objects.iter().filter(|o| o.start > c).nth(n - 1)
             } else {
-                // Those that end before the cursor, the nearest end first.
-                let mut before: Vec<&Span<usize>> = objects.iter().filter(|o| o.end < c).collect();
-                before.sort_by_key(|o| (std::cmp::Reverse(o.end), o.start));
-                before.into_iter().nth(n - 1)
+                // Those that end before the cursor.
+                objects.iter().filter(|o| o.end < c).nth(n - 1)
             };
             match found {
                 Some(o) if e => {
@@ -1061,23 +1062,11 @@ impl Exec<'_> {
         }
     }
 
-    /// Every argument of the bracket lists round the cursors, by the text.
+    /// Every argument and parameter in the text, in text order, each with
+    /// its comma, as Helix selects them; read once from the text.
     fn arguments(&self) -> Vec<Span<usize>> {
-        let mut out: Vec<Span<usize>> = Vec::new();
-        let len = self.len();
-        let mut at = 0;
-        while at < len {
-            match weep_vim::object::object(self.buf, at, 'a', true, 1) {
-                Some(span) if span.range.end > at && !span.range.is_empty() => {
-                    if out.last() != Some(&span.range) {
-                        out.push(span.range.clone());
-                    }
-                    at = span.range.end + 1;
-                }
-                _ => at += 1,
-            }
-        }
-        out
+        let text: Vec<char> = self.buf.rope().chars().collect();
+        weep_vim::object::all_arguments(&text)
     }
 
     fn goto_next_function(&mut self) {
@@ -1454,17 +1443,15 @@ impl Exec<'_> {
         self.cur.set_selections(self.buf, sels, primary);
         self.view.mode = Mode::Insert;
         self.view.rendered = None;
-        let mut started = self.view.typed.clone();
-        if self.view.count.is_some() {
-            started.clear();
-        }
+        self.view.inserts += 1;
         self.view.insert = Some(InsertState {
             depth,
             anchors,
             append,
             version: self.buf.version(),
-            keys: Vec::new(),
-            started,
+            steps: Vec::new(),
+            command: self.command,
+            serial: self.view.inserts,
         });
     }
 
@@ -1510,6 +1497,25 @@ impl Exec<'_> {
 
     fn open(&mut self, below: bool) {
         let n = self.count();
+        if n > 1 && n.saturating_mul(self.view.sel.len()) > MAX_COUNTED {
+            self.err(format!(
+                "Not done: one key opens {MAX_COUNTED} lines at most"
+            ));
+            return;
+        }
+        // The rows' indents, each line opened having its own.
+        let widest = self
+            .view
+            .sel
+            .iter()
+            .map(|r| {
+                let (first, last) = rows_of(self.buf, *r);
+                indent_of(self.buf, if below { last } else { first }).len()
+            })
+            .sum::<usize>();
+        if !self.fits(widest.saturating_mul(n), n > 1) {
+            return;
+        }
         let depth = self.buf.undo_depth();
         let mut edits: Vec<(Span<usize>, String)> = Vec::new();
         // Where each new line's caret is in its edit's text.
@@ -1569,6 +1575,9 @@ impl Exec<'_> {
 
     fn add_newline(&mut self, below: bool) {
         let n = self.count();
+        if !self.fits(n.saturating_mul(self.view.sel.len()), n > 1) {
+            return;
+        }
         let mut edits: Vec<(Span<usize>, String)> = Vec::new();
         for r in &self.view.sel {
             let (first, last) = rows_of(self.buf, *r);
@@ -1670,6 +1679,9 @@ impl Exec<'_> {
             return;
         }
         let n = self.count();
+        if !self.copies_fit(&values, n) {
+            return;
+        }
         self.replace_each(|i, _| values[i.min(values.len() - 1)].repeat(n));
         self.exit_select_mode();
     }
@@ -1764,12 +1776,25 @@ impl Exec<'_> {
         self.exit_select_mode();
     }
 
+    /// Whether `n` copies of the register's `values`, one value a
+    /// selection, are few enough ([`Exec::fits`]).
+    fn copies_fit(&mut self, values: &[String], n: usize) -> bool {
+        let sels = self.view.sel.len();
+        let one = (0..sels)
+            .map(|i| values[i.min(values.len() - 1)].len())
+            .fold(0, usize::saturating_add);
+        self.fits(one.saturating_mul(n), n > 1 || sels > values.len())
+    }
+
     pub(crate) fn paste(&mut self, reg: char, after: bool) {
         let values = self.read_register(reg);
         if values.is_empty() {
             return;
         }
         let n = self.count();
+        if !self.copies_fit(&values, n) {
+            return;
+        }
         let linewise = values.iter().any(|v| v.ends_with('\n'));
         let b = &*self.buf;
         let edits: Vec<(Span<usize>, String)> = self
@@ -1925,9 +1950,17 @@ impl Exec<'_> {
     }
 
     fn indent(&mut self) {
-        let unit = self.buf.indent.unit().repeat(self.count());
-        let edits = self
-            .selected_rows()
+        let n = self.count();
+        let rows = self.selected_rows();
+        let one = self.buf.indent.unit();
+        if !self.fits(
+            rows.len().saturating_mul(one.len()).saturating_mul(n),
+            n > 1,
+        ) {
+            return;
+        }
+        let unit = one.repeat(n);
+        let edits = rows
             .into_iter()
             .filter(|&row| self.buf.line_len(row) > 0)
             .map(|row| {
@@ -2258,7 +2291,9 @@ impl Exec<'_> {
         let last_row = text::last_row(b);
         let mut ranges = self.view.sel.clone();
         let mut primary = self.view.primary;
-        for (i, r) in self.view.sel.iter().enumerate() {
+        let mut full = false;
+        let began = self.began;
+        'all: for (i, r) in self.view.sel.iter().enumerate() {
             // The cells the anchor and the cursor stand on.
             let (head, anchor) = if r.anchor < r.head {
                 (r.head - 1, r.anchor)
@@ -2289,6 +2324,12 @@ impl Exec<'_> {
                 if h_row > last_row || a_row > last_row {
                     break;
                 }
+                if n > 1 && ranges.len() >= MAX_COUNTED.max(self.view.sel.len())
+                    || step % 1024 == 0 && began.elapsed() > KEY_TIME
+                {
+                    full = true;
+                    break 'all;
+                }
                 // Lines too short for the columns are passed over.
                 if hc <= b.line_len(h_row) && ac <= b.line_len(a_row) {
                     let a = line_start(b, a_row) + ac;
@@ -2304,6 +2345,12 @@ impl Exec<'_> {
             }
         }
         self.set_sel(ranges, primary);
+        if full {
+            self.err(format!(
+                "Stopped: one key makes {MAX_COUNTED} selections at most, in {} s",
+                KEY_TIME.as_secs()
+            ));
+        }
     }
     fn copy_selection_on_next_line(&mut self) {
         self.copy_on_line(true);
@@ -2740,22 +2787,46 @@ impl Exec<'_> {
             return;
         };
         let keys = crate::keymap::parse_keys(&text);
+        if keys.is_empty() {
+            return;
+        }
         for _ in 0..n {
             self.replay(&keys);
+            if self.stopped {
+                break;
+            }
         }
     }
 
+    /// `.`: the command that began the last insert once more, without the
+    /// count or the register it had (as hx 25.07.1), then what was done in
+    /// it, step by step.
     fn repeat_last_insert(&mut self) {
-        let Some((started, keys)) = self.hx.last_insert.clone() else {
+        let Some((command, steps)) = self.hx.last_insert.clone() else {
             return;
         };
         let n = self.count();
+        self.repeating = true;
+        self.hx.replaying += 1;
+        self.reset_pending();
         for _ in 0..n {
-            let mut all = started.clone();
-            all.extend(keys.iter().copied());
-            all.push(Key::esc());
-            self.replay(&all);
+            if self.out_of_time() {
+                break;
+            }
+            self.command = Some(command);
+            (COMMANDS[command].run)(self);
+            for step in &steps {
+                if self.view.mode != Mode::Insert || self.out_of_time() {
+                    break;
+                }
+                self.step(step);
+            }
+            if self.view.mode == Mode::Insert {
+                self.leave_insert();
+            }
         }
+        self.hx.replaying -= 1;
+        self.repeating = false;
     }
 
     fn save_selection(&mut self) {
@@ -2764,6 +2835,7 @@ impl Exec<'_> {
     }
 
     fn jump(&mut self, to: usize) {
+        self.follow_places();
         let Some((file, sel, primary)) = self.view.jumps.get(to).cloned() else {
             return;
         };

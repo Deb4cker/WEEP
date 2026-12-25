@@ -123,8 +123,10 @@ impl Range {
         }
     }
 
+    /// The text it covers, of what of it the buffer has.
     pub fn text(&self, b: &Buffer) -> String {
-        b.slice(self.from()..self.to())
+        let r = self.clamped(b.len_chars());
+        b.slice(r.from()..r.to())
     }
 
     fn overlaps(&self, other: &Range) -> bool {

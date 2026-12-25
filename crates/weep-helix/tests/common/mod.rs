@@ -52,8 +52,8 @@ pub fn parse(marked: &str) -> (String, Vec<Range>, usize) {
     let mut open: Option<(usize, bool)> = None;
     let chars: Vec<char> = marked.chars().collect();
     let mut i = 0;
+    let mut at = 0;
     while i < chars.len() {
-        let at = text.chars().count();
         match chars[i] {
             '^' | '|' => {
                 let head = chars[i] == '|';
@@ -78,7 +78,10 @@ pub fn parse(marked: &str) -> (String, Vec<Range>, usize) {
                     i += 1;
                 }
             }
-            c => text.push(c),
+            c => {
+                text.push(c);
+                at += 1;
+            }
         }
         i += 1;
     }
@@ -139,7 +142,7 @@ impl Run {
     ) -> &mut Run {
         let clip = self.clipboard.clone();
         let read = move || clip.clone();
-        let shell = |line: &str, input: &str| run_shell(line, input);
+        let shell = |line: &str, input: &str| run_shell(line, input).map_err(ShellError::Failed);
         let ctx = Context {
             file: Some("/w/main.rs"),
             viewport: Viewport { top, rows },
