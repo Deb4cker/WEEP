@@ -451,6 +451,8 @@ fn class_declared(class: Node<'_>, text: &str, out: &mut Vec<Declaration>) {
         range: class.byte_range(),
         container: None,
         concrete: !pure,
+        reach: Default::default(),
+        parts: false,
     });
     for (method, member, is_virtual, is_final, is_pure) in members {
         let overridable = (is_virtual || inherits) && !is_final;
@@ -475,6 +477,8 @@ fn class_declared(class: Node<'_>, text: &str, out: &mut Vec<Declaration>) {
                 range: member.byte_range(),
                 container,
                 concrete: !is_pure,
+                reach: Default::default(),
+                parts: false,
             });
         }
     }

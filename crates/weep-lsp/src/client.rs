@@ -2394,6 +2394,7 @@ exec sleep 30
             name: "Shape".into(),
             selection: shape.selection,
             concrete: false,
+            parts: false,
         };
         let id = harness
             .client

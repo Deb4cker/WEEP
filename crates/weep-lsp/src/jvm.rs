@@ -800,6 +800,7 @@ fn kotlin_lsp_prepares_a_type_and_its_supertypes() {
             name: "Base".into(),
             selection: item.selection,
             concrete: false,
+            parts: false,
         }
         .params(&shapes),
     );
