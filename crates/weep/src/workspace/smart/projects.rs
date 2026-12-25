@@ -4,9 +4,18 @@
 //! again when the workspace's index shows other projects; and the lines of
 //! a server's log its row says to the user (`Server::logged`: roslyn-ls'
 //! word that a project is not restored), each once a session; and the
-//! servers that said so started again once a restore ended well.
+//! servers that said so and cannot follow a restore by themselves started
+//! again once one ended well.
 
 use super::*;
+
+/// A project a server said is not restored.
+pub(super) struct Unrestored {
+    /// What a restore had left of it by then (`dotnet::restore_result`).
+    left: Option<std::time::SystemTime>,
+    /// WEEP's words for it.
+    says: String,
+}
 
 impl Workspace {
     /// Tells the server at `ix` what to load from the workspace's index,
@@ -138,48 +147,77 @@ impl Workspace {
             self.smart
                 .unrestored
                 .entry((row, project))
-                .or_insert_with_key(|(_, project)| weep_run::dotnet::restore_result(project));
+                .or_insert_with_key(|(_, project)| Unrestored {
+                    left: weep_run::dotnet::restore_result(project),
+                    says: says.to_string(),
+                });
         }
     }
 
-    /// A command WEEP ran that restores ended well: the servers that had
-    /// said of a project that it is not restored start again where that
-    /// project is restored now, and may say so of another. One that
-    /// restored something else restarts nothing. roslyn-ls
-    /// 5.7.0 kept a restored project's errors for the 90 seconds it was
-    /// watched, told of the project again or not; it follows
-    /// `project.assets.json` only for a client that watches every file for
-    /// it, which WEEP is not (a closed file another program changed is
-    /// told to no server).
+    /// A command WEEP ran that restores ended well. A server that watches
+    /// what a restore of its project writes (roslyn-ls names each project's
+    /// `project.assets.json`, `smart/watched.rs`) loads it again by itself,
+    /// as after a restore run in a terminal: nothing is started again, and
+    /// the next project it had named, not restored yet, is said. The other servers that had said of a project that it is not
+    /// restored (FsAutoComplete, which takes no watched files; one whose
+    /// project keeps its `obj` where WEEP does not follow it) start again
+    /// where that project is restored now, and may say so of another. A
+    /// command that restored something else changes nothing.
     pub(in crate::workspace) fn servers_after_restore(
         &mut self,
         command: &weep_run::Command,
         cx: &mut Context<Self>,
     ) {
-        let rows: std::collections::HashSet<&'static str> = self
+        let restored: Vec<(&'static str, PathBuf)> = self
             .smart
             .unrestored
             .iter()
-            .filter(|((_, project), left)| {
-                weep_run::dotnet::restored_since(project, **left, &command.args, &command.cwd)
+            .filter(|((_, project), said)| {
+                weep_run::dotnet::restored_since(project, said.left, &command.args, &command.cwd)
             })
-            .map(|((row, _), _)| *row)
+            .map(|(said, _)| said.clone())
             .collect();
+        let rows: std::collections::HashSet<&'static str> =
+            restored.iter().map(|(row, _)| *row).collect();
         if rows.is_empty() || !self.smart.enabled {
             return;
         }
-        // A server that starts again names what it still lacks.
+        self.smart.projects_said.clear();
+        let mut stale = Vec::new();
+        let mut next = Vec::new();
+        for ix in 0..self.smart.servers.len() {
+            let server = &self.smart.servers[ix];
+            let id = server.row.id;
+            if server.exited || !rows.contains(id) {
+                continue;
+            }
+            let mut projects = restored.iter().filter(|(row, _)| *row == id);
+            if projects.any(|(_, project)| !self.hears_of_restore(ix, project)) {
+                stale.push(ix);
+                continue;
+            }
+            let left = self.smart.unrestored.iter();
+            let left = left.filter(|(said, _)| said.0 == id && !restored.contains(said));
+            if let Some((_, said)) = left.min_by(|a, b| a.0 .1.cmp(&b.0 .1)) {
+                let name = self.smart.servers[ix].client.name().to_string();
+                next.push((id, name, said.says.clone()));
+            }
+        }
+        // A server that starts again names what it still lacks, and one that
+        // named no other may say so of a project later.
+        let kept = |row: &str| !rows.contains(row) || next.iter().any(|(id, ..)| *id == row);
         self.smart
             .unrestored
-            .retain(|(row, _), _| !rows.contains(row));
-        self.smart.logged.retain(|(row, _)| !rows.contains(row));
-        self.smart.projects_said.clear();
-        let stale: Vec<usize> = (0..self.smart.servers.len())
-            .filter(|&ix| {
-                let server = &self.smart.servers[ix];
-                !server.exited && rows.contains(server.row.id)
-            })
-            .collect();
+            .retain(|said, _| kept(said.0) && !restored.contains(said));
+        self.smart.logged.retain(|(row, _)| kept(row));
+        for (_, name, says) in next {
+            if !self.offer_restore(Level::Warning, name.clone().into(), &says, cx) {
+                self.notify(Level::Warning, name, Some(says), cx);
+            }
+        }
+        if stale.is_empty() {
+            return;
+        }
         for ix in stale {
             self.stop_server_because(ix, "a project was restored", cx);
         }

@@ -65,7 +65,8 @@ pub(super) mod install; // M11: a missing server, and its install on a click (a 
 mod markup; // the web pack: schemas, colours, links
 mod projects; // the C# and F# pack's rung 1: projects a server is told, its log said
 mod rename;
-pub(super) mod source_header; // C and C++: clangd's switch between source and header
+pub(super) mod source_header;
+mod watched; // the files the servers watch through WEEP // C and C++: clangd's switch between source and header
 
 type Reply = Box<dyn FnOnce(&mut Workspace, Result<Value, ResponseError>, &mut Context<Workspace>)>;
 
@@ -291,6 +292,9 @@ pub(super) struct Server {
     /// (`smart/projects.rs`), and what it was last told.
     opens: Option<&'static weep_lang::OpenProjects>,
     opened: Option<(&'static str, Value)>,
+    /// Its registered watchers, compiled, by the number of its
+    /// registrations (`smart/watched.rs`).
+    watchers: Option<(u64, Arc<watched::Watchers>)>,
     /// Its temporary folder (`TMPDIR` as it was started), where it may
     /// write files for the user to read (`smart/documents.rs`).
     temp: PathBuf,
@@ -382,6 +386,8 @@ pub(super) struct SmartMode {
     format: format::FormatState,
     /// The web pack's step 7 (`smart/frameworks.rs`).
     frameworks: frameworks::FrameworkState,
+    /// The files the servers watch through WEEP (`smart/watched.rs`).
+    watched: watched::WatchState,
     /// The C# and F# pack's rung 1: the log lines said (a row's id and its
     /// entry's start), once a session (`smart/projects.rs`).
     logged: std::collections::HashSet<(&'static str, &'static str)>,
@@ -390,8 +396,8 @@ pub(super) struct SmartMode {
     projects_said: std::collections::HashSet<PathBuf>,
     /// The projects a server (its row's id) said are not restored, each
     /// with what a restore had left of it by then: once one is restored
-    /// its server starts again (`smart/projects.rs`).
-    unrestored: HashMap<(&'static str, PathBuf), Option<std::time::SystemTime>>,
+    /// its server loads it again or starts again (`smart/projects.rs`).
+    unrestored: HashMap<(&'static str, PathBuf), projects::Unrestored>,
     /// The files servers wrote or handed out for the user to read
     /// (`smart/documents.rs`): their documents are read-only.
     handed_out: std::collections::HashSet<PathBuf>,
@@ -428,6 +434,7 @@ impl SmartMode {
             synced: HashMap::new(),
             format: Default::default(),
             frameworks: Default::default(),
+            watched: Default::default(),
             logged: Default::default(),
             projects_said: Default::default(),
             unrestored: Default::default(),
@@ -1316,6 +1323,7 @@ impl Workspace {
             stopping: false,
             opens,
             opened: None,
+            watchers: None,
             temp,
             _pump: pump,
         });

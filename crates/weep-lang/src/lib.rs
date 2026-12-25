@@ -521,7 +521,8 @@ pub struct Server {
     /// The web pack's step 7: the server is sent
     /// `workspace/didChangeWatchedFiles` for files created, changed and
     /// deleted in the workspace (Tailwind's, which reloads its project when
-    /// a configuration or a style sheet changes).
+    /// a configuration or a style sheet changes; roslyn-ls, which otherwise
+    /// watches the whole file system; Pyright and Ruff, which watch nothing).
     pub watched_files: bool,
     /// The web pack's step 7: a change of settings is sent whole in
     /// `workspace/didChangeConfiguration`, not as `null` with the server
@@ -2397,7 +2398,9 @@ mod frameworks {
         let svelte = server("svelte").unwrap();
         assert!(svelte.is_told_of("typescript") && svelte.is_told_of("javascript"));
         assert!(!svelte.is_told_of("svelte") && !vue.is_told_of("typescript"));
-        assert!(server("tailwind").unwrap().watched_files);
+        for row in ["tailwind", "roslyn", "pyright", "ruff"] {
+            assert!(server(row).unwrap().watched_files, "{row}");
+        }
         // Only vtsls loads plugins, and its settings go whole.
         let types = server("typescript").unwrap();
         assert_eq!(

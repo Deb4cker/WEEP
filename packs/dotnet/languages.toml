@@ -217,6 +217,12 @@ programs = [
     { name = "csharp-ls", args = ["--features", "metadata-uris"] },
 ]
 roots = "workspace"
+# The files it watches come from WEEP: without the capability roslyn-ls
+# watches the whole file system from its root by itself (some 3.5 million
+# inotify watches and two minutes of two cores on one machine, the project
+# loaded after 80 s in place of 3), and csharp-ls hears of no change
+# another program makes (`docs/csharp.md`, "The files roslyn-ls watches").
+watched_files = true
 settings = "weep.roslyn"
 section = "roslyn"
 environment = "dotnet"
