@@ -499,6 +499,44 @@ fn gopls_fixes_formats_hints_and_draws_hierarchies() {
     assert_eq!(via, Some(weep_syntax::relations::SuperVia::Supertypes));
     let names: Vec<&str> = targets.iter().map(|(t, _)| t.name.as_str()).collect();
     assert_eq!(names, ["Shape", "Area", "Area"]);
+    // The tree from its two ends (2026-12-24): a level with nothing in it
+    // is `null`, the items carry no `data`, and on a method's name gopls
+    // refuses ("not a type name").
+    use crate::live::types::{self, File};
+    let file = File {
+        uri: main.clone(),
+        text: MAIN,
+        language: weep_syntax::Language::Go,
+    };
+    let square = types::prepare(&mut h, &main, Position::new(10, 6), 30);
+    assert_eq!(square[0].kind, lsp_types::SymbolKind::CLASS);
+    assert_eq!(square[0].data, None);
+    assert!(types::subtypes(&mut h, &square[0]).is_empty());
+    let above = types::supertypes(&mut h, &square[0]);
+    assert_eq!(types::names(&above), ["Shape"]);
+    assert_eq!(above[0].kind, lsp_types::SymbolKind::INTERFACE);
+    assert!(types::supertypes(&mut h, &above[0]).is_empty());
+    let below = types::subtypes(&mut h, &above[0]);
+    assert_eq!(types::names(&below), ["Square"]);
+    assert_eq!(below[0].selection.start, Position::new(10, 5));
+    let id = h
+        .client
+        .request::<TypeHierarchyPrepare>(crate::hierarchy::type_prepare_params(
+            main.clone(),
+            types::spot(MAIN, "Area()", 0),
+        ));
+    assert!(h.response(id, 30).is_err());
+    assert_eq!(
+        types::below(&mut h, &file),
+        [
+            "Shape:5 Implemented main.go:10",
+            "Area:6 Implemented main.go:13"
+        ]
+    );
+    assert_eq!(
+        types::above(&mut h, &file, std::slice::from_ref(&file)),
+        ["Area:13 Implements main.go:6"]
+    );
 }
 
 /// A `go.mod` gopls reads: a module required and not in the cache is said

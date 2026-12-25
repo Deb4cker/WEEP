@@ -713,6 +713,72 @@ fn roslyn_ls_previews_a_fix_in_another_file() {
     );
 }
 
+/// The type hierarchy of C#'s servers on the fixture's interface and the
+/// class that implements it (2026-12-24), each printed with what it
+/// says: whether it declares or registers `typeHierarchyProvider`, and
+/// where it does what prepare, supertypes and subtypes answer.
+#[test]
+fn csharp_servers_and_the_type_hierarchy() {
+    use crate::hierarchy as hy;
+    use crate::live::types;
+    use lsp_types::request::Request;
+    let Some(fx) = fixture() else {
+        eprintln!("skipped: no dotnet on PATH");
+        return;
+    };
+    let mut seen = Vec::new();
+    for only in [None, Some("csharp-ls")] {
+        let (mut h, name) = match fx.start(only) {
+            Ok(started) => started,
+            Err(why) => {
+                eprintln!("skipped: {why}");
+                continue;
+            }
+        };
+        if seen.contains(&name) {
+            continue;
+        }
+        seen.push(name.clone());
+        // The project loaded: the class's implementation of the
+        // interface's method is known.
+        let targets = definition(&mut h, &fx, at("Area()", 0, 1), true);
+        assert!(!targets.is_empty());
+        if !h.client.provides(hy::TypeHierarchyPrepare::METHOD) {
+            // Asked all the same, once, to see what the refusal is.
+            let id = h
+                .client
+                .request::<hy::TypeHierarchyPrepare>(hy::type_prepare_params(
+                    fx.program.clone(),
+                    at("Circle", 0, 1),
+                ));
+            let answer = h.response(id, 60);
+            eprintln!(
+                "{name}: no type hierarchy declared or registered; a prepare answers {answer:?}"
+            );
+            continue;
+        }
+        let prepared = types::prepare(&mut h, &fx.program, at("Circle", 0, 1), 120);
+        assert_eq!(prepared[0].name, "Circle", "{prepared:?}");
+        let above = types::supertypes(&mut h, &prepared[0]);
+        assert!(
+            above.iter().any(|i| i.name == "IShape"),
+            "{name}: {above:?}"
+        );
+        let shape = above.iter().find(|i| i.name == "IShape").unwrap();
+        let below = types::subtypes(&mut h, shape);
+        assert_eq!(types::names(&below), ["Circle"], "{name}");
+        eprintln!(
+            "{name}: Circle is {:?} with data {:?}; above it {:?}",
+            prepared[0].kind,
+            prepared[0].data,
+            above
+                .iter()
+                .map(|i| (i.name.as_str(), i.kind, i.path.is_some()))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
 /// A folder as the .NET tools name it: links resolved (macOS's temporary
 /// folder sits behind one), without the `\\?\` Windows resolves to, which
 /// MSBuild takes for a relative path (`MSB4019` on `\\%3f\C:\…`).

@@ -997,7 +997,7 @@ means built; "Rust" means built for Rust alone and to be made common.
 | Coverage | The Coverage tool, gutter stripes | Have, common (M12); cargo's, and the web test runners' own as lcov through npm's build tool (the web pack); since then pytest-cov and `coverage`, Go's `-coverprofile`, coverlet, and JaCoCo through Gradle and Maven (the Java and Kotlin pack) |
 | The build tool's window (Cargo, Gradle, Maven, npm, CMake) | The Cargo tool | Have, common (M12); cargo and npm's kind of project (the web pack), then CMake, `pyproject.toml`, Go's modules, .NET's solutions and projects (the C# and F# pack's rung 5) and Gradle and Maven (the Java and Kotlin pack's rung 5, two build tools on one language's row), the tab named by the build tools present ("Cargo", "npm", "Cargo and npm"); the ids still name cargo |
 | Help in the dependency manifest | `Cargo.toml` and `package.json` help | Have, common (M12); crates.io and, since the web pack, npm's public registry, then PyPI, Go's proxy, nuget.org (`weep.nuget.registryLookups`) and Maven Central for `pom.xml`, Gradle's scripts and version catalogs (`weep.maven.registryLookups`), each behind its own `weep.` key |
-| Hierarchy | The Hierarchy tool: calls and types | Have (M12); no server in the table answers a type hierarchy yet |
+| Hierarchy | The Hierarchy tool: calls and types | Have (M12); the type half answered by JDT LS, clangd, gopls, roslyn-ls and csharp-ls, its upper half alone by the Kotlin server on a folder with no build file (2026-12-24, M12's section); none from rust-analyzer, vtsls or basedpyright |
 | SDK, interpreter or toolchain chooser | Fleet's `toolchains`, `select-toolchain`, `python.interpreters`, `nodejs.interpreters`, `java.runtimes` | Rust (M10: `weep-toolchain`'s kinds, the selector), Node.js (the web pack, with `nodejs.interpreters`) Python (the Python pack, with `python.interpreters`), the .NET SDK (the C# and F# pack), the Go SDK (the Go pack, with `go.roots`) and the JDK (the Java and Kotlin pack, with `java.runtimes` and Fleet's `choose-jdk`) |
 | Problems for the whole project | A Problems tool beside the per-file widget | Have (M12) |
 | Structure | Fleet's Symbols tool (`show-file-symbols` is the popup) | Have (M12) |
@@ -1598,6 +1598,31 @@ each lane took what both do and looked at Fleet first for a form. Ids are in
   implementation), so the one to watch is the TypeScript 7 server
   (microsoft/TypeScript#45877): a TypeScript server's `initialize` saying
   `typeHierarchyProvider` is the sign, and WEEP asks by that alone.
+  **Since 2026-12-24 seen with servers that answer** (the packs brought
+  them; each a live test in `weep-lsp`, prepare, one level up, one level
+  down, and `textDocument/implementation` where the marks ask it):
+
+  | Server | Says it | Prepare, supertypes, subtypes | Marks |
+  |---|---|---|---|
+  | Eclipse JDT LS 1.58.0 | yes | all three | below and above |
+  | clangd 21.1.8 | yes | all three | below and above |
+  | gopls 0.22.0 | yes | all three (`null` for none; an error off a type's name) | below and above |
+  | roslyn-ls 5.7.0, csharp-ls 0.24.0 | yes | all three | no C# row in `relations` yet |
+  | kotlin-lsp 271.4960.0, no build file | yes | prepare and supertypes; subtypes `[]` | implementation `null`; none |
+  | basedpyright 1.39.3 | no, refuses | none | below only |
+  | vtsls 0.3.0 | no, refuses | none | below only |
+  | rust-analyzer | no | none | by its own declaration request |
+
+  Changed for them: C++'s classes and virtual functions are candidates
+  (`weep_syntax::cc`), a Java method of a class that itself inherits may
+  be overridden too, the tool opens on the supertypes when a type has no
+  subtype, a root with nothing below it says so ("No supertypes of
+  Shape"), and a row shows its kind's badge. Nothing of the wire code
+  needed mending. Seen in the app in both skins with JDT LS, clangd and
+  gopls: the marks and their tooltips, a mark opening its one target or
+  listing its several, the tree opened, switched and left empty; an
+  upward mark and a tree row clicked with JDT LS alone. C#'s and Kotlin's
+  were not looked at in the app.
 - **The author as code vision** (`weep_git::blame::code_author`,
   `code_author.rs`, `workspace/authors.rs`). An entry in the code vision
   row over a declaration the outline knows: the owner of most lines, `+N`,

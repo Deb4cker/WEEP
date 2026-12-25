@@ -557,3 +557,256 @@ fn kotlin_lsp_navigates_and_completes_a_kotlin_file() {
     assert!(state.join("system").is_dir(), "{}", state.display());
     assert_eq!(entries(&fx.root), ["src"]);
 }
+
+/// Four files of one hierarchy: an interface, an abstract class that
+/// implements it, a class below that and one beside it.
+const SHAPE_JAVA: &str = "package shapes;
+
+public interface Shape {
+    double area();
+}
+";
+
+const BASE_JAVA: &str = "package shapes;
+
+public abstract class Base implements Shape {
+    public String describe() {
+        return \"shape\";
+    }
+}
+";
+
+const SQUARE_JAVA: &str = "package shapes;
+
+public class Square extends Base {
+    public double area() {
+        return 4;
+    }
+
+    @Override
+    public String describe() {
+        return \"square\";
+    }
+}
+";
+
+const CIRCLE_JAVA: &str = "package shapes;
+
+public class Circle implements Shape {
+    public double area() {
+        return 3;
+    }
+}
+";
+
+/// The type hierarchy and the gutter's marks against the real JDT LS
+/// (1.58.0, 2026-12-24). It says `typeHierarchyProvider: true` in its
+/// `initialize` answer to a client that declares the type hierarchy
+/// without dynamic registration, as WEEP does (to one that declares
+/// dynamic registration it neither says so nor registers the request,
+/// and still answers it: seen with a bare client), and registers
+/// `textDocument/implementation` after the handshake. Its items carry
+/// `data` (the element's handle), an empty `detail`, the kinds class and
+/// interface; on a method's name it prepares a hierarchy of that method,
+/// whose items are the types with the method's place as their selection
+/// and the kind `Null` for a type that does not declare it.
+#[test]
+fn jdtls_draws_a_type_hierarchy_and_answers_the_marks() {
+    use crate::hierarchy as hy;
+    use crate::live::types::{self, File};
+    use lsp_types::request::Request;
+    use lsp_types::SymbolKind;
+    let sources = [
+        ("src/shapes/Shape.java", SHAPE_JAVA),
+        ("src/shapes/Base.java", BASE_JAVA),
+        ("src/shapes/Square.java", SQUARE_JAVA),
+        ("src/shapes/Circle.java", CIRCLE_JAVA),
+    ];
+    let fx = Fixture::new(&sources);
+    let mut h = started!(fx, "jdtls", json!({}));
+    assert!(h.client.provides(hy::TypeHierarchyPrepare::METHOD));
+    let files: Vec<File<'_>> = sources
+        .iter()
+        .map(|(name, text)| File {
+            uri: fx.uri(name),
+            text,
+            language: weep_syntax::Language::Java,
+        })
+        .collect();
+    for file in &files {
+        open(&mut h, &file.uri, file.text);
+    }
+    let [shape, base, square, _circle] = &files[..] else {
+        unreachable!()
+    };
+    // The class in the middle: one type, with the server's own data.
+    let at = types::spot(BASE_JAVA, "Base", 0);
+    let prepared = types::prepare(&mut h, &base.uri, at, 240);
+    assert_eq!(prepared.len(), 1, "{prepared:?}");
+    let item = &prepared[0];
+    assert_eq!(
+        (item.name.as_str(), item.kind, item.selection.start),
+        ("Base", SymbolKind::CLASS, at)
+    );
+    assert!(same_file(&item.uri, &base.uri), "{:?}", item.uri);
+    assert!(item.data.as_ref().is_some_and(|d| d["element"].is_string()));
+    // The index of the other files may come after the first answer.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let below = loop {
+        let below = types::subtypes(&mut h, item);
+        if !below.is_empty() || std::time::Instant::now() > deadline {
+            break below;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    };
+    assert_eq!(types::names(&below), ["Square"]);
+    assert!(same_file(&below[0].uri, &square.uri));
+    assert_eq!(
+        below[0].selection.start,
+        types::spot(SQUARE_JAVA, "Square", 0)
+    );
+    let above = types::supertypes(&mut h, item);
+    assert_eq!(types::names(&above), ["Shape"]);
+    assert_eq!(above[0].kind, SymbolKind::INTERFACE);
+    // Downwards from the item a supertypes answer gave; upwards all the
+    // way from the leaf (`Object` is not among them).
+    assert_eq!(
+        types::names(&types::subtypes(&mut h, &above[0])),
+        ["Base", "Circle"]
+    );
+    assert!(types::supertypes(&mut h, &above[0]).is_empty());
+    let leaf = types::prepare(
+        &mut h,
+        &square.uri,
+        types::spot(SQUARE_JAVA, "Square", 0),
+        30,
+    );
+    let ancestors = types::ancestors(&mut h, &leaf[0]);
+    let names: Vec<&str> = ancestors.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["Base", "Shape"]);
+    assert!(types::subtypes(&mut h, &leaf[0]).is_empty());
+    // Anywhere inside a class it is that class; on a method's name the
+    // method's own hierarchy.
+    let inside = types::prepare(
+        &mut h,
+        &square.uri,
+        types::spot(SQUARE_JAVA, "return 4", 0),
+        30,
+    );
+    assert_eq!(inside[0].name, "Square");
+    let method = types::prepare(&mut h, &shape.uri, types::spot(SHAPE_JAVA, "area", 0), 30);
+    assert_eq!(method[0].name, "Shape");
+    assert_eq!(
+        method[0].selection.start,
+        types::spot(SHAPE_JAVA, "area", 0)
+    );
+    let implementors = types::subtypes(&mut h, &method[0]);
+    let told: Vec<(&str, SymbolKind)> = implementors
+        .iter()
+        .map(|i| (i.name.as_str(), i.kind))
+        .collect();
+    assert!(told.contains(&("Base", SymbolKind::NULL)), "{told:?}");
+    assert!(told.contains(&("Circle", SymbolKind::CLASS)), "{told:?}");
+
+    // The marks. The implementation request is registered after the
+    // handshake.
+    let method = crate::impls::GotoImplementation::METHOD;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !h.client.provides(method) && std::time::Instant::now() < deadline {
+        h.settle(1);
+    }
+    assert!(h.client.provides(method));
+    assert_eq!(
+        types::below(&mut h, shape),
+        [
+            "Shape:2 Implemented Base.java:2 Circle.java:2 Square.java:2",
+            "area:3 Implemented Circle.java:3 Square.java:3",
+        ]
+    );
+    // A method of a class that itself implements: overridden below.
+    assert_eq!(
+        types::below(&mut h, base),
+        [
+            "Base:2 Implemented Square.java:2",
+            "describe:3 Overridden Square.java:8",
+        ]
+    );
+    assert_eq!(
+        types::below(&mut h, square),
+        ["Square:2 -", "area:3 -", "describe:8 -"]
+    );
+    assert_eq!(
+        types::above(&mut h, square, &files),
+        [
+            "area:3 Implements Shape.java:3",
+            "describe:8 Overrides Base.java:3",
+        ]
+    );
+    // `describe` is Base's own: nothing above it has one.
+    assert_eq!(types::above(&mut h, base, &files), ["describe:3 -"]);
+}
+
+const SHAPES_KT: &str = "interface Shape {
+    fun area(): Double
+}
+
+abstract class Base : Shape {
+    open fun describe(): String = \"shape\"
+}
+
+class Square : Base() {
+    override fun area(): Double = 4.0
+    override fun describe(): String = \"square\"
+}
+";
+
+/// The type hierarchy of JetBrains' Kotlin server (271.4960.0,
+/// 2026-12-24): `typeHierarchyProvider: true`, and on a folder with no
+/// build file a prepared type and its supertypes, `kotlin.Any` among them in a `jar:` URI that names no
+/// file. What it then answered for subtypes (`[]`) and for
+/// `textDocument/implementation` (`null`) is printed, not held to.
+#[test]
+fn kotlin_lsp_prepares_a_type_and_its_supertypes() {
+    use crate::hierarchy as hy;
+    use crate::live::types;
+    use lsp_types::request::Request;
+    let fx = Fixture::new(&[("src/main/kotlin/Shapes.kt", SHAPES_KT)]);
+    let mut h = started!(fx, "kotlin-lsp", json!({}));
+    assert!(h.client.provides(hy::TypeHierarchyPrepare::METHOD));
+    let shapes = fx.uri("src/main/kotlin/Shapes.kt");
+    open(&mut h, &shapes, SHAPES_KT);
+    let at = types::spot(SHAPES_KT, "Base", 0);
+    let prepared = types::prepare(&mut h, &shapes, at, 240);
+    assert_eq!(prepared.len(), 1, "{prepared:?}");
+    let item = &prepared[0];
+    assert_eq!(
+        (item.name.as_str(), item.kind, item.selection.start),
+        ("Base", lsp_types::SymbolKind::CLASS, at)
+    );
+    assert!(item.data.as_ref().is_some_and(|d| d["pointer"].is_object()));
+    let above = types::supertypes(&mut h, item);
+    let shape = above.iter().find(|i| i.name == "Shape").expect("Shape");
+    assert_eq!(shape.kind, lsp_types::SymbolKind::INTERFACE);
+    assert!(same_file(&shape.uri, &shapes));
+    // The built-in root: a place inside a jar, which is no file to open.
+    if let Some(any) = above.iter().find(|i| i.name == "Any") {
+        assert_eq!(any.path, None, "{:?}", any.uri);
+        assert_eq!(any.detail.as_deref(), Some("kotlin.Any"));
+    }
+    let below = types::subtypes(&mut h, item);
+    let id = h.client.request::<crate::impls::GotoImplementation>(
+        crate::impls::Target {
+            subject: crate::impls::Subject::Type,
+            name: "Base".into(),
+            selection: item.selection,
+            concrete: false,
+        }
+        .params(&shapes),
+    );
+    let implementations = h.response(id, 60);
+    eprintln!(
+        "kotlin-lsp: subtypes of Base {:?}, implementations {implementations:?}, registered implementation: {}",
+        types::names(&below),
+        h.client.provides(crate::impls::GotoImplementation::METHOD)
+    );
+}

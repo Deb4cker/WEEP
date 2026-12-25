@@ -8,7 +8,8 @@
 //!
 //! M12: `weep/type-hierarchy` asks about the type at the caret
 //! (`textDocument/prepareTypeHierarchy`) and shows its subtypes in the
-//! same tool, whose button switches to the supertypes; asked of the first
+//! same tool (its supertypes where it has no subtype), whose button
+//! switches between the two; asked of the first
 //! server of the file that says it has a type hierarchy
 //! (`Workspace::answering`), and where none does the action says so in a
 //! notification and the tool is not shown.
@@ -141,7 +142,7 @@ impl Workspace {
                 // Its supertypes and subtypes are asked of the same server.
                 this.smart.hierarchy = Some(key);
                 let tool = this.rust_tools.hierarchy.clone();
-                tool.update(cx, |t, cx| t.show(item, Direction::Subtypes, cx));
+                tool.update(cx, |t, cx| t.show_types(item, cx));
                 this.jump_to_tool_later(Tool::CallHierarchy, cx);
             },
         );

@@ -11,7 +11,9 @@
 //! classes and their members, a class with an `extends` or `implements`
 //! clause), and Python's (every class, its methods and class attributes,
 //! a class with a base; `crate::python`), and Go's (interfaces and their
-//! methods, every method with a receiver; `crate::go`). A grammar without a row here
+//! methods, every method with a receiver; `crate::go`), Java's (`crate::jvm`) and
+//! C++'s (classes and structs, their virtual member functions, the member
+//! functions of one with a base; `crate::cc`). A grammar without a row here
 //! ([`super_via`] is `None`) has no such declarations.
 
 use crate::structure::SyntaxTree;
@@ -57,13 +59,13 @@ pub fn super_via(language: Language) -> Option<SuperVia> {
         | Language::Tsx
         | Language::Python
         | Language::Go
-        | Language::Java => Some(SuperVia::Supertypes),
+        | Language::Java
+        | Language::Cpp => Some(SuperVia::Supertypes),
         Language::GoMod | Language::GoSum | Language::GoWork | Language::Http => None,
-        // Kotlin's waits for a server that answers a type hierarchy
-        // (`docs/java.md`, "Rung 1").
+        // Kotlin's server answers supertypes, but no subtypes and no
+        // implementations without a build file (`docs/java.md`, "Rung 1").
         Language::Kotlin | Language::Groovy | Language::Properties => None,
         Language::C
-        | Language::Cpp
         | Language::Json
         | Language::Toml
         | Language::Markdown
@@ -117,10 +119,10 @@ impl SyntaxTree {
             Language::Python => crate::python::declarations(root, text, &mut out),
             Language::Go => crate::go::declarations(root, text, &mut out),
             Language::Java => crate::jvm::java_declarations(root, text, &mut out),
+            Language::Cpp => crate::cc::declarations(root, text, &mut out),
             Language::Kotlin | Language::Groovy | Language::Properties => {}
             Language::GoMod | Language::GoSum | Language::GoWork | Language::Http => {}
             Language::C
-            | Language::Cpp
             | Language::Json
             | Language::Toml
             | Language::Markdown
@@ -205,6 +207,7 @@ fn is_type_kind(language: Language, kind: &str) -> bool {
         ),
         // Go: a named type's spec holds an interface's methods.
         Language::Go => kind == "type_spec",
+        Language::Cpp => matches!(kind, "class_specifier" | "struct_specifier"),
         _ => matches!(
             kind,
             "interface_declaration"

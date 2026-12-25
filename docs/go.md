@@ -287,7 +287,7 @@ started from its row as the app starts it (the `go` environment on its command):
 | `textDocument/semanticTokens/full` | tokens, with `weep.gopls.semanticTokens` on (the capability is declared only then) |
 | `textDocument/codeLens` on `go.mod` | `gopls.tidy` among them, no vulnerability lens (the row's defaults); on screen "Reset go.mod diagnostics", "Run go mod tidy" |
 | Call hierarchy | `total`'s caller `main` |
-| Type hierarchy | the struct's supertypes hold the interface |
+| Type hierarchy | the struct's supertypes hold the interface; since 2026-12-24 the interface's subtypes the struct, `null` where there is none, an error on a method's name ("not a type name"), and the marks both ways; seen in the Hierarchy tool and the gutter in both skins |
 | `go.mod` | an unused requirement said ("example.com/nowhere is not used in this module") |
 | A module not in the cache | `could not import example.com/nowhere/pkg (no required module provides package …)`: said, not fetched (the cache holds only the `go` command's lock file) |
 | A module asking for a newer Go (`go 1.99`) | `go: go.mod requires go >= 1.99 (running go 1.26.10; GOTOOLCHAIN=local)`; no toolchain fetched |

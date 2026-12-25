@@ -107,8 +107,11 @@ is tied to its VS Code extension, recalled).
 
 Evidence (observed, 1.58.0): diagnostics, completion, hover, signature help, definition,
 implementations, references, rename, formatting, code actions (quick fixes, generate accessors,
-sort members, organise imports), semantic tokens, code lenses, inlay hints, both hierarchies as
-dynamic registrations, 32 commands of its own. It imports Gradle (Buildship, the Tooling API
+sort members, organise imports), semantic tokens, code lenses, inlay hints, both hierarchies
+(the call hierarchy as a static capability; the type hierarchy as `typeHierarchyProvider: true`
+to a client that declares it without dynamic registration, as WEEP does, and neither declared
+nor registered, though answered, to one that declares dynamic registration: seen 2026-12-24),
+32 commands of its own. It imports Gradle (Buildship, the Tooling API
 8.9 inside it) and Maven (m2e, in its own process) projects. It is the server of VS Code's Java
 extension, so its plugins (debug, test) come for it.
 
@@ -657,7 +660,7 @@ Sizes as the roadmap's; the pack as a whole is XL.
 | 3 Test | Decision 4: `gradle test` with WEEP's init script, Maven's Surefire; one test and one class by filter; rerun failed; the gutter's icons; JaCoCo coverage | Gradle, Maven, JUnit XML, JaCoCo XML | L | The runner seam (`weep_run::testing::runner`); the coverage reader (a second format beside Go's and coverlet's) | **Built 2026-12-22** (lane C, "Rung 3: tests"); since the join its rows are Fleet's `gradle` and `maven` rows and Coverage is in the app for both |
 | 4 Debug | Decision 3: java-debug through JDT LS; launch of a main class, of a test (the build tool's `--debug-jvm` and attach), attach by host and port; hot code replace; the Kotlin check | java-debug 0.53.2 (and 0.53.1) | L | **New: a DAP session whose address an LSP command gives** (`DebugPlan::Server`, `Configuration::address`), and server `bundles` in `initializationOptions`; `weep-dap`'s pinned install for one jar | **Built 2026-12-22** (lane D, "Rung 4: debug"); since the join Fleet's four types, the run icons and a single test reach java-debug; Kotlin not debugged (the check) |
 | 5 Build | Decisions 6, 8, 10: the build tools `gradle` and `maven` (trees, tasks, phases, the lines of a failed build in Problems), "Reload project" and "Download dependencies" as clicks, `gradle.autoImportOnSave`, `maven.home`, `maven.user.settings`, Maven Central help | Gradle, Maven, `maven-metadata.xml` | L | The build tool's tool (`pack.rs`' seams), `TextLines` for `javac`'s and `kotlinc`'s lines, the lookups row; **new: a row's `more_build_tools`** | **Built 2026-12-22** (lane E, "Rung 5: build"); since the join the trees' rows are Fleet's `gradle` and `maven` rows and `gradle.autoImportOnSave` is read |
-| 6 IDEA's own | Candidates, each small: a stack trace's lines as links; JDT LS' decompiled classes read-only; "Generate" as a list (JDT's source actions); JDT's `java.project.*` class path view; Javadoc preview; `.sdkmanrc` written by "Select JDK"; type hierarchy's subtypes tree; ktlint as a linter | | item by item | | Not started |
+| 6 IDEA's own | Candidates, each small: a stack trace's lines as links; JDT LS' decompiled classes read-only; "Generate" as a list (JDT's source actions); JDT's `java.project.*` class path view; Javadoc preview; `.sdkmanrc` written by "Select JDK"; ktlint as a linter (the type hierarchy's subtypes tree is the common Hierarchy tool's, seen with JDT LS on 2026-12-24: "The type hierarchy and the marks, live") | | item by item | | Not started |
 
 Each rung ends as the roadmap's "When a phase 2 milestone ends" asks.
 
@@ -854,8 +857,10 @@ Built 2026-12-22 (`lane/java0`).
   interfaces, objects, type aliases, functions, properties, enum entries. A `.properties`
   file's keys. None for Groovy.
 - **Folds** by brackets and block comments in all three languages; Kotlin's `when`.
-- **Relations** (the gutter's inheritance marks) for Java, as C#'s: `extends`, `implements`.
-  None for Kotlin yet.
+- **Relations** (the gutter's inheritance marks) for Java: `extends`, `implements`.
+  None for Kotlin yet (2026-12-24: its server prepares a type and answers supertypes, but
+  no subtypes and no implementations on a folder with no build file, so the marks
+  would have nothing below to show; "The type hierarchy and the marks, live").
 - **`complete-statement`**: Java in C#'s form (a statement its `;`, a head its braces, an
   interface's method its `;`, an annotation's line nothing); Kotlin in Go's (a head its
   braces, no terminator).
@@ -904,6 +909,17 @@ Built 2026-12-22 (`lane/java0`), tested against JDT LS 1.58.0 on OpenJDK 21.0.13
   top right, the lenses ("0 references"), the parameter hints, the server's colours over the
   grammar's; the project folder left as it was. The Kotlin server was not started in the app
   (its tests are the library's).
+- **The type hierarchy and the marks, live** (2026-12-24, `lane/hierarchy`; two more tests in
+  `jvm.rs`). JDT LS 1.58.0 on an interface, an abstract class, a class below it and one beside:
+  prepare, supertypes and subtypes at every level (`Object` is not among them), and on a
+  method's name that method's hierarchy; the marks below (implemented, overridden) and above
+  (implements, overrides). It registers `textDocument/implementation` after the handshake. The
+  test found that a method of a class that itself inherits was never asked about as
+  overridden; mended in `weep_syntax`. The Kotlin server on a folder with no build file: a type
+  and its supertypes (`kotlin.Any` inside a jar, which no click opens), subtypes `[]` (still so
+  90 seconds after the start) and implementations `null`; on an imported Gradle project it was
+  not tried. Seen with JDT LS in both skins (displays 730 and 731): the marks, their tooltips
+  and clicks in both directions, and the Hierarchy tool.
 - **Known**: WEEP asks `textDocument/diagnostic` and JDT LS 1.58 answers an internal error
   (`UnsupportedOperationException`); its diagnostics are pushed and show, and nothing is told
   to the user. A row's way to not ask is not built.
