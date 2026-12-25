@@ -320,6 +320,15 @@ fn duration(text: &str) -> Option<Duration> {
     }
 }
 
+/// `HTTP/1.1 200 OK`: a version, then a status of three digits.
+pub fn is_status_line(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    words.next().is_some_and(version_word)
+        && words
+            .next()
+            .is_some_and(|w| w.len() == 3 && w.chars().all(|c| c.is_ascii_digit()))
+}
+
 fn version_word(word: &str) -> bool {
     word.strip_prefix("HTTP/")
         .is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
@@ -398,6 +407,13 @@ pub fn parse(text: &str) -> HttpFile {
     ) {
         if let Some(mut request) = current.take() {
             flush_body(body, &mut request);
+            // A response's status line (`HTTP/1.1 200 OK`) with what is
+            // under it is no request: nothing to run, no icon. WEEP's own
+            // response documents are such text.
+            if request.method.is_none() && is_status_line(&request.target.text) {
+                return;
+            }
+            request.number = file.requests.len() + 1;
             file.requests.push(request);
         }
     }
@@ -680,6 +696,20 @@ mod tests {
 
     fn slice(text: &str, range: &Range<usize>) -> String {
         text.chars().skip(range.start).take(range.len()).collect()
+    }
+
+    #[test]
+    fn a_response_is_no_request() {
+        let text = "### kept\nHTTP/1.1 200 OK\ncontent-type: application/json\n\n{\"a\": 1}\n\n###\nGET http://h/a HTTP/1.1\n\n### \nHTTP/2 404\n";
+        let file = parse(text);
+        assert_eq!(file.requests.len(), 1);
+        assert_eq!(file.requests[0].number, 1);
+        assert_eq!(file.requests[0].target.text, "http://h/a");
+        assert!(is_status_line("HTTP/1.1 200 OK"));
+        assert!(is_status_line("HTTP/2 204"));
+        assert!(!is_status_line("HTTP/1.1"));
+        assert!(!is_status_line("http://h/HTTP/1.1 200"));
+        assert!(!is_status_line("HTTP/1.1 20 OK"));
     }
 
     #[test]

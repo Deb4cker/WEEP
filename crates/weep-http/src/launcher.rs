@@ -115,8 +115,33 @@ pub fn run(call: &Call, out: &mut dyn Write) -> i32 {
     };
     let mut settings = Settings {
         follow_redirects: call.follow_redirects,
+        ca_file: call.ca_file.clone(),
         ..Settings::default()
     };
+    // The certificate's check: off only by the private file's word.
+    let check = environment.map_or(env::HostCheck::Verify, |e| e.host_check());
+    settings.verify_certificates = check != env::HostCheck::Skip;
+    let chosen = call.environment.as_deref().unwrap_or("");
+    let mut tls_notes = Vec::new();
+    match check {
+        env::HostCheck::Verify => {}
+        env::HostCheck::Skip => tls_notes.push(format!(
+            "The server's certificate is not checked: the environment \"{chosen}\" in {} says \"verifyHostCertificate\": false.",
+            env::PRIVATE
+        )),
+        env::HostCheck::PublicIgnored => tls_notes.push(format!(
+            "\"{}\" in {} is not read: only {} may turn the certificate's check off. The certificate is checked.",
+            env::SSL,
+            env::PUBLIC,
+            env::PRIVATE
+        )),
+    }
+    if environment.is_some_and(|e| e.names_client_certificate()) {
+        tls_notes.push(format!(
+            "The client certificate \"{}\" names is not sent: WEEP sends none.",
+            env::SSL
+        ));
+    }
     if let Some(seconds) = call.timeout {
         settings.timeout = Duration::from_secs(seconds);
         settings.connection_timeout = Duration::from_secs(seconds);
@@ -142,6 +167,22 @@ pub fn run(call: &Call, out: &mut dyn Write) -> i32 {
         for note in &resolved.notes {
             let _ = writeln!(out, "{note}");
         }
+        if is_https(&resolved.url) {
+            for note in &tls_notes {
+                let _ = writeln!(out, "{note}");
+            }
+        } else if check == env::HostCheck::Skip
+            && settings.follow_redirects
+            && !resolved.no_redirect
+        {
+            // The agent's check is off for a redirect's host too: said
+            // before it can happen.
+            let _ = writeln!(
+                out,
+                "A redirect to https is followed without checking the server's certificate: the environment \"{chosen}\" in {} says \"verifyHostCertificate\": false.",
+                env::PRIVATE
+            );
+        }
         let _ = writeln!(out);
         let _ = out.flush();
         match send(resolved, settings.clone()).wait(&|| false) {
@@ -160,4 +201,10 @@ pub fn run(call: &Call, out: &mut dyn Write) -> i32 {
         let _ = out.flush();
     }
     i32::from(failed)
+}
+
+/// Whether a request's own address is an `https` one, however written.
+fn is_https(url: &str) -> bool {
+    url.get(..6)
+        .is_some_and(|start| start.eq_ignore_ascii_case("https:"))
 }

@@ -42,6 +42,32 @@ pub struct Source<'a> {
 /// The largest body file read.
 pub const MAX_BODY_FILE: u64 = 64 * 1024 * 1024;
 
+/// The dynamic variables WEEP gives a value, as written after `{{`.
+/// `$env.NAME` is one more, behind the user's key.
+pub const DYNAMIC: &[&str] = &[
+    "$uuid",
+    "$timestamp",
+    "$isoTimestamp",
+    "$randomInt",
+    "$random.uuid",
+    "$random.integer",
+    "$random.float",
+    "$random.alphabetic",
+    "$random.alphanumeric",
+    "$random.hexadecimal",
+    "$random.email",
+    "$projectRoot",
+];
+
+/// Whether `name` (with its `$`) is a dynamic variable WEEP knows.
+pub fn is_dynamic(name: &str) -> bool {
+    let word = name.split('(').next().unwrap_or(name).trim();
+    DYNAMIC.contains(&word)
+        || word
+            .strip_prefix("$env.")
+            .is_some_and(|rest| !rest.is_empty())
+}
+
 /// Why a request is not sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {

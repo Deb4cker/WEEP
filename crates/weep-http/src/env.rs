@@ -82,6 +82,56 @@ impl Variables {
     }
 }
 
+/// The key of an environment's TLS block, as the JetBrains client names
+/// it. WEEP reads one field of it, `verifyHostCertificate`, and only from
+/// the private file.
+pub const SSL: &str = "SSLConfiguration";
+
+/// What an environment says of the server's certificate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostCheck {
+    /// Checked: nothing says otherwise.
+    Verify,
+    /// The private file's `"verifyHostCertificate": false`.
+    Skip,
+    /// The public file asks to skip the check; it is not obeyed: a
+    /// workspace's shared file must not turn the check off.
+    PublicIgnored,
+}
+
+impl Variables {
+    /// Whether this environment turns the certificate's check off, and
+    /// whether it may.
+    pub fn host_check(&self) -> HostCheck {
+        let Some(block) = self.0.get(SSL) else {
+            return HostCheck::Verify;
+        };
+        match (block.json.get("verifyHostCertificate"), block.secret) {
+            (Some(Json::Bool(false)), true) => HostCheck::Skip,
+            (Some(Json::Bool(false)), false) => HostCheck::PublicIgnored,
+            _ => HostCheck::Verify,
+        }
+    }
+
+    /// Whether the environment names a client certificate, which WEEP
+    /// does not send.
+    pub fn names_client_certificate(&self) -> bool {
+        self.0
+            .get(SSL)
+            .is_some_and(|block| block.json.get("clientCertificate").is_some())
+    }
+
+    /// The variables' names, without the TLS block: for completion. Never
+    /// a value.
+    pub fn names(&self) -> Vec<&str> {
+        self.0
+            .keys()
+            .map(String::as_str)
+            .filter(|name| *name != SSL)
+            .collect()
+    }
+}
+
 /// A value as the text put into a request: a string as it is, anything
 /// else as its JSON.
 pub fn text_of(json: &Json) -> String {
@@ -160,6 +210,96 @@ fn folders(file: &Path, root: &Path) -> Vec<PathBuf> {
     }
     out.reverse();
     out
+}
+
+/// Where a variable of an environment is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Declared {
+    pub path: PathBuf,
+    /// The private file: opened, its value never pointed at.
+    pub private: bool,
+    /// The chars of the variable's name in a public file's text.
+    pub name: Option<std::ops::Range<usize>>,
+}
+
+/// The chars of key `name` (without its quotes) inside the object of
+/// `environment` in an environment file's text. A small reader of JSON's
+/// strings and braces: serde gives no places.
+fn key_range(text: &str, environment: &str, name: &str) -> Option<std::ops::Range<usize>> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut depth = 0usize;
+    let mut in_environment = false;
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.saturating_sub(1),
+            '"' => {
+                let start = i + 1;
+                i += 1;
+                while i < chars.len() && chars[i] != '"' {
+                    if chars[i] == '\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                let end = i.min(chars.len());
+                let mut after = end + 1;
+                while chars.get(after).is_some_and(|c| c.is_whitespace()) {
+                    after += 1;
+                }
+                if chars.get(after) == Some(&':') {
+                    let key: String = chars[start..end].iter().collect();
+                    match depth {
+                        1 => in_environment = key == environment,
+                        2 if in_environment && key == name => return Some(start..end),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where variable `name` of `environment` comes from for the request
+/// file at `file`: the file whose value a request gets (the private ones
+/// first, a nearer folder's before a farther one's). A dotted name is
+/// found by its first part.
+pub fn declared(file: &Path, root: &Path, environment: &str, name: &str) -> Option<Declared> {
+    let folders = folders(file, root);
+    for (file_name, private) in [(PRIVATE, true), (PUBLIC, false)] {
+        for folder in folders.iter().rev() {
+            let path = folder.join(file_name);
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(json) = serde_json::from_str::<Json>(&text) else {
+                continue;
+            };
+            let Some(variables) = json.get(environment).and_then(Json::as_object) else {
+                continue;
+            };
+            let key = if variables.contains_key(name) {
+                name
+            } else {
+                name.split('.').next().unwrap_or(name)
+            };
+            if !variables.contains_key(key) {
+                continue;
+            }
+            return Some(Declared {
+                name: (!private)
+                    .then(|| key_range(&text, environment, key))
+                    .flatten(),
+                path,
+                private,
+            });
+        }
+    }
+    None
 }
 
 /// Reads the environments of the request file at `file` in the workspace
@@ -259,6 +399,99 @@ mod tests {
         assert!(is_private(&dir.path().join(PRIVATE)));
         assert!(is_environment_file(&dir.path().join(PUBLIC)));
         assert!(!is_environment_file(&dir.path().join("a.http")));
+    }
+
+    #[test]
+    fn only_the_private_file_turns_the_certificates_check_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let off = r#"{"SSLConfiguration": {"verifyHostCertificate": false}, "host": "h"}"#;
+        std::fs::write(
+            dir.path().join(PUBLIC),
+            format!(r#"{{"shared": {off}, "both": {off}, "plain": {{"host": "h"}}}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join(PRIVATE),
+            format!(
+                r#"{{"mine": {off}, "both": {{"SSLConfiguration": {{"verifyHostCertificate": true, "clientCertificate": "c.pem"}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let all = read(&dir.path().join("a.http"), dir.path());
+        assert_eq!(all.get("mine").unwrap().host_check(), HostCheck::Skip);
+        assert_eq!(
+            all.get("shared").unwrap().host_check(),
+            HostCheck::PublicIgnored
+        );
+        // The private file's block goes over the public one's, whole.
+        assert_eq!(all.get("both").unwrap().host_check(), HostCheck::Verify);
+        assert!(all.get("both").unwrap().names_client_certificate());
+        assert_eq!(all.get("plain").unwrap().host_check(), HostCheck::Verify);
+        assert_eq!(all.get("mine").unwrap().names(), ["host"]);
+
+        // However near the public file: a nested one over a farther private
+        // file's block is not obeyed, and changes nothing there.
+        let api = dir.path().join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        std::fs::write(
+            api.join(PUBLIC),
+            format!(r#"{{"both": {off}, "new": {off}}}"#),
+        )
+        .unwrap();
+        let all = read(&api.join("a.http"), dir.path());
+        assert_eq!(all.get("both").unwrap().host_check(), HostCheck::Verify);
+        assert_eq!(
+            all.get("new").unwrap().host_check(),
+            HostCheck::PublicIgnored
+        );
+        // Only the word `false` turns it off.
+        std::fs::write(
+            api.join(PRIVATE),
+            r#"{"text": {"SSLConfiguration": {"verifyHostCertificate": "false"}}, "null": {"SSLConfiguration": null}, "top": {"verifyHostCertificate": false}}"#,
+        )
+        .unwrap();
+        let all = read(&api.join("a.http"), dir.path());
+        for name in ["text", "null", "top"] {
+            assert_eq!(all.get(name).unwrap().host_check(), HostCheck::Verify);
+        }
+    }
+
+    #[test]
+    fn a_variable_is_found_where_its_value_comes_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let api = root.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        let public = "{\n  \"prod\": {\"host\": \"p\"},\n  \"dev\": {\n    \"a\\\"b\": 1,\n    \"host\": \"h\",\n    \"client\": {\"host\": \"c\"}\n  }\n}\n";
+        std::fs::write(root.join(PUBLIC), public).unwrap();
+        std::fs::write(api.join(PUBLIC), r#"{"dev": {"port": 1}}"#).unwrap();
+        std::fs::write(root.join(PRIVATE), r#"{"dev": {"token": "s3cret"}}"#).unwrap();
+        let file = api.join("a.http");
+        let host = declared(&file, root, "dev", "host").unwrap();
+        assert_eq!(host.path, root.join(PUBLIC));
+        assert!(!host.private);
+        let at = host.name.unwrap();
+        let found: String = public.chars().skip(at.start).take(at.len()).collect();
+        assert_eq!(found, "host");
+        // The one in `dev`, not `prod`'s, nor the one a level deeper.
+        assert_eq!(
+            public.chars().take(at.start).filter(|c| *c == '\n').count(),
+            4
+        );
+        assert_eq!(
+            declared(&file, root, "dev", "client.host").unwrap().name,
+            key_range(public, "dev", "client")
+        );
+        assert_eq!(
+            declared(&file, root, "dev", "port").unwrap().path,
+            api.join(PUBLIC)
+        );
+        // The private file's: its path, no place in it.
+        let token = declared(&file, root, "dev", "token").unwrap();
+        assert_eq!(token.path, root.join(PRIVATE));
+        assert!(token.private && token.name.is_none());
+        assert!(declared(&file, root, "dev", "nothing").is_none());
+        assert!(declared(&file, root, "prod", "port").is_none());
     }
 
     #[test]

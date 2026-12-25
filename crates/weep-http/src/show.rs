@@ -133,9 +133,135 @@ pub fn shown(response: &Response) -> String {
     out
 }
 
+/// `12 ms, 7 bytes`: the line [`shown`] ends a response with.
+fn is_trailer(line: &str) -> bool {
+    let Some((time, size)) = line.split_once(", ") else {
+        return false;
+    };
+    let number = |text: &str, units: &[&str]| {
+        text.split_once(' ').is_some_and(|(n, unit)| {
+            !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && units.contains(&unit)
+        })
+    };
+    number(time, &["ms", "s"]) && number(size, &["byte", "bytes", "KB", "MB"])
+}
+
+/// The responses in a run's output (the launcher's, as the run tab holds
+/// it) as one document in the request files' own form, for a tab that
+/// shows them highlighted: each response's status line, its headers, a
+/// blank line and its body, under a `### name` line where the run named
+/// its requests (a run of a whole file). The request lines, the notes,
+/// the redirects passed through and the time and size are left out.
+/// `None` where the output holds no response.
+///
+/// The body is told from the lines after it by where the launcher prints
+/// them: the time and size are a response's last line. A body that itself
+/// holds such a line followed by a `###` line would end early in a run of
+/// several requests; in a run of one it cannot.
+pub fn response_document(output: &str) -> Option<String> {
+    let lines: Vec<&str> = output.lines().collect();
+    let many = lines.first().is_some_and(|l| l.starts_with("### "));
+    let ends_at = |j: usize| {
+        is_trailer(lines[j])
+            && (j + 1 == lines.len()
+                || (lines[j + 1].is_empty()
+                    && (j + 2 == lines.len() || lines[j + 2].starts_with("### "))))
+    };
+    let mut out = String::new();
+    let mut name: Option<&str> = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if many && line.starts_with("### ") {
+            name = Some(line);
+        }
+        let opens = crate::parse::is_status_line(line)
+            && (i == 0 || lines[i - 1].is_empty() || lines[i - 1].starts_with("Redirected from "));
+        if !opens {
+            i += 1;
+            continue;
+        }
+        let mut end = None;
+        let mut j = i + 1;
+        while j < lines.len() {
+            if ends_at(j) {
+                end = Some(j);
+                // One request: the output's last such line is the end.
+                if many {
+                    break;
+                }
+            }
+            j += 1;
+        }
+        let Some(end) = end else {
+            break;
+        };
+        let mut last = end;
+        if last > i && lines[last - 1].starts_with("(the body is cut at ") {
+            last -= 1;
+        }
+        while last > i + 1 && lines[last - 1].is_empty() {
+            last -= 1;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        if let Some(name) = name.take() {
+            out.push_str(name);
+            out.push('\n');
+        }
+        for line in &lines[i..last] {
+            out.push_str(line);
+            out.push('\n');
+        }
+        i = end + 1;
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runs_output_as_a_document_of_its_responses() {
+        let one = "GET {{base}}/users\nThe handler script on line 3 is not run.\n\nRedirected from http://a/\nHTTP/1.1 200 OK\ncontent-type: application/json\n\n{\n  \"a\": \"1 ms, 2 bytes\"\n}\n\n12 ms, 7 bytes\n";
+        assert_eq!(
+            response_document(one).unwrap(),
+            "HTTP/1.1 200 OK\ncontent-type: application/json\n\n{\n  \"a\": \"1 ms, 2 bytes\"\n}\n"
+        );
+        // A body that holds the launcher's own last line, and one cut.
+        let echo = "GET http://h/echo\n\nHTTP/1.1 200 OK\nx: y\n\nHTTP/1.1 500 no\n\n3 ms, 1 byte\n\nmore\n\n(the body is cut at 2.0 KB)\n1.25 s, 2.0 KB\n";
+        assert_eq!(
+            response_document(echo).unwrap(),
+            "HTTP/1.1 200 OK\nx: y\n\nHTTP/1.1 500 no\n\n3 ms, 1 byte\n\nmore\n"
+        );
+        // No body.
+        assert_eq!(
+            response_document(
+                "GET http://h/\n\nHTTP/1.1 204 No Content\ndate: x\n\n1 ms, 0 bytes\n"
+            )
+            .unwrap(),
+            "HTTP/1.1 204 No Content\ndate: x\n"
+        );
+        // A file's run: each response under its name; one not sent and
+        // one not answered have none.
+        let many = "### login\nPOST http://h/login\n\nHTTP/1.1 200 OK\na: b\n\nok\n\n2 ms, 2 bytes\n\n### a.http #2\nGET {{missing}}\nNot sent: no value for {{missing}}.\n\n### last\nGET http://h/x\n\nHTTP/1.1 404 Not Found\n\n1 ms, 0 bytes\n\n### gone\nGET http://h/y\n\nNo response: The connection failed\n";
+        assert_eq!(
+            response_document(many).unwrap(),
+            "### login\nHTTP/1.1 200 OK\na: b\n\nok\n\n### last\nHTTP/1.1 404 Not Found\n"
+        );
+        assert_eq!(response_document("GET http://h/\n\nNo response: x\n"), None);
+        assert_eq!(response_document(""), None);
+        // What the document holds is no request to run.
+        assert!(crate::parse::parse(&response_document(many).unwrap())
+            .requests
+            .is_empty());
+        assert!(is_trailer("1.25 s, 2.0 KB") && is_trailer("0 ms, 1 byte"));
+        assert!(!is_trailer("12 ms, 7 bytes later") && !is_trailer("ms, bytes"));
+    }
 
     #[test]
     fn json_is_laid_out_without_changing_a_token() {

@@ -8007,8 +8007,12 @@ name = "weep-http"
 version = "0.8.0"
 dependencies = [
  "base64 0.23.1",
+ "encoding_rs",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
+ "socket2",
  "tempfile",
  "ureq",
 ]

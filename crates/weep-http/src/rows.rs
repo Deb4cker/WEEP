@@ -38,9 +38,17 @@ pub fn call(fields: &Fields, root: &Path) -> Result<Call, String> {
         .file
         .as_deref()
         .ok_or("A weep.http row needs \"file\": the request file, relative to the workspace")?;
+    let file = root.join(file);
+    // A request file outside the workspace is its own folder's: its
+    // environment files are that folder's, a `< file` body may be a file
+    // in or under it, and the workspace's files are none of its.
+    let root = match file.parent() {
+        Some(own) if !file.starts_with(root) => own,
+        _ => root,
+    };
     Ok(Call {
         root: root.to_path_buf(),
-        file: root.join(file),
+        file,
         request: fields.request.as_deref().map(Pick::parse),
         environment: fields.environment.clone(),
         ..Call::default()
@@ -128,6 +136,18 @@ mod tests {
         assert_eq!(call.file, root.join("api/users.http"));
         assert_eq!(call.request, Some(Pick::Number(2)));
         assert_eq!(call.environment.as_deref(), Some("dev"));
+        // A file outside the workspace runs in its own folder.
+        let outside = Fields {
+            file: Some("/elsewhere/api/a.http".into()),
+            ..Fields::default()
+        };
+        let call = super::call(&outside, root).unwrap();
+        assert_eq!(call.file, Path::new("/elsewhere/api/a.http"));
+        assert_eq!(call.root, Path::new("/elsewhere/api"));
+        assert_eq!(
+            places(Path::new("/elsewhere/api/a.http"), root, "GET http://h/\n")[0].1["file"],
+            "/elsewhere/api/a.http"
+        );
         assert!(super::call(&Fields::default(), root)
             .unwrap_err()
             .contains("\"file\""));

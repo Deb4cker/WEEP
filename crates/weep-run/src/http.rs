@@ -43,7 +43,7 @@ pub fn row_command(
 
 /// What a start adds to a row's command: the workspace's chosen
 /// environment and the user's own settings. A row names none of the
-/// last four.
+/// last five.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Start {
     /// The environment for a row that names none.
@@ -53,6 +53,8 @@ pub struct Start {
     pub timeout: Option<u64>,
     pub outside_files: bool,
     pub system_environment: bool,
+    /// The user's `weep.http.caFile`.
+    pub ca_file: Option<std::path::PathBuf>,
 }
 
 /// Puts `start` into a `weep.http` row's resolved command; any other
@@ -68,6 +70,7 @@ pub fn apply(command: &mut Command, start: &Start) {
     call.timeout = start.timeout;
     call.outside_files = start.outside_files;
     call.system_environment = start.system_environment;
+    call.ca_file = start.ca_file.clone();
     command.args = call.to_args();
     command.display = call.display();
 }
@@ -105,13 +108,21 @@ mod tests {
             environment: Some("dev".into()),
             follow_redirects: true,
             timeout: Some(30),
+            ca_file: Some("/home/u/ca.pem".into()),
             ..Start::default()
         };
         apply(&mut command, &start);
         assert_eq!(command.display, "http api/a.http login --environment dev");
         assert_eq!(
             command.args[7..],
-            ["--environment", "dev", "--timeout", "30"]
+            [
+                "--environment",
+                "dev",
+                "--timeout",
+                "30",
+                "--ca-file",
+                "/home/u/ca.pem"
+            ]
         );
         // The row's own environment stays; redirects off by the settings.
         let config = row(serde_json::json!({
