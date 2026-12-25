@@ -112,8 +112,9 @@ as UI), tmux and vim (status line, command line), Neovide (a grid editor on a GP
   strip and the strip scrolls by whole cells in the room before the ` + `, which keeps its place
   at the strip's end (the top edge less two cells at either end and the `+`'s three). The wheel
   over the strip moves it a cell a line (three cells a notch on Linux). A tab that becomes the
-  active one, or is clicked, is brought into view whole, one cell clear of the room's end; a
-  resize leaves the strip where it is. An end with tabs beyond it shows `‹` or `›` in its outer
+  active one, or is clicked, is brought into view whole, one cell clear of the room's end, and
+  again when the room changes its width ("A tab row that changes its width"); an editor's strip
+  follows its selected tab so too. An end with tabs beyond it shows `‹` or `›` in its outer
   cell, in `text_tertiary` (Fleet fades that end; no scroll bar, the marks say it).
 - The `+` chooser (and the empty panel's `[ Open Tool ▾ ]`): a box 24 cells wide, its corner on
   the cell under the trigger's first one: `›` and the query (the hint "Search" in `input_hint`), a
