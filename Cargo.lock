@@ -8015,6 +8015,7 @@ dependencies = [
  "socket2",
  "tempfile",
  "ureq",
+ "url",
 ]
 
 [[package]]

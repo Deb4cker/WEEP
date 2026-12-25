@@ -67,6 +67,16 @@ impl Server {
                     *l.lock().unwrap() = whole.clone();
                     let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
                     let path = path.split('?').next().unwrap_or("/");
+                    // `/go/<status>/<port>`: to `/echo` at that port of
+                    // this machine, `/go/<status>`: here.
+                    if let Some(rest) = path.strip_prefix("/go/") {
+                        let (status, base) = match rest.split_once('/') {
+                            Some((status, port)) => (status, format!("http://127.0.0.1:{port}")),
+                            None => (rest, String::new()),
+                        };
+                        let to = format!("Location: {base}/echo\r\n");
+                        return reply(&mut stream, &format!("{status} Go"), &to, b"moved");
+                    }
                     match path {
                         "/json" => reply(
                             &mut stream,
@@ -267,6 +277,146 @@ fn redirects_are_followed_unless_the_request_or_the_settings_say_no() {
         Settings::default(),
     );
     assert_eq!(outcome, Outcome::Failed("More than 10 redirects".into()));
+}
+
+/// The headers a request carried, as `/echo` answers them, lower case.
+fn echoed(outcome: Outcome) -> String {
+    let r = response(outcome);
+    assert_eq!(r.status, 200);
+    let Body::Text { text, .. } = r.body else {
+        panic!("text")
+    };
+    text.to_lowercase()
+}
+
+#[test]
+fn a_redirect_to_another_origin_carries_nothing_that_says_who_asks() {
+    let server = Server::start();
+    let other = Server::start();
+    let mut env = Variables::default();
+    env.insert("key", serde_json::json!("s3cret"), true);
+    let headers = "Authorization: Bearer plain\nProxy-Authorization: Basic cGxhaW4=\nCookie: a=b\nHost: named.test\nX-Api-Key: {{key}}\nX-Plain: kept\n";
+    let get = |to: String| {
+        echoed(run(
+            &format!("GET {}/go/{to}\n{headers}", server.base),
+            Some(&env),
+            Settings::default(),
+        ))
+    };
+    // Another port is another origin.
+    let there = get(format!("302/{}", other.port));
+    assert_eq!(other.asked(), 1);
+    for gone in [
+        "authorization",
+        "cookie",
+        "named.test",
+        "x-api-key",
+        "s3cret",
+    ] {
+        assert!(!there.contains(gone), "{gone} in {there}");
+    }
+    assert!(there.contains("x-plain: kept\r\n"), "{there}");
+    assert!(
+        there.contains(&format!("host: 127.0.0.1:{}\r\n", other.port)),
+        "{there}"
+    );
+    // The same origin gets the request as it was.
+    let here = get("302".to_string());
+    for kept in [
+        "\r\nauthorization: bearer plain\r\n",
+        "proxy-authorization: basic",
+        "cookie: a=b\r\n",
+        "host: named.test\r\n",
+        "x-api-key: s3cret\r\n",
+    ] {
+        assert!(here.contains(kept), "{kept} in {here}");
+    }
+}
+
+#[test]
+fn a_redirected_body_is_dropped_or_the_answer_shown() {
+    let server = Server::start();
+    let post = |status: u16, method: &str| {
+        run(
+            &format!(
+                "{method} {}/go/{status}\nContent-Type: a/b\nX-Plain: kept\n\nthe body\n",
+                server.base
+            ),
+            None,
+            Settings::default(),
+        )
+    };
+    // 301 to 303: a GET without the body and what describes it.
+    for status in [301, 302, 303] {
+        let there = echoed(post(status, "POST"));
+        assert!(there.starts_with("get /echo "), "{there}");
+        assert!(there.contains("x-plain: kept"), "{there}");
+        assert!(!there.contains("content-"), "{there}");
+        assert!(there.ends_with("\r\n\r\n"), "{there}");
+    }
+    // 307 and 308 ask for the body again: the answer itself is shown.
+    for (status, method) in [(307, "POST"), (308, "PUT"), (307, "GET"), (308, "DELETE")] {
+        let before = server.asked();
+        let r = response(post(status, method));
+        assert_eq!(r.status, status);
+        assert!(r
+            .headers
+            .iter()
+            .any(|(n, v)| n == "location" && v == "/echo"));
+        assert!(matches!(r.body, Body::Text { ref text, .. } if text == "moved"));
+        assert!(r.redirects.is_empty());
+        assert_eq!(server.asked(), before + 1);
+    }
+    // With no body they are followed.
+    let there = echoed(run(
+        &format!("GET {}/go/307\n", server.base),
+        None,
+        Settings::default(),
+    ));
+    assert!(there.starts_with("get /echo "), "{there}");
+}
+
+#[test]
+fn the_addresses_passed_through_are_masked() {
+    let server = Server::start();
+    let mut env = Variables::default();
+    env.insert("key", serde_json::json!("s3 cret/ä"), true);
+    env.insert("user", serde_json::json!("ann%40home"), true);
+    let r = response(run(
+        &format!(
+            "GET http://{{{{user}}}}:pw@127.0.0.1:{}/redirect?k={{{{key}}}}&plain=1\n",
+            server.port
+        ),
+        Some(&env),
+        Settings::default(),
+    ));
+    assert_eq!(r.status, 200);
+    let shown = weep_http::show::shown(&r);
+    let line = shown.lines().next().unwrap();
+    assert_eq!(
+        line,
+        format!(
+            "Redirected from http://***:pw@127.0.0.1:{}/redirect?k=***&plain=1",
+            server.port
+        )
+    );
+}
+
+#[test]
+fn an_enormous_time_limit_is_capped() {
+    let server = Server::start();
+    let huge = Settings {
+        timeout: Duration::from_secs(u64::MAX),
+        connection_timeout: Duration::from_secs(u64::MAX),
+        ..Settings::default()
+    };
+    let r = response(run(&format!("GET {}/json\n", server.base), None, huge));
+    assert_eq!(r.status, 200);
+    let text = format!(
+        "# @timeout 18446744073709551615\n# @connection-timeout 99999999999999999999999 m\nGET {}/json\n",
+        server.base
+    );
+    assert_eq!(response(run(&text, None, Settings::default())).status, 200);
 }
 
 #[test]
@@ -599,6 +749,25 @@ fn the_launcher_runs_a_request_with_its_environment() {
     assert_eq!(code, 2);
     assert!(out.contains("no request #9"), "{out}");
     assert_eq!(server.asked(), before);
+
+    // An environment file that is not read is said, also where the
+    // environment is then missing.
+    #[cfg(unix)]
+    {
+        let api = root.join("api");
+        std::fs::create_dir(&api).unwrap();
+        std::fs::copy(root.join("api.http"), api.join("api.http")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", api.join("http-client.env.json")).unwrap();
+        let (code, out) = launch(&Call {
+            file: api.join("api.http"),
+            ..call(Some("list"), Some("prod"))
+        });
+        assert_eq!(code, 2);
+        assert!(
+            out.contains("http-client.env.json is not read: it is a link out of the workspace"),
+            "{out}"
+        );
+    }
 
     // A failure names no value of the private file.
     std::fs::write(

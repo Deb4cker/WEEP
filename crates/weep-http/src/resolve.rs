@@ -14,6 +14,7 @@
 use crate::env::{self, Variables};
 use crate::parse::{BodyPart, HttpFile, Request};
 use base64::Engine as _;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -41,6 +42,17 @@ pub struct Source<'a> {
 
 /// The largest body file read.
 pub const MAX_BODY_FILE: u64 = 64 * 1024 * 1024;
+
+/// The largest body put together of a request's parts.
+pub const MAX_BODY: u64 = 256 * 1024 * 1024;
+
+/// The most text all of a request's variables may give together, each use
+/// counted: in-place variables that name one another several times grow
+/// with every level.
+pub const MAX_FILLED: usize = 16 * 1024 * 1024;
+
+/// How deep in-place variables may name one another.
+const MAX_DEPTH: usize = 8;
 
 /// The dynamic variables WEEP gives a value, as written after `{{`.
 /// `$env.NAME` is one more, behind the user's key.
@@ -84,6 +96,26 @@ pub enum Refusal {
     BodyFileOutside(PathBuf),
     BodyFilePrivate,
     BodyFile(PathBuf, String),
+    /// The body's parts together go past [`MAX_BODY`].
+    BodyTooLarge,
+    /// The variables together go past [`MAX_FILLED`].
+    FilledTooLarge,
+    /// An in-place variable that names itself, or others too deep.
+    Nested(String),
+}
+
+impl Refusal {
+    /// The same with what the private file gave masked: a body file's
+    /// path and a scheme may hold a variable's value.
+    fn masked(self, secrets: &[String]) -> Refusal {
+        let path = |path: PathBuf| PathBuf::from(mask(&path.display().to_string(), secrets));
+        match self {
+            Refusal::Protocol(what) => Refusal::Protocol(mask(&what, secrets)),
+            Refusal::BodyFileOutside(file) => Refusal::BodyFileOutside(path(file)),
+            Refusal::BodyFile(file, why) => Refusal::BodyFile(path(file), mask(&why, secrets)),
+            other => other,
+        }
+    }
 }
 
 impl std::fmt::Display for Refusal {
@@ -119,6 +151,20 @@ impl std::fmt::Display for Refusal {
             Refusal::BodyFile(path, why) => {
                 write!(f, "Not sent: the body file {} could not be read: {why}", path.display())
             }
+            Refusal::BodyTooLarge => write!(
+                f,
+                "Not sent: the body is larger than {} MiB.",
+                MAX_BODY / (1024 * 1024)
+            ),
+            Refusal::FilledTooLarge => write!(
+                f,
+                "Not sent: the request's variables together give more than {} MiB of text.",
+                MAX_FILLED / (1024 * 1024)
+            ),
+            Refusal::Nested(name) => write!(
+                f,
+                "Not sent: the file's variable {{{{{name}}}}} names itself, or variables that name others more than {MAX_DEPTH} deep."
+            ),
         }
     }
 }
@@ -137,6 +183,9 @@ pub struct Resolved {
     pub connection_timeout: Option<Duration>,
     /// What the run says beside the response, in WEEP's words.
     pub notes: Vec<String>,
+    /// Which of `headers` hold a value the private file gave.
+    private_headers: Vec<bool>,
+    /// What the private file gave, as [`mask`] looks for it.
     secrets: Vec<String>,
 }
 
@@ -153,17 +202,17 @@ pub const MASK: &str = "***";
 
 impl Resolved {
     /// `text` with every value the private environment file gave to this
-    /// request replaced by [`MASK`], also in its percent-encoded and
-    /// Base64 forms as the request carries them.
+    /// request replaced by [`MASK`]: as it is, percent-encoded in any
+    /// way (`%2f`, `+` for a blank, encoded again inside another
+    /// address), in Base64, and in letters of the other case, as an
+    /// address' host may come back.
     pub fn mask(&self, text: &str) -> String {
-        let mut out = text.to_string();
-        // The longest first, so a value inside another leaves no rest.
-        let mut secrets: Vec<&String> = self.secrets.iter().collect();
-        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-        for secret in secrets {
-            out = out.replace(secret.as_str(), MASK);
-        }
-        out
+        mask(text, &self.secrets)
+    }
+
+    /// Whether header `ix` holds a value the private file gave.
+    pub(crate) fn private_header(&self, ix: usize) -> bool {
+        self.private_headers.get(ix).copied().unwrap_or(true)
     }
 
     /// Whether the private file gave any of the request's values.
@@ -172,8 +221,84 @@ impl Resolved {
     }
 }
 
+/// `bytes` with each `%XX` as the byte it stands for, every byte with the
+/// part of the source it comes from; `None` where there is none.
+fn decoded(bytes: &[(u8, usize, usize)]) -> Option<Vec<(u8, usize, usize)>> {
+    let hex = |b: u8| (b as char).to_digit(16);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut any = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].0 == b'%' && i + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex(bytes[i + 1].0), hex(bytes[i + 2].0)) {
+                out.push(((high * 16 + low) as u8, bytes[i].1, bytes[i + 2].2));
+                any = true;
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    any.then_some(out)
+}
+
+/// See [`Resolved::mask`].
+fn mask(text: &str, secrets: &[String]) -> String {
+    if secrets.is_empty() {
+        return text.to_string();
+    }
+    let mut bytes: Vec<(u8, usize, usize)> = text
+        .bytes()
+        .enumerate()
+        .map(|(i, b)| (b, i, i + 1))
+        .collect();
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    // The text as it is, then decoded: an address inside another's query
+    // is encoded twice, one more level for good measure.
+    for _ in 0..4 {
+        for secret in secrets.iter().map(|s| s.as_bytes()) {
+            let mut at = 0;
+            while at + secret.len() <= bytes.len() {
+                let same = secret
+                    .iter()
+                    .zip(&bytes[at..])
+                    .all(|(s, (b, _, _))| s.eq_ignore_ascii_case(b) || (*s == b' ' && *b == b'+'));
+                if same {
+                    found.push((bytes[at].1, bytes[at + secret.len() - 1].2));
+                    at += secret.len();
+                } else {
+                    at += 1;
+                }
+            }
+        }
+        match decoded(&bytes) {
+            Some(next) => bytes = next,
+            None => break,
+        }
+    }
+    found.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (start, end) in found {
+        if start >= at {
+            out.push_str(&text[at..start]);
+            out.push_str(MASK);
+        }
+        at = at.max(end);
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 struct Filler<'a> {
     source: &'a Source<'a>,
+    /// The file's in-place variables, the last of a name.
+    in_place: HashMap<&'a str, &'a str>,
+    /// What the variables gave so far, against [`MAX_FILLED`].
+    spent: usize,
+    /// Whether the private file gave something since this was last off.
+    private: bool,
     unresolved: Vec<String>,
     refused: Option<Refusal>,
     secrets: Vec<String>,
@@ -191,8 +316,16 @@ impl Filler<'_> {
             };
             out.push_str(&rest[..open]);
             let name = rest[open + 2..open + 2 + close].trim();
+            if self.spent > MAX_FILLED {
+                self.refused.get_or_insert(Refusal::FilledTooLarge);
+                return out;
+            }
             match self.value(name, depth) {
-                Some(value) => out.push_str(&value),
+                Some(value) => {
+                    // Some more for the use: a name for nothing costs too.
+                    self.spent += value.len() + 8;
+                    out.push_str(&value);
+                }
                 None => {
                     if !self.unresolved.iter().any(|n| n == name) {
                         self.unresolved.push(name.to_string());
@@ -216,22 +349,39 @@ impl Filler<'_> {
             }
             return Some(text);
         }
-        let written = self.source.file.variable(name)?.to_string();
+        let written = *self.in_place.get(name)?;
         // An in-place variable's value may name others.
-        if depth >= 8 {
-            return Some(written);
+        if depth >= MAX_DEPTH && written.contains("{{") {
+            self.refused
+                .get_or_insert_with(|| Refusal::Nested(name.to_string()));
+            return Some(String::new());
         }
-        Some(self.fill(&written, depth + 1))
+        Some(self.fill(written, depth + 1))
     }
 
+    /// Remembers a value of the private file (or of this machine's
+    /// environment) in the forms a request or an answer to it may carry;
+    /// [`mask`] itself undoes percent-encoding.
     fn secret(&mut self, text: &str) {
+        self.private = true;
+        if self.secrets.iter().any(|s| s == text) {
+            return;
+        }
+        use base64::engine::general_purpose as b64;
+        let plain: Vec<(u8, usize, usize)> = text.bytes().map(|b| (b, 0, 0)).collect();
+        let undone = decoded(&plain)
+            .and_then(|bytes| String::from_utf8(bytes.iter().map(|b| b.0).collect()).ok());
         for form in [
             text.to_string(),
-            encode_url(text),
-            encode_component(text),
-            base64::engine::general_purpose::STANDARD.encode(text),
+            text.trim().to_string(),
+            // An address ends at a `#`.
+            text.split('#').next().unwrap_or("").trim().to_string(),
+            undone.unwrap_or_default(),
+            b64::STANDARD.encode(text),
+            b64::STANDARD_NO_PAD.encode(text),
+            b64::URL_SAFE_NO_PAD.encode(text),
         ] {
-            if !self.secrets.contains(&form) {
+            if !form.is_empty() && !self.secrets.contains(&form) {
                 self.secrets.push(form);
             }
         }
@@ -396,23 +546,10 @@ pub fn encode_url(text: &str) -> String {
     out
 }
 
-/// A value as one part of a query, everything but the unreserved chars
-/// encoded: only to know a secret again in an address.
-fn encode_component(text: &str) -> String {
-    let mut out = String::new();
-    for b in text.bytes() {
-        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 /// The body file a request names, checked: inside the workspace unless
 /// the user's settings allow more, and never the private environment file.
-fn body_file(written: &str, source: &Source<'_>) -> Result<PathBuf, Refusal> {
+/// Its real path and size.
+fn body_file(written: &str, source: &Source<'_>) -> Result<(PathBuf, u64), Refusal> {
     let folder = source.path.parent().unwrap_or(Path::new("."));
     let path = folder.join(written);
     if env::is_private(&path) {
@@ -441,18 +578,36 @@ fn body_file(written: &str, source: &Source<'_>) -> Result<PathBuf, Refusal> {
     if meta.len() > MAX_BODY_FILE {
         return Err(Refusal::BodyFile(path, "larger than 64 MiB".into()));
     }
-    Ok(real)
+    Ok((real, meta.len()))
 }
 
 /// Puts a request together. Reads the body's files; sends nothing.
+/// A refusal's words hold nothing the private file gave.
 pub fn resolve(request: &Request, source: &Source<'_>) -> Result<Resolved, Refusal> {
     let mut filler = Filler {
         source,
+        in_place: source
+            .file
+            .variables
+            .iter()
+            .map(|v| (v.name.text.as_str(), v.value.text.as_str()))
+            .collect(),
+        spent: 0,
+        private: false,
         unresolved: Vec::new(),
         refused: None,
         secrets: Vec::new(),
         random: Random::new(),
     };
+    let resolved = put_together(request, source, &mut filler);
+    resolved.map_err(|refusal| refusal.masked(&filler.secrets))
+}
+
+fn put_together(
+    request: &Request,
+    source: &Source<'_>,
+    filler: &mut Filler<'_>,
+) -> Result<Resolved, Refusal> {
     let mut notes = Vec::new();
 
     let method = request.method_name().to_string();
@@ -463,7 +618,9 @@ pub fn resolve(request: &Request, source: &Source<'_>) -> Result<Resolved, Refus
     let target = filler.fill(&request.target.text, 0);
     let target = target.trim();
     let mut headers: Vec<(String, String)> = Vec::new();
+    let mut private_headers = Vec::new();
     for header in &request.headers {
+        filler.private = false;
         let mut value = filler.fill(&header.value.text, 0);
         if header.name.text.eq_ignore_ascii_case("authorization") {
             // `Basic user password` is the two as the header wants them.
@@ -471,8 +628,9 @@ pub fn resolve(request: &Request, source: &Source<'_>) -> Result<Resolved, Refus
             if let ["Basic" | "basic", user, password] = words[..] {
                 let pair = format!("{user}:{password}");
                 let encoded = base64::engine::general_purpose::STANDARD.encode(&pair);
-                if filler.secrets.iter().any(|s| s == user || s == password) {
-                    filler.secrets.push(encoded.clone());
+                // Both may be one variable's: the header says whether.
+                if filler.private {
+                    filler.secret(&pair);
                 }
                 value = format!("Basic {encoded}");
             } else if let ["Digest" | "digest", _, _] = words[..] {
@@ -482,6 +640,7 @@ pub fn resolve(request: &Request, source: &Source<'_>) -> Result<Resolved, Refus
             }
         }
         headers.push((header.name.text.clone(), value));
+        private_headers.push(filler.private);
     }
 
     let mut body = Vec::new();
@@ -495,7 +654,14 @@ pub fn resolve(request: &Request, source: &Source<'_>) -> Result<Resolved, Refus
             }
             BodyPart::File { path, substitute } => {
                 let written = filler.fill(&path.text, 0);
-                let real = body_file(&written, source)?;
+                // Refused below: no file is read for it.
+                if filler.refused.is_some() || !filler.unresolved.is_empty() {
+                    continue;
+                }
+                let (real, len) = body_file(&written, source)?;
+                if body.len() as u64 + len > MAX_BODY {
+                    return Err(Refusal::BodyTooLarge);
+                }
                 let bytes = std::fs::read(&real)
                     .map_err(|e| Refusal::BodyFile(real.clone(), e.to_string()))?;
                 if !body.is_empty() {
@@ -511,11 +677,11 @@ pub fn resolve(request: &Request, source: &Source<'_>) -> Result<Resolved, Refus
         }
     }
 
-    if let Some(refused) = filler.refused {
+    if let Some(refused) = filler.refused.take() {
         return Err(refused);
     }
     if !filler.unresolved.is_empty() {
-        return Err(Refusal::Unresolved(filler.unresolved));
+        return Err(Refusal::Unresolved(std::mem::take(&mut filler.unresolved)));
     }
     if target.is_empty() {
         return Err(Refusal::NoTarget);
@@ -551,10 +717,14 @@ pub fn resolve(request: &Request, source: &Source<'_>) -> Result<Resolved, Refus
             notes.push(format!("Sent as HTTP/1.1, not {}", version.text));
         }
     }
+    let mut said = HashSet::new();
     for skipped in &request.skipped {
-        let note = format!("Line {}: {}", skipped.row + 1, skipped.kind.reason());
-        if !notes.contains(&note) {
-            notes.push(note);
+        if said.insert((skipped.row, skipped.kind.reason())) {
+            notes.push(format!(
+                "Line {}: {}",
+                skipped.row + 1,
+                skipped.kind.reason()
+            ));
         }
     }
 
@@ -568,7 +738,8 @@ pub fn resolve(request: &Request, source: &Source<'_>) -> Result<Resolved, Refus
         timeout: request.tags.timeout,
         connection_timeout: request.tags.connection_timeout,
         notes,
-        secrets: filler.secrets,
+        private_headers,
+        secrets: filler.secrets.clone(),
     })
 }
 
@@ -778,5 +949,88 @@ mod tests {
         assert_eq!(r.notes.len(), 2);
         assert!(r.notes[0].contains("HTTP/1.1"));
         assert!(r.notes[1].starts_with("Line 3: a response handler script is not run"));
+    }
+
+    #[test]
+    fn a_private_value_is_masked_in_every_form_an_address_gives_it() {
+        let file = parse("GET http://u:{{pw}}@h/?t={{pw}}\nX: {{blank}} {{cut}} {{esc}}\n");
+        let mut env = Variables::default();
+        env.insert("pw", json!("Pä/s w+"), true);
+        env.insert("blank", json!(" padded "), true);
+        env.insert("cut", json!("front#rest"), true);
+        env.insert("esc", json!("a%41b"), true);
+        let root = Path::new("/w");
+        let path = root.join("a.http");
+        let r = resolve(&file.requests[0], &source(&file, &path, root, Some(&env))).unwrap();
+        assert_eq!(r.mask(&r.url), "http://u:***@h/?t=***");
+        for form in [
+            "Pä/s w+",
+            "P%C3%A4/s%20w+",
+            "P%c3%a4%2fs+w%2b",
+            // Inside another address' query.
+            "P%25C3%25A4%252Fs%2520w%252B",
+            "pä/S W+",
+            "padded",
+            "front",
+            "a%41b",
+            "aAb",
+            "a%2541b",
+        ] {
+            assert_eq!(r.mask(&format!("<{form}>")), "<***>", "{form}");
+        }
+        assert_eq!(r.mask("nothing of it %zz %"), "nothing of it %zz %");
+    }
+
+    #[test]
+    fn a_refusals_words_hold_no_private_value() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("w")).unwrap();
+        std::fs::write(dir.path().join("s3cret.txt"), "x").unwrap();
+        let root = dir.path().join("w");
+        let path = root.join("a.http");
+        let mut env = Variables::default();
+        env.insert("k", json!("s3cret"), true);
+        for text in [
+            "POST http://h\n\n< ../{{k}}.txt\n",
+            "POST http://h\n\n< ./{{k}}/gone\n",
+            "GET {{k}}://h\n",
+        ] {
+            let file = parse(text);
+            let refused =
+                resolve(&file.requests[0], &source(&file, &path, &root, Some(&env))).unwrap_err();
+            for words in [refused.to_string(), format!("{refused:?}")] {
+                assert!(words.contains(MASK) && !words.contains("s3cret"), "{words}");
+            }
+        }
+    }
+
+    #[test]
+    fn variables_that_multiply_or_name_themselves_are_refused() {
+        // Ten uses a level: 10^8 at the bottom.
+        let mut text = String::new();
+        for n in 0..8 {
+            let next = format!("{{{{v{}}}}}", n + 1).repeat(10);
+            text.push_str(&format!("@v{n} = {next}\n"));
+        }
+        let root = Path::new("/w");
+        let path = root.join("a.http");
+        for last in ["@v8 = 0123456789\n", "@v8 =\n"] {
+            let file = parse(&format!("{text}{last}GET http://h/{{{{v0}}}}\n"));
+            let started = std::time::Instant::now();
+            let refused =
+                resolve(&file.requests[0], &source(&file, &path, root, None)).unwrap_err();
+            assert_eq!(refused, Refusal::FilledTooLarge);
+            assert!(refused.to_string().contains("more than 16 MiB"));
+            assert!(started.elapsed() < Duration::from_secs(20));
+        }
+        // The same names used a few times are no matter.
+        let file = parse(&format!("{text}@v8 = x\nGET http://h/{{{{v5}}}}\n"));
+        let r = resolve(&file.requests[0], &source(&file, &path, root, None)).unwrap();
+        assert_eq!(r.url.len(), "http://h/".len() + 1000);
+        // Not sent with the braces in it.
+        let file = parse("@a = {{b}}\n@b = {{a}}\nGET http://h/{{a}}\n");
+        let refused = resolve(&file.requests[0], &source(&file, &path, root, None)).unwrap_err();
+        assert!(matches!(refused, Refusal::Nested(_)));
+        assert!(refused.to_string().contains("names itself"));
     }
 }

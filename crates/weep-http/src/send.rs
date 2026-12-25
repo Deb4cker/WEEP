@@ -8,6 +8,9 @@
 //! [`Settings::verify_certificates`] off sends without the check (the
 //! launcher sets it only from the private environment file).
 //!
+//! Redirects are followed here ([`run`]), so that another origin gets
+//! neither who asks nor a value of the private environment file.
+//!
 //! A cancelled call answers [`Outcome::Cancelled`] at once and shuts its
 //! agent down (`ureq::Agent::shutdown`): a wait for the TLS handshake,
 //! the response's head or the body's next piece ends there, and so does
@@ -25,7 +28,6 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use ureq::http;
-use ureq::ResponseExt;
 
 /// How a request is sent; a request's own tags go over the two times.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +64,10 @@ impl Default for Settings {
 /// The most redirects followed.
 pub const MAX_REDIRECTS: u32 = 10;
 
+/// The longest a request waits for its connection or its answer, whatever
+/// a tag or the settings say: a clock cannot be read past its end.
+pub const MAX_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// A response's body as it can be shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Body {
@@ -92,7 +98,7 @@ pub struct Response {
     pub size: u64,
     /// Whether the body went past [`Settings::max_body`] and was cut.
     pub truncated: bool,
-    /// The addresses passed through before this answer.
+    /// The addresses passed through before this answer, already masked.
     pub redirects: Vec<String>,
 }
 
@@ -228,11 +234,28 @@ fn tls_words(error: &rustls::Error) -> String {
     format!("{why}. {CERTIFICATE_WAYS}")
 }
 
+/// The file `weep.http.caFile` names: `~/` is the user's home, and a
+/// relative path none, since a request runs in the workspace and must not
+/// take an authority from it.
+fn ca_path(file: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+    if let Ok(rest) = file.strip_prefix("~") {
+        return match home.filter(|home| home.is_absolute()) {
+            Some(home) => Ok(home.join(rest)),
+            None => Err("and this user has no home folder".into()),
+        };
+    }
+    if !file.is_absolute() {
+        return Err("which is not a whole path: start it with / or ~/".into());
+    }
+    Ok(file.to_path_buf())
+}
+
 /// The authorities of a PEM file with the system's own roots, or why the
 /// file gives none.
 fn roots(file: &Path) -> Result<ureq::tls::RootCerts, String> {
     let said = |why: String| format!("weep.http.caFile names {}, {why}", file.display());
-    let pem = std::fs::read(file).map_err(|e| said(format!("which could not be read: {e}")))?;
+    let path = ca_path(file, std::env::home_dir().as_deref()).map_err(&said)?;
+    let pem = std::fs::read(path).map_err(|e| said(format!("which could not be read: {e}")))?;
     let mut certs: Vec<ureq::tls::Certificate<'static>> = ureq::tls::parse_pem(&pem)
         .filter_map(|item| match item {
             Ok(ureq::tls::PemItem::Certificate(cert)) => Some(cert),
@@ -282,6 +305,54 @@ fn words(error: &ureq::Error) -> String {
     }
 }
 
+/// Whether two addresses have one origin: the scheme, the host and the
+/// port are the same.
+fn same_origin(a: &url::Url, b: &url::Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host() == b.host()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// Whether header `name` stays with the host the request named: it says
+/// who is asking, or which host is asked.
+fn stays_with_its_host(name: &str) -> bool {
+    ["authorization", "proxy-authorization", "cookie", "host"]
+        .iter()
+        .any(|kept| name.eq_ignore_ascii_case(kept))
+}
+
+/// Whether header `name` describes a request's body.
+fn of_the_body(name: &str) -> bool {
+    name.get(..8)
+        .is_some_and(|start| start.eq_ignore_ascii_case("content-"))
+        || name.eq_ignore_ascii_case("transfer-encoding")
+}
+
+/// `request` with `left` as its time for everything.
+fn limited<B: ureq::AsSendBody>(
+    agent: &ureq::Agent,
+    request: http::Request<B>,
+    left: Duration,
+) -> http::Request<B> {
+    agent
+        .configure_request(request)
+        .timeout_global(Some(left))
+        .build()
+}
+
+/// Where an answer leads: the address of its `Location` against the one
+/// asked, for the statuses a client follows and an `http` or `https`
+/// address. `None`: the answer itself is shown.
+fn leads_to(asked: &str, status: u16, location: Option<&http::HeaderValue>) -> Option<url::Url> {
+    if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let location = String::from_utf8_lossy(location?.as_bytes()).into_owned();
+    let mut next = url::Url::parse(asked).ok()?.join(&location).ok()?;
+    next.set_fragment(None);
+    (matches!(next.scheme(), "http" | "https") && next.has_host()).then_some(next)
+}
+
 fn run(
     request: &Resolved,
     settings: &Settings,
@@ -295,25 +366,21 @@ fn run(
     } else if let Some(file) = &settings.ca_file {
         tls = tls.root_certs(roots(file)?);
     }
+    let timeout = request.timeout.unwrap_or(settings.timeout).min(MAX_WAIT);
+    let connection_timeout = request
+        .connection_timeout
+        .unwrap_or(settings.connection_timeout)
+        .min(MAX_WAIT);
+    // The redirects are followed here, not by ureq, which carries every
+    // header but two to whatever host an answer names.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .max_redirects(if follow { MAX_REDIRECTS } else { 0 })
-        .max_redirects_will_error(follow)
-        .save_redirect_history(true)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
         .allow_non_standard_methods(true)
-        .timeout_connect(Some(
-            request
-                .connection_timeout
-                .unwrap_or(settings.connection_timeout),
-        ))
-        .timeout_global(Some(
-            request.timeout.unwrap_or(settings.timeout)
-                + request
-                    .connection_timeout
-                    .unwrap_or(settings.connection_timeout),
-        ))
-        .timeout_recv_response(Some(request.timeout.unwrap_or(settings.timeout)))
-        .timeout_per_read(Some(request.timeout.unwrap_or(settings.timeout)))
+        .timeout_connect(Some(connection_timeout))
+        .timeout_recv_response(Some(timeout))
+        .timeout_per_read(Some(timeout))
         .user_agent(user_agent())
         .max_idle_connections(0)
         .tls_config(tls.build())
@@ -324,33 +391,80 @@ fn run(
     if let Ok(mut slot) = slot.lock() {
         *slot = Some(agent.clone());
     }
-    if cancelled.load(Ordering::SeqCst) {
-        return Err("Cancelled".into());
-    }
 
-    let mut builder = http::Request::builder()
-        .method(request.method.as_str())
-        .uri(request.url.as_str());
-    for (name, value) in &request.headers {
-        // The address names the host; `Content-Length` is the body's.
-        if name.eq_ignore_ascii_case("content-length") {
-            continue;
-        }
-        builder = builder.header(name.as_str(), value.as_str());
-    }
     let started = Instant::now();
-    let answered = if request.body.is_empty() {
-        builder
-            .body(())
-            .map_err(|e| words(&ureq::Error::Http(e)))
-            .and_then(|r| agent.run(r).map_err(|e| words(&e)))
-    } else {
-        builder
-            .body(request.body.as_slice())
-            .map_err(|e| words(&ureq::Error::Http(e)))
-            .and_then(|r| agent.run(r).map_err(|e| words(&e)))
+    // The whole, its redirects among it.
+    let whole = timeout + connection_timeout;
+    let mut method = request.method.clone();
+    let mut address = request.url.clone();
+    // The address names the host; `Content-Length` is the body's.
+    let mut headers: Vec<(&str, &str, bool)> = request
+        .headers
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, _))| !name.eq_ignore_ascii_case("content-length"))
+        .map(|(ix, (name, value))| (name.as_str(), value.as_str(), request.private_header(ix)))
+        .collect();
+    let mut body = request.body.as_slice();
+    let mut redirects = Vec::new();
+    let mut response = loop {
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Cancelled".into());
+        }
+        let left = whole.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return Err(words(&ureq::Error::Timeout(ureq::Timeout::Global)));
+        }
+        let mut builder = http::Request::builder()
+            .method(method.as_str())
+            .uri(address.as_str());
+        for (name, value, _) in &headers {
+            builder = builder.header(*name, *value);
+        }
+        let answered = if body.is_empty() {
+            builder
+                .body(())
+                .map_err(ureq::Error::Http)
+                .and_then(|r| agent.run(limited(&agent, r, left)))
+        } else {
+            builder
+                .body(body)
+                .map_err(ureq::Error::Http)
+                .and_then(|r| agent.run(limited(&agent, r, left)))
+        };
+        let response = answered.map_err(|e| words(&e))?;
+        if !follow {
+            break response;
+        }
+        let status = response.status().as_u16();
+        let Some(next) = leads_to(&address, status, response.headers().get("location")) else {
+            break response;
+        };
+        let asks = matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
+        if matches!(status, 307 | 308) && (!asks || !body.is_empty()) {
+            // The same request again, body and all, somewhere else: not
+            // without the user. The answer is shown.
+            break response;
+        }
+        if redirects.len() as u32 >= MAX_REDIRECTS {
+            return Err(words(&ureq::Error::TooManyRedirects));
+        }
+        if matches!(status, 301..=303) {
+            // As curl and browsers do: what is sent on is a question.
+            if !matches!(method.as_str(), "GET" | "HEAD") {
+                method = "GET".into();
+            }
+            body = &[];
+            headers.retain(|(name, _, _)| !of_the_body(name));
+        }
+        // To another origin (`https` to `http` of one host is one) goes
+        // nothing that says who asks and nothing the private file gave.
+        if !url::Url::parse(&address).is_ok_and(|from| same_origin(&from, &next)) {
+            headers.retain(|(name, _, private)| !private && !stays_with_its_host(name));
+        }
+        redirects.push(request.mask(&address));
+        address = next.into();
     };
-    let mut response = answered?;
     if cancelled.load(Ordering::SeqCst) {
         return Err("Cancelled".into());
     }
@@ -367,15 +481,6 @@ fn run(
             )
         })
         .collect();
-    let redirects: Vec<String> = response
-        .get_redirect_history()
-        .map(|uris| {
-            let mut all: Vec<String> = uris.iter().map(|u| u.to_string()).collect();
-            // The last is this answer's own address.
-            all.pop();
-            all
-        })
-        .unwrap_or_default();
     let content_type = response
         .headers()
         .get("content-type")
@@ -492,8 +597,7 @@ pub fn body_of(bytes: Vec<u8>, content_type_value: &str) -> Body {
         .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
         .unwrap_or(encoding_rs::UTF_8);
     let text = encoding.decode(&bytes).0.into_owned();
-    let json =
-        is_json(&essence) || (essence.is_empty() && crate::show::pretty_json(&text).is_some());
+    let json = is_json(&essence) || (essence.is_empty() && crate::show::is_json(&text));
     Body::Text { text, json }
 }
 
@@ -570,5 +674,49 @@ mod tests {
             body_of(b"PK\x03\x04".to_vec(), "application/octet-stream"),
             Body::Binary { len: 4 }
         );
+    }
+
+    #[test]
+    fn a_ca_file_is_named_from_the_home_or_whole() {
+        let home = Path::new(if cfg!(windows) { "C:\\u" } else { "/home/u" });
+        let path = |text: &str| ca_path(Path::new(text), Some(home));
+        assert_eq!(path("~/ca/a.pem"), Ok(home.join("ca/a.pem")));
+        let whole = home.join("a.pem");
+        assert_eq!(ca_path(&whole, None), Ok(whole.clone()));
+        for relative in ["ca.pem", "./ca.pem", "~u/ca.pem", "../ca.pem"] {
+            assert!(path(relative).unwrap_err().contains("not a whole path"));
+        }
+        assert!(ca_path(Path::new("~/a"), None)
+            .unwrap_err()
+            .contains("no home folder"));
+        assert!(roots(Path::new("ca.pem"))
+            .unwrap_err()
+            .starts_with("weep.http.caFile names ca.pem, which is not a whole path"));
+    }
+
+    #[test]
+    fn where_an_answer_leads() {
+        let to = |asked: &str, status, location: &str| {
+            let value = http::HeaderValue::from_str(location).unwrap();
+            leads_to(asked, status, Some(&value)).map(String::from)
+        };
+        assert_eq!(to("http://h/a/b?c", 302, "d#e").unwrap(), "http://h/a/d");
+        assert_eq!(to("http://u:p@h/a", 301, "/x").unwrap(), "http://u:p@h/x");
+        assert_eq!(to("http://u:p@h/a", 303, "//i/x").unwrap(), "http://i/x");
+        for (status, location) in [
+            (300, "/x"),
+            (304, "/x"),
+            (302, "file:///x"),
+            (302, "ws://h/"),
+        ] {
+            assert_eq!(to("http://h/", status, location), None);
+        }
+        assert_eq!(leads_to("http://h/", 302, None), None);
+        let same = |a: &str, b: &str| {
+            same_origin(&url::Url::parse(a).unwrap(), &url::Url::parse(b).unwrap())
+        };
+        assert!(same("http://H/a", "http://h:80/b") && same("https://h/", "https://h:443/"));
+        assert!(!same("http://h/", "https://h/") && !same("https://h/", "http://h/"));
+        assert!(!same("http://h/", "http://h:81/") && !same("http://h/", "http://a.h/"));
     }
 }
