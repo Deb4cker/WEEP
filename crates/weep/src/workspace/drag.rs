@@ -859,6 +859,7 @@ impl Workspace {
         // open; a release outside the window has no panel under it.
         self.end_band(&drag, escape);
         self.tab_press = None;
+        self.hover_unsettled.set(true);
         cx.notify();
     }
 
@@ -885,6 +886,7 @@ impl Workspace {
             self.activate_dragged(what, window, cx);
         }
         self.save_layout();
+        self.hover_unsettled.set(true);
         cx.notify();
     }
 

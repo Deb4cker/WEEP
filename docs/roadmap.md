@@ -1101,8 +1101,18 @@ for `aws-lc-sys` itself since), and its quiet test against the base
 not; of 458 shots 383 are equal, the others the new Settings rows, the
 Plugins tab's count, the bookmarks scene itself, fixture names, carets and
 timing. That run also showed, on both builds, a dropped tool tab's fill
-painted late (focused or plain from run to run; `tab-drag`): not looked
-into. Nothing of the day has run on macOS or Windows.
+painted late (focused or plain from run to run; `tab-drag`): settled the
+same day, next paragraph. Nothing of the day has run on macOS or Windows.
+
+The lane `tab-fill` (2026-12-24): a tab row reads its focus from the last
+drawn frame, and nothing drew another when the focus moved with the layout.
+The row whose active tab holds the focus is now asked directly
+(`tiling::row_holds_focus`), and a frame follows a moved focus and the first
+motion after a drag (the `+` left hovered). A changed text size also draws
+once more: the corner's badge and the scroll bar's top kept the old line
+height after a zoom step until something else repainted. Helix mode's
+key hints keep clear of a toast, and a run tab's cut command line has its
+whole in a tooltip (`docs/fleet-probe.md`, "Late frames").
 
 #### M10 Close the Fleet base (M; built and measured 2026-12-02 on Linux, macOS and Windows unseen)
 

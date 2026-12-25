@@ -23,6 +23,9 @@ pub struct Tooltip {
     /// A row's tooltip inside a menu ("Checkout 'feature'", the branch
     /// menu): it shows while the menu does.
     in_menu: bool,
+    /// The title over as many lines as it needs (a run tab's whole
+    /// command line).
+    wrapped: bool,
 }
 
 impl Tooltip {
@@ -39,6 +42,7 @@ impl Tooltip {
                 pointer,
                 one_line: false,
                 in_menu: false,
+                wrapped: false,
             })
             .into()
         }
@@ -62,6 +66,7 @@ impl Tooltip {
                 pointer,
                 one_line: false,
                 in_menu: false,
+                wrapped: false,
             })
             .into()
         }
@@ -81,6 +86,7 @@ impl Tooltip {
                 pointer,
                 one_line: false,
                 in_menu: true,
+                wrapped: false,
             })
             .into()
         }
@@ -103,6 +109,27 @@ impl Tooltip {
                 pointer,
                 one_line: false,
                 in_menu: false,
+                wrapped: false,
+            })
+            .into()
+        }
+    }
+
+    /// The whole of a long text, wrapped in the tooltip's widest box: what
+    /// a row cut at its width says in full (a run tab's command line).
+    pub fn wrapped(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+        let title = text.into();
+        move |window, cx| {
+            let title = title.clone();
+            let pointer = window.mouse_position();
+            cx.new(|_| Tooltip {
+                title,
+                detail: None,
+                shortcut: None,
+                pointer,
+                one_line: false,
+                in_menu: false,
+                wrapped: true,
             })
             .into()
         }
@@ -127,6 +154,7 @@ impl Tooltip {
                 pointer,
                 one_line: true,
                 in_menu: false,
+                wrapped: false,
             })
             .into()
         }
@@ -163,7 +191,39 @@ impl Tooltip {
                 .as_ref()
                 .map(|s| 2 + Cell::text_cols(s))
                 .unwrap_or(0);
+        let viewport = window.viewport_size();
         let (content, cols, rows) = match self.detail.clone() {
+            // The whole text on as many rows as it takes, in the box of
+            // several lines, no wider than the Fleet skin's or the window.
+            None if self.wrapped => {
+                let most = Cell::fit(px(m.tooltip_max_width), cell.w)
+                    .min(Cell::fit(viewport.width, cell.w))
+                    .saturating_sub(4)
+                    .max(1);
+                let lines = skin::wrap(&self.title, most);
+                let cols = lines.iter().map(|l| Cell::text_cols(l)).max().unwrap_or(0) + 4;
+                let rows = lines.len() + 2;
+                let body = div()
+                    .size_full()
+                    .px(px(cell.w))
+                    .flex()
+                    .flex_col()
+                    .children(lines.into_iter().map(|l| line(l.into(), None)))
+                    .into_any_element();
+                let boxed = skin::boxed(
+                    cell,
+                    cols,
+                    rows,
+                    Vec::new(),
+                    Vec::new(),
+                    body,
+                    theme.tooltip_bg,
+                    theme.tooltip_text_secondary,
+                    &theme,
+                    m,
+                );
+                (boxed.into_any_element(), cols, rows)
+            }
             None => (
                 line(self.title.clone(), self.shortcut.clone())
                     .w(cell.cols(first + 2))
@@ -207,7 +267,6 @@ impl Tooltip {
                 (boxed.into_any_element(), cols, 4)
             }
         };
-        let viewport = window.viewport_size();
         let size = gpui::size(cell.cols(cols), cell.rows(rows));
         let at = tui_place(self.pointer, size, viewport, cell, m.tooltip_offset_y);
         let origin = gpui_origin(self.pointer, size, viewport);
@@ -326,23 +385,26 @@ impl Render for Tooltip {
                     .text_size(px(m.ui_font_size))
                     .line_height(px(m.tooltip_line))
                     .text_color(theme.tooltip_text)
-                    .child(
-                        div()
-                            .line_height(px(m.tooltip_line))
-                            .flex()
-                            .items_center()
-                            .gap(px(m.tooltip_shortcut_gap))
-                            .whitespace_nowrap()
-                            .min_w_0()
-                            .child(div().flex_shrink_0().child(self.title.clone()))
-                            .children(self.shortcut.clone().map(|s| {
-                                div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_color(theme.tooltip_text_secondary)
-                                    .child(crate::label::fitted(s))
-                            })),
-                    )
+                    .when(self.wrapped, |d| d.child(self.title.clone()))
+                    .when(!self.wrapped, |d| {
+                        d.child(
+                            div()
+                                .line_height(px(m.tooltip_line))
+                                .flex()
+                                .items_center()
+                                .gap(px(m.tooltip_shortcut_gap))
+                                .whitespace_nowrap()
+                                .min_w_0()
+                                .child(div().flex_shrink_0().child(self.title.clone()))
+                                .children(self.shortcut.clone().map(|s| {
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_color(theme.tooltip_text_secondary)
+                                        .child(crate::label::fitted(s))
+                                })),
+                        )
+                    })
                     .children(self.detail.clone().map(|d| {
                         div()
                             .line_height(px(m.tooltip_line))

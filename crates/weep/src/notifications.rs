@@ -109,6 +109,9 @@ pub struct Notifications {
     pub home: Option<FocusHandle>,
     /// The popup header's buttons as stops: mute, settings, clear.
     header: Vec<FocusHandle>,
+    /// The toasts' stack as last laid out, in the window: what else lies
+    /// in a corner keeps clear of it ([`Notifications::toast_rect`]).
+    toast_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
 /// The popup header's buttons, by their place in [`Notifications::header`].
@@ -138,6 +141,7 @@ impl Notifications {
             stops: HashMap::new(),
             home: None,
             header: Vec::new(),
+            toast_bounds: Default::default(),
         }
     }
 
@@ -599,6 +603,34 @@ impl Notifications {
             .children(dot)
     }
 
+    /// Where the toasts lie in the window, as last laid out; none while
+    /// none shows (or before their first frame).
+    pub fn toast_rect(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
+        if self.toasts.is_empty() {
+            return None;
+        }
+        self.toast_bounds.get()
+    }
+
+    /// Notes where the toasts' stack was laid out; a change is drawn once
+    /// more, for what places itself by it.
+    fn toast_measure(&self) -> impl IntoElement {
+        let seen = self.toast_bounds.clone();
+        gpui::canvas(
+            move |bounds, window, _| {
+                if seen.get() != Some(bounds) {
+                    seen.set(Some(bounds));
+                    skin::redraw(window);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
     /// The toasts, stacked down from under the toolbar's bell, the newest on
     /// top (M10 pass, an error toast on Linux): flush with the toolbar's
     /// bottom and with the Notifications popup's right edge and width, the
@@ -612,6 +644,7 @@ impl Notifications {
         cx: &App,
     ) -> Option<impl IntoElement> {
         if self.toasts.is_empty() {
+            self.toast_bounds.set(None);
             return None;
         }
         if Skin::current(cx) == Skin::Tui {
@@ -670,6 +703,7 @@ impl Notifications {
                 .font_family(theme.ui_font.clone())
                 .text_size(px(m.ui_font_size))
                 .children(toasts)
+                .child(self.toast_measure())
                 .into_any_element(),
         )
     }
@@ -710,6 +744,7 @@ impl Notifications {
         let entity = entity.clone();
         let theme = theme.clone();
         let m = *m;
+        let measure = self.toast_measure().into_any_element();
         skin::with_window(move |window, _| {
             let viewport = window.viewport_size();
             let win_cols = Cell::fit(viewport.width, cell.w);
@@ -797,6 +832,7 @@ impl Notifications {
                 .flex()
                 .flex_col()
                 .children(boxes)
+                .child(measure)
                 .into_any_element()
         })
         .into_any_element()

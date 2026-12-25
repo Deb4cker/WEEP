@@ -7197,6 +7197,13 @@ impl Element for EditorElement {
                     0.
                 };
                 editor.tm = tm;
+                // What the view's own render reads from the metrics (the
+                // status badge's place on the first line, the "ide"
+                // corner's row and with it the scroll bar's top) was laid
+                // out before this, from the last frame's: one more frame.
+                // A zoom step left the badge a few pixels off until
+                // something else repainted (the quiet test of 2026-12-24).
+                crate::skin::redraw(window);
                 editor.map.lh = tm.line_height;
                 editor.map.lens_h = tm.code_vision_height;
                 editor.scroll_y = if above < px(0.) {

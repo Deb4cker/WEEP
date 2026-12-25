@@ -1993,10 +1993,12 @@ where the join and the leftovers' pass did not change them.
   the count is of the rows the common tree keeps, for every language; a rule for the tree,
   not for this pack.
 - **A debug session's run tab** opens no relative link (its step has no folder of its own).
-- **The run tab cuts a long command line** at its width (the init script's path hides a
-  Gradle line's task); the full line is in the row. Notification cards can cover the Debug
-  tool's buttons until dismissed. An ended session stays in Processes. Common code, noted by
-  the passes, not changed here.
+- **The run tab cuts a long command line** at its width, as Fleet's does (the init script's
+  path hides a Gradle line's task); since 2026-12-24 the cut row's tooltip says the whole
+  line. Notification cards can cover the Debug tool's buttons until dismissed. An ended
+  session stays in Processes while another one runs (once every session has ended the list
+  empties, as Fleet's was recorded with its one session; Fleet with several is not recorded,
+  so this is left as it is). Common code, noted by the passes.
 - Reloaded Gradle tasks are per window: a new window reads the scripts' plugins again until
   its own Reload.
 - **Not built**: the JDT LS install on a click (decision 9); the Maven effective model;

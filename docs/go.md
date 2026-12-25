@@ -1113,7 +1113,7 @@ As of the leftovers pass, 2026-12-24, for the pack as a whole:
   rung, which a workspace of Go alone lacks; not tried. `followExec`, `hideSystemGoroutines`
   and Delve's `goroutineFilters` have no setting. A debug session's run tab keeps its running
   mark while the debuggee is stopped (every adapter's: seen with Delve and lldb-dap; Fleet's
-  not recorded, left as measured).
+  not recorded, looked for again on 2026-12-24, left as measured).
 - **The close path** sends `disconnect` before the kill for every adapter, tested with Delve
   and lldb-dap; debugpy (its attach needs gdb and Yama's leave), js-debug and the .NET
   adapters go through the same code, not tested.

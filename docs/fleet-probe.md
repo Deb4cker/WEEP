@@ -6451,7 +6451,7 @@ is drawn with vim mode's measured forms; what is new is an estimate.
 | | WEEP | status |
 | --- | --- | --- |
 | The pill | vim's pill (69 × 20) with `NOR`, `INS`, `SEL` in the `vim.mode.normal`, `.insert` and `.visual` colours | Helix's status line words in Fleet's vim colours; WEEP's own choice |
-| The key hints popup | vim's long-message box (`popup_bg`, `popup_border`, radius and padding the popups'; the mono face at 12) at the status bar's right end, the island margin from the window's edge; the title in bold, a key in `link`, two spaces, its words; at most 40 rows | WEEP's own form, estimate |
+| The key hints popup | vim's long-message box (`popup_bg`, `popup_border`, radius and padding the popups'; the mono face at 12) at the status bar's right end, the island margin from the window's edge; the title in bold, a key in `link`, two spaces, its words; at most 40 rows; clear of a toast (`toast_gap`, a cell in the tui skin): left of it, above it where there is no room, unmoved where there is none for either | WEEP's own form, estimate |
 | The carets by mode | block in normal, bar in insert, underline in select | the owner's ask; Helix's own default is a block in all three (`[editor.cursor-shape]` changes it) |
 | `scrolloff` | 5 rows, Helix's default | Helix's documentation |
 | `\|`, `!`, `$` and `:sh` | the command waits at most 10 s, as vim mode's | estimate |
@@ -8474,3 +8474,20 @@ estimate; the marks are the run tab's sizes (`RUN_TAB_BADGE`, `RUN_TAB_RUNNING_D
 | A shell's own report | dropped after 2 s back at its prompt (`BACK_AT_THE_SHELL`), at once at an OSC 133 `A` | estimate |
 | The next notification of one terminal | after 5 s, sooner only for a more pressing state (`NOTIFY_AGAIN`) | estimate |
 | A program's message | cut after 120 characters (`MESSAGE_CHARS`) | estimate |
+
+## Late frames, and three small leftovers (the `tab-fill` lane, Linux, `xprobe.py` displays 540 to 579, 2026-12-24)
+
+No new constant. Which fill Fleet gives a tool's tab just dropped is not recorded in this file
+(only that a split made by a dropped editor tab is "active and focused"), so WEEP keeps its
+rule: the focused row's selected tab has the focused fill.
+
+| What | Before (28486327) | Now |
+|---|---|---|
+| A dropped tool's tab, `tab-drag` replayed ten times with forty windows running at once | `tool-as-editor-tab`: three pictures (History plain or focused, the `+` still hovered or not); `panel-split`: two (Git plain or focused over a focused field) | ten equal pictures of each, the tab focused; what still differs in other shots is the server's lens count arriving |
+| The same in the tui skin (steps of its own: History into the left panel's lower half, Git into the right panel) | the tabs equal in all ten, focused | the same |
+| `settings-live` `zoom-out`, forty replays | the badge and the scroll bar's top 1.5 px low in all forty: laid out with the line height before the step | on the line in all forty |
+| A run tab's cut command line | cut, no ellipsis, as Fleet's | the same, with the whole line in a tooltip (no wider than `tooltip_max_width`; a box in the tui skin). Whether Fleet's has one is not recorded: WEEP's own |
+
+Looked for and not found here: Fleet's Processes list with one session ended and another
+running (with its one session it empties, "empty Debug tool" above, as WEEP's does), and
+Fleet's run tab while its debuggee is stopped. Both stay as they were.
