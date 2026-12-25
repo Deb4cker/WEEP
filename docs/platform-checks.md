@@ -102,6 +102,25 @@ MinGW-w64 13 and Wine from nixpkgs).
   table ran its three shell rows through `sh`, `tr` and `grep`, now a `cfg(unix)` test of
   their own. Nothing found in the code.
 
+### 2026-12-25: every crate's tests, the app's too
+
+`int/2026-12-24` at `95d49102`: `tools/windows/cross.sh test --workspace --exclude weep --tests`
+(2743 passed, 24 failed, a crate's shared modules counted once a test program) and
+`tools/windows/cross.sh test -p weep` (1085 passed, 3 failed; 1088 and none after the fixes).
+
+- Found and fixed, all the tests': an F# project's path without a drive
+  (`weep-lsp`, `a_loaded_project_that_was_not_restored_is_said`), a path compared as text
+  (`bookmarks.rs`) and a drive's letter in an address (`hierarchy_tool.rs`, two). They would
+  have failed on Windows' CI too.
+- Wine's, beside those in the tables above: `weep-cargo`'s tests that start `cargo`; two that ask
+  PowerShell, a stub there (`weep-lsp`, `a_servers_whole_tree_ends_with_it`; `weep-mcp`,
+  `the_server_listens_on_the_loopback_alone…`).
+- **Not settled**: `weep-http`'s `a_server_that_never_answers_ends_at_the_time_limit_or_a_cancel`.
+  A cancel is answered at once, but its thread waits on. Under Wine a socket shut down does not
+  wake a thread reading from it (seen with two bare `TcpStream`s; on Linux it wakes in 5 ms).
+  Whether Windows wakes it is for its CI to say. If not, the thread of a cancelled request stays
+  until the request's time limit, and nothing else of it.
+
 ## First, the tests CI leaves out
 
 - **Windows**, with Node.js, js-debug (on `PATH`, or WEEP's install from the notification)

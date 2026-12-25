@@ -2213,9 +2213,9 @@ mod tests {
             assert_eq!(entry(&store, OUTER), outer);
             let goes = |store: &BookmarkStore, root: &str, m| {
                 let found = store.find_mnemonic(Path::new(root), m);
-                found.map(|(p, line)| (p.display().to_string(), line))
+                found.map(|(p, line)| (p.to_path_buf(), line))
             };
-            let a = |line| Some(("/w/in/a.rs".to_string(), line));
+            let a = |line| Some((PathBuf::from("/w/in/a.rs"), line));
             assert_eq!(goes(&store, INNER, '1'), a(1));
             assert_eq!(goes(&store, OUTER, '1'), Some(("/w/z.rs".into(), 3)));
             assert_eq!(goes(&store, OUTER, '2'), a(2));

@@ -948,7 +948,13 @@ mod tests {
     use serde_json::json;
 
     fn uri(file: &str) -> Uri {
-        weep_lsp::uri(&src(file)).unwrap()
+        address(file).parse().unwrap()
+    }
+
+    /// A file's address as a server may spell it: a drive's letter is a
+    /// capital here, and `weep_lsp::uri` writes a small one.
+    fn address(file: &str) -> String {
+        format!("file:///{}/{file}", SRC.trim_start_matches('/'))
     }
 
     /// The fixtures' folder as this platform spells an absolute path: a
@@ -960,7 +966,7 @@ mod tests {
     }
 
     fn item(name: &str, file: &str, line: u32) -> Item {
-        let uri = format!("file:///{}/{file}", SRC.trim_start_matches('/'));
+        let uri = address(file);
         let r =
             json!({"start": {"line": line, "character": 3}, "end": {"line": line, "character": 7}});
         weep_lsp::hierarchy::items(&json!([{"name": name, "kind": 12,

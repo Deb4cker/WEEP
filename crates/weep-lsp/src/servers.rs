@@ -2457,20 +2457,27 @@ mod tests {
     #[test]
     fn a_loaded_project_that_was_not_restored_is_said() {
         let fsac = weep_lang::server("fsautocomplete").unwrap();
-        let root = Path::new("/w");
-        let note = |content: &str| serde_json::json!({ "content": content });
+        // A path without a drive is no whole one on Windows.
+        let drive = if cfg!(windows) { "C:" } else { "" };
+        let whole = |path: &str| PathBuf::from(format!("{drive}{path}"));
+        let root = whole("/w");
+        let root = root.as_path();
+        let note = |content: &str| {
+            let at = format!(r#""Project":"{drive}/"#);
+            serde_json::json!({ "content": content.replace(r#""Project":"/"#, &at) })
+        };
         let loaded = note(
             r#"{"Kind":"project","Data":{"Project":"/w/Lib/Lib.fsproj","PackageReferences":[]}}"#,
         );
         let missing = |p: &Path| {
-            assert_eq!(p, Path::new("/w/Lib/obj/project.assets.json"));
+            assert_eq!(p, whole("/w/Lib/obj/project.assets.json"));
             true
         };
         let (project, says) =
             project_said(fsac, "fsharp/notifyWorkspace", &loaded, root, &missing).unwrap();
-        assert_eq!(project, Path::new("/w/Lib/Lib.fsproj"));
+        assert_eq!(project, whole("/w/Lib/Lib.fsproj"));
         assert!(
-            says.starts_with("/w/Lib/Lib.fsproj is not restored"),
+            says.starts_with(&format!("{drive}/w/Lib/Lib.fsproj is not restored")),
             "{says}"
         );
         // Restored: nothing.
