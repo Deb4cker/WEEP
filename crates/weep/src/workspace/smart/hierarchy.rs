@@ -46,14 +46,17 @@ impl Workspace {
                     let generation = tool.read(cx).generation;
                     this.load_calls(tool, generation, *node, (**item).clone(), *direction, cx);
                 }
-                HierarchyEvent::Open(path, range) => {
-                    let enc = this
-                        .hierarchy_server()
-                        .map(|ix| this.encoding_of(ix))
-                        .unwrap_or_default();
-                    let (chars, _) = this.target_range(path, *range, enc, cx);
-                    this.record_history(cx);
-                    this.goto_position(path.clone(), chars, cx);
+                HierarchyEvent::Open(uri, range) => {
+                    let target = vec![(uri.clone(), *range)];
+                    match this.hierarchy_server() {
+                        // A library's type may be a document of the
+                        // server's, asked for.
+                        Some(ix) => {
+                            let enc = this.encoding_of(ix);
+                            this.open_server_targets(ix, "Hierarchy", target, enc, cx);
+                        }
+                        None => this.open_targets("Hierarchy", target, Encoding::default(), cx),
+                    }
                 }
             },
         )
