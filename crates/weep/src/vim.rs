@@ -26,10 +26,11 @@ pub struct VimGlobal {
 
 impl Global for VimGlobal {}
 
-/// Whether vim mode is on (`vimEmulationEnabled`), read live.
+/// Whether vim mode is the modal mode in use (`vimEmulationEnabled`, and
+/// WEEP's Helix mode off: `weep_settings::helix::modal`), read live.
 pub fn enabled(cx: &App) -> bool {
     cx.try_global::<AppSettings>()
-        .is_some_and(|s| s.settings.vim_emulation_enabled())
+        .is_some_and(|s| s.settings.vim_acts())
 }
 
 /// `weep.vim.lists`: vim's moves in every list (only while vim mode is on).

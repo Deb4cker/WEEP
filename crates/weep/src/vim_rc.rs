@@ -86,7 +86,7 @@ pub fn rc_file_to_edit(
 }
 
 /// `path` as the user wrote it, the home folder as `~`.
-fn shown(path: &Path, home: Option<&Path>) -> String {
+pub(crate) fn shown(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
@@ -146,7 +146,7 @@ pub fn save_to(path: &Path, saved: Option<&str>, now: &str) -> std::io::Result<b
 }
 
 /// A file's modification time, for the change look.
-fn stamp(path: &Path) -> Option<SystemTime> {
+pub(crate) fn stamp(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 

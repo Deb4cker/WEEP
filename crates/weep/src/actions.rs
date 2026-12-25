@@ -487,6 +487,7 @@ actions!(frame_meter, [ToggleFrameRate]);
 // Vim mode's vimrc (`workspace/vim_rc.rs`), WEEP's own: Fleet's plugin reads
 // none that it says.
 actions!(vim_rc, [EditVimRc, ReloadVimRc]);
+actions!(helix, [EditHelixConfig, ReloadHelixConfig]);
 
 // M12: the TODO tool (`workspace/todo.rs`), WEEP's own: Fleet has none.
 actions!(todo, [TodoJumpToTool, TodoRefresh]);

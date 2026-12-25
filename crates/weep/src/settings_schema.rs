@@ -516,6 +516,21 @@ pub const SECTIONS: &[Section] = &[
                     "true",
                     "With Vim emulation, registers, file marks, the command and search histories and the last search and substitute are kept in vim-state in WEEP's config folder",
                 ),
+                // WEEP's own rows: Helix mode (`crate::helix`), beside vim's.
+                described(
+                    "Helix mode",
+                    "weep.helix.enabled",
+                    "false",
+                    "The Helix editor's modal, selection-first editing in the editors; with Vim emulation on too, Helix mode is the one in use",
+                ),
+                described(
+                    "Helix key hints",
+                    "weep.helix.keyHints",
+                    "true",
+                    "With Helix mode, a popup of the keys that may follow a pending one (g, m, z, Space, Ctrl+W)",
+                ),
+                // Empty: WEEP's own `helix.toml`, else Helix's own config's keys.
+                item("Helix config file", "weep.helix.configFile", Kind::Text, "\"\""),
             ],
         }],
     },

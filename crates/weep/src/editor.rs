@@ -2603,6 +2603,10 @@ impl EditorView {
     pub fn cursor_position(&mut self, cx: &App) -> TextPoint {
         let doc = self.document.read(cx);
         self.cursor.sync(&doc.buffer);
+        // Helix mode: the char its block cursor stands on (`editor/vim.rs`).
+        if let Some(at) = self.helix_cursor() {
+            return doc.buffer.offset_to_point(at.min(doc.buffer.len_chars()));
+        }
         self.cursor.cursor_point(&doc.buffer)
     }
 
@@ -8134,7 +8138,7 @@ impl Element for EditorElement {
         // Vim's rows past the end, each starting with `~` (`editor/vim.rs`).
         let (overscroll, end_marks) = {
             let e = self.editor.read(cx);
-            (e.overscroll(cx), e.vim_active(cx))
+            (e.overscroll(cx), e.vim_tildes(cx))
         };
         let end_mark = end_marks.then(|| {
             let mark = crate::vim::effects::END_OF_BUFFER.to_string();
