@@ -372,7 +372,7 @@ impl Workspace {
 
     /// `didClose` for `path` to the server at `ix` alone; what it gave the
     /// file goes.
-    fn close_on(&mut self, ix: usize, path: &Path, cx: &mut Context<Self>) {
+    pub(super) fn close_on(&mut self, ix: usize, path: &Path, cx: &mut Context<Self>) {
         let server = &mut self.smart.servers[ix];
         if server.open.remove(path).is_none() {
             return;
