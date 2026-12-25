@@ -6460,6 +6460,7 @@ is drawn with vim mode's measured forms; what is new is an estimate.
 | The prompt's completions | the key hints' box at the bar's left end, `COMPLETION_ROWS` 12 at a time | WEEP's own form, estimate |
 | The carets by mode | block in normal, bar in insert, underline in select | the owner's ask; Helix's own default is a block in all three (`[editor.cursor-shape]` changes it) |
 | `scrolloff` | 5 rows, Helix's default | Helix's documentation |
+| The limits of one key | 16 MB of copies, 100,000 counted selections, 10 s | WEEP's own estimates (`docs/helix.md`, "The fixes") |
 | `\|`, `!`, `$` and `:sh` | the command waits at most 10 s, as vim mode's | estimate |
 
 ## The keyboard milestone's closing pass (Linux, `xprobe.py`, 2026-12-09)

@@ -82,7 +82,7 @@ tables (`tests/table.rs`, `tests/app.rs`). The table is as of the second pass (2
 |---|---|---|
 | Movement | `h j k l` and the arrows, `w b e W B E`, `t f T F` (across lines), `G`, `Alt-.`, Home, End, Ctrl+B/F, Page Up/Down, Ctrl+U/D, Ctrl+I/Tab, Ctrl+O, Ctrl+S; `j`, `k` and the arrows by the rows a wrapped line is drawn in, `gj` and `gk` by text lines | |
 | Changes | `r R ~` `` ` `` `` Alt-` `` `i a I A o O . u U Alt-u Alt-U y p P " > < = d Alt-d c Alt-c Ctrl+A Ctrl+X Q q` | `.` repeats the last insert (as Helix's); `Alt-u`/`Alt-U` are undo and redo steps (WEEP's history is no tree); `=` is `reformat-code` on the file |
-| Shell | `\|`, `Alt-\|`, `!`, `Alt-!`, `$` through the app's shell (10 s, a failure said) | |
+| Shell | `\|`, `Alt-\|`, `!`, `Alt-!`, `$` through the app's shell: 10 s for all of a key's commands together, stopped at the first failure, which is said ("The fixes" below) | |
 | Selection manipulation | `s S Alt-s Alt-minus Alt-_ & _ ; Alt-; Alt-: , Alt-, C Alt-C ( ) Alt-( Alt-) % x X Alt-x J Alt-J K Alt-K`, Ctrl+C (when listed), `Alt-o Alt-i Alt-p Alt-n` and the Alt arrows, `Alt-e Alt-b`, `Alt-a` (all siblings), `Alt-I` (all children) | |
 | Search | `/ ? n N * Alt-*`, the register `/`, smart case, wrap around | |
 | View mode `z`, `Z` | `z c t b m`, `j k` and the arrows, Ctrl+B/F/U/D, Page Up/Down, `/ ? n N`; `Z` sticky | |
@@ -340,8 +340,81 @@ programs, and of 50 shots a build 46 are equal to the pixel (within 8 of 255). T
 opened: the caret's blink in three (`smart` declaration, `splits` saved and undone-left) and in
 `tabs`' tooltip the path of the run's own folder, which carries the build's name.
 
+## The fixes (2026-12-24)
+
+Thirteen defects of a review, each a test in `tests/fixes.rs` or `tests/outside.rs`, and in
+`tests/real_hx.rs` where `hx` 25.07.1 has an answer (its `CONFIG_CASES` run both editors with a
+`[keys]` table).
+
+**Positions and outside edits.** The buffer may change between two keys: a save that trims
+blanks, a reload from disk, another view, an undo of the app's. The selections, a regex prompt's
+origin, `gw`'s labels, the jumplist and `g.`'s place are moved through the edit log at the next
+key; when the log no longer reaches back they are clamped to the text. What `Alt-o` grew from is
+forgotten. `outside.rs` edits the text at each such point, and plays 600 rounds of random keys
+with random outside edits.
+
+**Between keys** the block carets, the status bar's position and the scroll follow the live
+cursor (`HelixView::carets`, `cursor`): where the app moved it (Go to line, a declaration, an
+undo, a search result), that place is drawn at once and is where the next key starts.
+
+**Insert mode**
+
+- `.` runs the command that began the insert again, without the count it had, then what was done
+  in it; a count on `.` repeats the whole. All as `hx`; so for a key bound to
+  `["move_char_right", "insert_mode"]` only the insert is repeated.
+- A step is what a key came to, so `jk` bound to Escape leaves no `j` in what `.` types.
+- Ctrl+R: each caret has its own value, whole; carets past the last value take that one again.
+- Keys held for a longer binding (`j` of `jk`) wait with no time limit, as in `hx`; Escape types
+  them and stays in insert mode, and a second `j` types both. Anything that goes round the
+  engine types them first: a chord of WEEP's keymap (Ctrl+S), a completion accepted, a click,
+  composed text, the focus lost. A save by `autoSave`'s delay leaves them waiting; they are
+  written with the next save.
+
+**Escape** can be bound in `[keys.normal]` and `[keys.select]`. It first lets go of a pending
+key or an open menu, whatever it is bound to; a count is passed to it.
+
+**Limits**, all estimates and all said in the status bar's line:
+
+| What | Limit | Why |
+|---|---|---|
+| Copies one key makes (a count on `p`, `R`, `>`, a line opened; a replayed macro's text) | 16 MB (`MAX_MADE`) | a count goes to 1,000,000; a paste of one value once is never refused |
+| Lines `o` opens, selections `C` makes | 100,000 (`MAX_COUNTED`) | each is a caret |
+| A macro or `.` replayed, matches stepped through | 10 s (`KEY_TIME`) | the engine runs on the main thread |
+| All shell commands of one key together | 10 s (`SHELL_TIMEOUT`, vim mode's) | the same |
+
+A counted change over its limit is refused whole. A replay or `C` stops where it is; what was
+done stays and is undone by `u`. A shell key changes nothing unless every command ended well;
+`$` takes a failed command as "drop this selection" and goes on, but no time left ends it.
+
+**`]a`, `[a`** read the text once. Arguments inside a `{}` body are found; a body, an array's
+elements and a condition in parentheses are none; the selection takes the comma, as `hx`'s.
+
+**`:reflow`** takes from each line its own indent only. A comment mark is a prefix only where
+every line has the same one, else it is a word. The first line keeps its indent, the others take
+the second line's, as in `hx`; a one-line comment's new lines keep its mark (`hx` drops it).
+
+**The tree** is asked only for what a key names (`Helix::wants_syntax`): `miw` builds nothing.
+
+**Where WEEP goes its own way**: `hx`'s `.` after an insert with Ctrl+R leaves the register's
+text out and swallows the next key; WEEP types what the register holds now. `hx` types a `w` for
+Ctrl+W after a held `j`; WEEP deletes the word.
+
+**Seen on the screens** (release builds of c63e80a4 and of the fixes, `xprobe.py`, Linux, both
+skins): Go to line 150 left the old build's view and block at 1:7, the new one's stand on row
+150 in the view's middle; an undo of a deleted first line from the file's end left the old view
+there, the new one shows the line put back; `zzj` and Ctrl+S with `jk` bound wrote `zz` before
+and `zzj` now. Not looked at in the app, tested in the engine alone: a declaration, `]d`,
+bookmarks, a paste and a console's second send (they move the same cursor), the held key under a
+completion, a click or a lost focus, and the shell's and the counts' messages.
+
+**Off changes nothing**: `quiet.py` with both builds, the setting absent, on `tabs`, `editor`,
+`find`, `smart` and `surface`: the same programs start, and 38 of 40 shots are equal (within 8 of
+255); the two others differ in a box of the caret's size (its blink) and in the tooltip with the
+run's own folder.
+
 ## Left
 
+- `j` in `hx` goes on to the empty row after a final line break; WEEP's stays on the last line.
 - Space `'` (last picker): Goto keeps no last query.
 - Helix's keys in single-line fields: a field's normal mode (`weep.vim.fields`) runs vim's engine
   on a caret, and Helix's keys act on selections; Helix's own prompts have no normal mode either,
