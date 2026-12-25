@@ -640,14 +640,26 @@ fn the_second_passes_keys_are_effects() {
         line: None,
         column: None,
     };
-    let split = |vertical| Split {
-        vertical,
-        path: None,
+    // The new split holds what is opened and no second view of this file.
+    let split = |vertical, what: Effect| {
+        vec![SplitAlone {
+            vertical,
+            open: Box::new(what),
+        }]
     };
-    assert_eq!(effect("<C-w>f"), vec![split(false), open.clone()]);
-    assert_eq!(effect("<C-w>F"), vec![split(true), open]);
-    assert_eq!(effect("<C-w>ns"), vec![split(false), NewTab(None)]);
-    assert_eq!(effect("<C-w>n<C-v>"), vec![split(true), NewTab(None)]);
+    let edit = Edit {
+        path: Some("b.rs".into()),
+        force: false,
+    };
+    assert_eq!(effect("<C-w>f"), split(false, open.clone()));
+    assert_eq!(effect("<C-w>F"), split(true, open));
+    assert_eq!(effect("<C-w>ns"), split(false, NewTab(None)));
+    assert_eq!(effect("<C-w>n<C-v>"), split(true, NewTab(None)));
+    assert_eq!(effect(":vs b.rs<ret>"), split(true, edit.clone()));
+    assert_eq!(effect(":hs b.rs<ret>"), split(false, edit));
+    // `=` is the selection's, `:format` the file's.
+    assert_eq!(effect("="), vec![FormatSelection]);
+    assert_eq!(effect(":format<ret>"), vec![Action("reformat-code".into())]);
     assert_eq!(effect("zm"), vec![ScrollCaret(ScrollTo::Middle)]);
     assert_eq!(
         effect("<space>E"),

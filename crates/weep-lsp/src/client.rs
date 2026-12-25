@@ -1074,6 +1074,7 @@ pub fn advertises(c: &ServerCapabilities, method: &str) -> bool {
             Some(CodeAction::Options(o)) if o.resolve_provider == Some(true)
         ),
         "textDocument/formatting" => one_of(&c.document_formatting_provider),
+        "textDocument/rangeFormatting" => one_of(&c.document_range_formatting_provider),
         // The web pack: asked of the first server on a file that answers.
         "textDocument/documentColor" => crate::color::provided(c),
         "textDocument/documentLink" => crate::links::provided(c),
@@ -2069,6 +2070,7 @@ mod tests {
         assert!(advertises(&caps, "textDocument/completion"));
         assert!(!advertises(&caps, "completionItem/resolve"));
         assert!(advertises(&caps, "textDocument/formatting"));
+        assert!(!advertises(&caps, "textDocument/rangeFormatting"));
         assert!(!advertises(&caps, "textDocument/semanticTokens/full"));
         assert!(!advertises(&caps, "textDocument/codeLens"));
         assert!(!advertises(&caps, "textDocument/inlayHint"));

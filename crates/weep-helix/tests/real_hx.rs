@@ -225,6 +225,10 @@ fn the_changes_keys_do_as_the_real_helix() {
     );
 }
 
+const TWELVE: &str = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\na\nb\n";
+const THIRTY: &str =
+    "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\na\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\nr\ns\nt\n";
+
 /// A text (its first char under the cursor) and the keys.
 const CASES: &[(&str, &str)] = &[
     // `gw`: the labels go on the words after and before the cursor in
@@ -555,6 +559,51 @@ const CASES: &[(&str, &str)] = &[
     // The jumplist through edits.
     ("0\n1\n2\n3\n4\n5\n", "3j<C-s>ggOnew<esc>jj<C-o>x<esc>d"),
     ("0\n1\n2\n3\n4\n5\n", "3j<C-s>gg2xd<C-o>xd"),
+    // The window's rows of a text shorter than it.
+    (TWELVE, "gtd"),
+    (TWELVE, "gcd"),
+    (TWELVE, "gbd"),
+    (TWELVE, "3gtd"),
+    (TWELVE, "3gbd"),
+    (TWELVE, "20gtd"),
+    (TWELVE, "20gbd"),
+    (TWELVE, "gevgtd"),
+    (THIRTY, "gtd"),
+    (THIRTY, "gcd"),
+    (THIRTY, "gbd"),
+    (THIRTY, "3gbd"),
+    (THIRTY, "40gtd"),
+    // Selections of several rows copied up.
+    ("a\nb\nc\nd\ne\n", "jjvj<A-C>d"),
+    ("a\nb\nc\nd\ne\n", "vj<A-C>d"),
+    ("ab\nab\nab\n", "vjl<A-C>iX<esc>"),
+    ("a\nb\nc\nd\ne\n", "jvj<A-C>d"),
+    ("a\nb\nc\nd\ne\n", "jvjj<A-C>d"),
+    ("a\nb\nc\nd\ne\n", "3jvj5<A-C>d"),
+    // `g.` after typing and after an edit.
+    ("a\nb\nc\nd\ne\n", "jiXY<esc>ggg.d"),
+    ("a\nb\nc\nd\ne\n", "jaXY<esc>ggg.d"),
+    ("abc\nbcd\nc\nd\ne\n", "jldggg.d"),
+    ("abc\nbcd\nc\nd\ne\n", "jxygg4jpggg.d"),
+    ("0\n1\n2\n3\n4\n", "3jrXggg.d"),
+    ("ab\ncd\nef\n", "CrXG4jggg.d"),
+    ("ab\ncd\nef\n", "CiXY<esc>ggg.d"),
+    ("ab\ncd\nef\n", "CC<A-,>iXY<esc>ggg.d"),
+    ("ab\ncd\nef\n", "%<A-s>yjp:1<ret>g.d"),
+    ("ab\ncd\nef\n", "%<A-s>)iXY<esc>:1<ret>g.d"),
+    ("ab\ncd\nef\n", "%<A-s>)rX:1<ret>g.d"),
+    ("ab\ncd\nef\n", "jwdgeg.d"),
+    // Selections that touch are one for `a`, and each opens a line.
+    ("ab c\nd\n", "%s\\w<ret>aY<esc>"),
+    ("ab c\nd\n", "%s\\w<ret>aY<esc>d"),
+    ("ab c\nd\n", "%s\\w<ret>oY<esc>"),
+    ("ab c\nd\n", "%s\\w<ret>OY<esc>"),
+    // Whole lines changed keep a line of their indent.
+    ("  one\n  two\nthree\n", "xcY<esc>"),
+    ("  one\n  two\n  three\n", "%<A-s>xcY<esc>"),
+    ("  one\n  two\n  three\n  four\n", "CxcY<esc>"),
+    ("  one\n  two\n  three\n  four\n", "jjCxcY<esc>"),
+    ("  one\n  two\n  three\n", "Cxcz<esc>u"),
     // Text of lines indented unlike each other.
     ("    one two three\nfour five six\n", "%:reflow 12<ret>"),
     ("    one two three\n  four five six\n", "%:reflow 12<ret>"),
@@ -668,5 +717,387 @@ fn the_engine_does_as_the_real_helix() {
         failed.len(),
         cases.len(),
         failed.join("\n")
+    );
+}
+
+/// The row after a final line break, which Helix shows and goes to. Each
+/// text, each way to be there or beside it, and each edit that shows where
+/// the selection then is. Helix is told to write no final line break of
+/// its own, which would hide what was done to the last row. The first four
+/// edits by default (about a minute), all with `WEEP_HX_ALL=1`.
+const LAST_ROW_CONFIG: &str = "insert-final-newline = false\n";
+const LAST_ROW_ENDS: &[&str] = &[
+    "d",
+    "iX<esc>",
+    "aY<esc>",
+    "oX<esc>",
+    "aY<esc>d",
+    "cZ<esc>",
+    "OX<esc>",
+    "yp",
+    "yP",
+    "y<esc>ggP",
+];
+const LAST_ROW_WAYS: &[&str] = &[
+    // `j`, `k` and counts.
+    "jj",
+    "jjj",
+    "9j",
+    "jjk",
+    "9j2k",
+    "jjl",
+    "jjh",
+    "jlljk",
+    "jlljkk",
+    "jgj",
+    "jgjgj",
+    "jgjgk",
+    // Goto.
+    "G",
+    "3G",
+    "9G",
+    "2G",
+    "ge",
+    "gej",
+    "gek",
+    "jjge",
+    "jjgl",
+    "jjgh",
+    "jjgs",
+    "jj5g|",
+    "jjgt",
+    "gb",
+    "jjgb",
+    "gc",
+    "jjgg",
+    ":3<ret>",
+    ":9<ret>",
+    "jj<end>",
+    "jj<home>",
+    // Words, finds, matches.
+    "jjw",
+    "jje",
+    "jjb",
+    "jjB",
+    "jjW",
+    "jw",
+    "jww",
+    "jwb",
+    "je",
+    "jjfo",
+    "jjFo",
+    "jjTo",
+    "jjmm",
+    "jjmiw",
+    "jjmip",
+    "jjmap",
+    "jmip",
+    "jmap",
+    // Lines.
+    "jjx",
+    "jjX",
+    "jjxx",
+    "jjxX",
+    "jx",
+    "jxx",
+    "jxX",
+    "j2x",
+    "j9x",
+    "9x",
+    "j2X",
+    "jj2X",
+    "jjXX",
+    "jj<A-x>",
+    "jjxj",
+    "jjxk",
+    "jxj",
+    "jxk",
+    "jxjk",
+    // The whole text.
+    "%",
+    "%j",
+    "%k",
+    "%;",
+    "%l",
+    "%h",
+    "%x",
+    "%X",
+    "%xx",
+    "%<A-;>",
+    "%<A-;>j",
+    "%<A-;>k",
+    "%<A-x>",
+    "%<A-s>",
+    "%_",
+    "jj%",
+    "%w",
+    "%b",
+    "%gl",
+    "%gh",
+    "%<A-:>",
+    // Select mode.
+    "jvj",
+    "jvjj",
+    "jvjk",
+    "jjvk",
+    "jjvkk",
+    "jjvh",
+    "jjvgg",
+    "jvge",
+    "jjvge",
+    "vG",
+    "v9j",
+    "jjvx",
+    "jjvw",
+    "jjvb",
+    "jvjx",
+    "jvjd",
+    "v9jk",
+    "v9jh",
+    "jjvkj",
+    "jvglj",
+    "jvglgh",
+    "jjvgl",
+    "jjv<esc>",
+    // More selections.
+    "C",
+    "CC",
+    "9C",
+    "jC",
+    "jj<A-C>",
+    "jj2<A-C>",
+    "jjC",
+    "jlC",
+    "%s$<ret>",
+    "%s\\n<ret>",
+    "%S\\n<ret>",
+    "jj;",
+    "jj<A-;>",
+    "jj_",
+    // Search and labels.
+    "jj/o<ret>",
+    "jj?o<ret>",
+    "jjgwaa",
+    "jj*",
+    "/two\\n<ret>j",
+    // Paragraphs, pages, the view.
+    "]p",
+    "]p]p",
+    "jj[p",
+    "jj]p",
+    "<C-f>",
+    "<C-d>",
+    "jj<C-u>",
+    "jj<C-b>",
+    "<C-d>k",
+    "jjzj",
+    "jjzk",
+    // Edits there.
+    "jjoA<esc>",
+    "jjOA<esc>",
+    "jjiA<esc>",
+    "jjaA<esc>",
+    "jjIA<esc>",
+    "jjAA<esc>",
+    "jjcA<esc>",
+    "jjd",
+    "jjdk",
+    "jjr*",
+    "jjJ",
+    "jJ",
+    "xJ",
+    "jj~",
+    "jj><lt>",
+    "jj]<space>",
+    "jj[<space>",
+    "jj]<space>j",
+    "jj<C-a>",
+    "jjms(",
+    "ymj",
+    "xyjjp",
+    "xyjjP",
+    "wyjjp",
+    "wyjjP",
+    "wyjjR",
+    "xyjjR",
+    "jj3oA<esc>",
+    "jj!echo hi<ret>",
+    "jj<A-!>echo hi<ret>",
+    "jji<ret><esc>",
+    "jji<ret>a<esc>",
+    "jji<backspace><esc>",
+    "jjiA<esc>u",
+    "jjdu",
+    "jxd",
+    "jxdj",
+    "xxd",
+    "%du",
+    "%dj",
+    "jxdu",
+    "jxdp",
+    "xdjjp",
+    "jjiab<C-w><esc>",
+    "jji<up><esc>",
+    "ji<down><esc>",
+    "jja<down><esc>",
+    // At the edges of the rules above.
+    "jvgj",
+    "v<C-d>",
+    "v<C-f>",
+    "jvlllll",
+    "vllllllllll",
+    "%s^<ret>",
+    "%sx*<ret>",
+    "gl<A-C>",
+    "CC~",
+    "CC]<space>",
+    "CC[<space>",
+    "CCJ",
+    "CCr*",
+    "CCy",
+    "CCd",
+    "CCms(",
+    "jvjJ",
+    "jyjjR",
+    "jlvj<A-C>",
+    "jxaZ<esc>u",
+    "jxaZ<esc>.",
+    // The jumplist.
+    "jj<C-s>gg<C-o>",
+    "jjgg<C-o>",
+    "gggegg<C-o>",
+    "jj:1<ret><C-o>",
+    "jjiA<esc>ggg.",
+];
+/// Texts whose last row is another, each with fewer ways.
+const LAST_ROW_TEXTS: &[&str] = &[
+    "",
+    "\n",
+    "one",
+    "one\ntwo",
+    "one\n\n",
+    "one\n\ntwo\n\n\n",
+    "  one\n  two\n",
+    "(\n  a\n)\n",
+];
+const LAST_ROW_FEW: &[&str] = &[
+    "",
+    "j",
+    "jj",
+    "jjj",
+    "jjk",
+    "9j",
+    "G",
+    "9G",
+    "ge",
+    "gej",
+    "jjgl",
+    "jjgh",
+    "jjgs",
+    "%",
+    "%j",
+    "x",
+    "xx",
+    "9x",
+    "X",
+    "jx",
+    "jjx",
+    "jjX",
+    "jjxx",
+    "jj<A-x>",
+    "vj",
+    "v9j",
+    "jjvk",
+    "C",
+    "jC",
+    "jjJ",
+    "jjd",
+    "jjmip",
+    "jjmap",
+    "jjb",
+    "jjw",
+    "jjr*",
+    "jjoA<esc>",
+    "jjOA<esc>",
+    "jjiA<esc>",
+    "jjaA<esc>",
+    "xyjjp",
+    "wyjjp",
+    "wyjjP",
+    "jj]<space>",
+    "jj[<space>",
+    "jj>",
+    "%<A-s>",
+    "jjIA<esc>",
+    "jjAA<esc>",
+    "xd",
+    "%d",
+    "jxd",
+];
+
+#[test]
+fn the_empty_last_row_is_as_the_real_helixs() {
+    let (Some(hx), Some(_)) = (on_path("hx"), on_path("script")) else {
+        eprintln!("skipped: `hx` and `script` are not both on PATH (nix-shell -p helix)");
+        return;
+    };
+    let mut cases: Vec<(&str, String)> = Vec::new();
+    let ends = match std::env::var_os("WEEP_HX_ALL") {
+        Some(_) => LAST_ROW_ENDS,
+        None => &LAST_ROW_ENDS[..4],
+    };
+    for end in ends {
+        for way in LAST_ROW_WAYS {
+            cases.push(("one\ntwo\n", format!("{way}{end}")));
+        }
+        for text in LAST_ROW_TEXTS {
+            for way in LAST_ROW_FEW {
+                cases.push((text, format!("{way}{end}")));
+            }
+        }
+    }
+    // Where WEEP goes its own way: a line pasted after a last line without a
+    // line break is a line of its own, not joined to it; the indent of a line
+    // changed is its own, not the next one's; and Helix indents by a tab
+    // where the text shows no indent (the harness's engine has two spaces).
+    cases.retain(|(text, keys)| {
+        !(*text == "one\ntwo" && keys.starts_with("xyjjp")
+            || *text == "(\n  a\n)\n" && matches!(&keys[..], "xcZ<esc>" | "XcZ<esc>" | "jxcZ<esc>")
+            || keys.starts_with("jj>") && !keys.starts_with("jj><") && !text.contains("  "))
+    });
+    if let Ok(only) = std::env::var("WEEP_HX_CASE") {
+        cases.retain(|(_, keys)| *keys == only);
+    }
+    let total = cases.len();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..100 {
+            s.spawn(|| loop {
+                let n = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Some((text, keys)) = cases.get(n) else {
+                    return;
+                };
+                let theirs = real_in(&hx, 20_000 + n, None, LAST_ROW_CONFIG, text, keys);
+                let mut run = Run::new(text);
+                run.editor.buffer.set_indent(weep_text::Indent::spaces(2));
+                run.keys(keys);
+                run.keys("<esc>");
+                let ours = run.text();
+                if ours != theirs {
+                    let line = format!("{text:?} {keys}\n     hx {theirs:?}\n   weep {ours:?}");
+                    failed.lock().unwrap().push((n, line));
+                }
+            });
+        }
+    });
+    let mut failed = failed.into_inner().unwrap();
+    failed.sort();
+    let lines: Vec<String> = failed.into_iter().map(|(_, l)| l).collect();
+    assert!(
+        lines.is_empty(),
+        "{} of {total} differ:\n{}",
+        lines.len(),
+        lines.join("\n")
     );
 }

@@ -2597,16 +2597,21 @@ impl Workspace {
 
     /// `--scratch` and `createScratchOnNewFile`: a fresh `scratch_N.txt`.
     fn open_scratch(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = Self::scratch_dir() else {
-            return;
-        };
+        if let Some(path) = self.new_scratch(cx) {
+            self.open_path(path, false, cx);
+        }
+    }
+
+    /// A fresh scratch file on the disk; a failure is said.
+    fn new_scratch(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let dir = Self::scratch_dir()?;
         if let Err(e) = std::fs::create_dir_all(&dir) {
             self.notify_error(
                 "Cannot create folder",
                 format!("{}: {e}", dir.display()),
                 cx,
             );
-            return;
+            return None;
         }
         let path = (1..)
             .map(|n| dir.join(format!("scratch_{n}.txt")))
@@ -2614,9 +2619,9 @@ impl Workspace {
             .expect("a free scratch name");
         if let Err(e) = std::fs::write(&path, "") {
             self.notify_error("Cannot create file", format!("{}: {e}", path.display()), cx);
-            return;
+            return None;
         }
-        self.open_path(path, false, cx);
+        Some(path)
     }
 
     /// The file an action on "the current file" means: the Files tree's

@@ -102,8 +102,9 @@ impl EditorView {
     /// (`weep_vim::motion::last_row`), unless insert mode's caret is on it:
     /// a line Enter just broke at the end of a text that had no final line
     /// break, which Escape keeps (`weep_vim` adds a second line break).
+    /// Helix mode shows that row, and `j` goes to it.
     pub fn vim_hides_last_row(&self, cx: &App) -> bool {
-        if !self.vim_active(cx) {
+        if !self.vim_active(cx) || crate::helix::enabled(cx) {
             return false;
         }
         if !matches!(self.vim_mode(), Mode::Insert | Mode::Replace) {

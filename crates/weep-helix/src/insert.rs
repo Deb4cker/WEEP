@@ -181,6 +181,9 @@ impl Exec<'_> {
             return;
         };
         let primary = self.cur.primary_order();
+        if self.buf.undo_depth() > ins.depth {
+            self.modified_at(self.cur.cursor());
+        }
         self.buf.merge_undo_steps(ins.depth);
         self.cur.commit();
         self.view.mode = Mode::Normal;

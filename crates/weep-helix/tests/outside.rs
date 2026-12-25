@@ -90,7 +90,8 @@ fn the_jumplist_and_the_last_change_move_with_the_text() {
     run.keys("3jrXgg");
     other_view(&mut run, 0..0, "new\n");
     run.keys("g.d");
-    assert_eq!(run.text(), "new\n0\n1\n2\n\n4\n5\n6\n7\n8\n");
+    // After the X, on the line's break.
+    assert_eq!(run.text(), "new\n0\n1\n2\nX4\n5\n6\n7\n8\n");
     // Places past the end of what is left.
     let mut run = Run::new(nine);
     run.keys("ge<C-s>rXgg");

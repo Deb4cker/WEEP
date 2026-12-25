@@ -988,6 +988,13 @@ impl Exec<'_> {
         self.view.places_seen = Some(now);
     }
 
+    /// Where the text was just changed (`g.`): the end of what was put in
+    /// for the primary selection.
+    pub(crate) fn modified_at(&mut self, at: usize) {
+        self.follow_places();
+        self.view.last_modification = Some(at);
+    }
+
     pub fn len(&self) -> usize {
         self.buf.len_chars()
     }
@@ -1049,12 +1056,19 @@ impl Exec<'_> {
             return Vec::new();
         }
         self.follow_places();
-        if let Some((r, _)) = edits.first() {
-            self.view.last_modification = Some(r.start);
-        }
+        // The primary selection's own edit.
+        let from = self.primary().from();
+        let own = match self.view.sel.len() == lens.len() {
+            true => lens.get(self.view.primary),
+            false => lens.iter().find(|(r, _)| r.end >= from),
+        };
+        let own = own.or(lens.last()).cloned();
         // The cursor shows the selections as they were, for undo to restore.
         self.render();
         self.cur.replace_ranges_in_place(self.buf, edits);
+        if let Some((own, new)) = own {
+            self.modified_at(text::mapped(own.start, &lens, false) + new);
+        }
         self.view.rendered = Some(self.cur.clone());
         lens
     }
@@ -1383,7 +1397,7 @@ impl Exec<'_> {
     /// The first row in view and the last, kept clear of `scrolloff`.
     pub fn view_rows(&self) -> (usize, usize) {
         let v = self.ctx.viewport;
-        let last = text::last_row(self.buf);
+        let last = text::end_row(self.buf);
         let top = v.top.min(last);
         let bottom = (v.top + v.rows.max(1) - 1).min(last);
         (top, bottom)

@@ -737,7 +737,9 @@ impl Exec<'_> {
                 for r in &p.origin.0 {
                     let text = r.text(self.buf);
                     for m in char_matches(&text, re) {
-                        if !m.is_empty() {
+                        // An empty match (`$`) is a cursor there, but at the
+                        // selection's end, where it is past what is searched.
+                        if !m.is_empty() || m.start < r.len() {
                             ranges.push(Range::new(r.from() + m.start, r.from() + m.end));
                         }
                     }
@@ -1102,14 +1104,16 @@ impl Exec<'_> {
                 None => self.err("wrong argument count: open takes a path"),
             },
             "new" => self.out.push(Effect::NewTab(None)),
-            "vsplit" => self.out.push(Effect::Split {
-                vertical: true,
-                path,
-            }),
-            "hsplit" => self.out.push(Effect::Split {
-                vertical: false,
-                path,
-            }),
+            "vsplit" | "hsplit" => {
+                let vertical = names[0] == "vsplit";
+                self.out.push(match path {
+                    Some(_) => Effect::SplitAlone {
+                        vertical,
+                        open: Box::new(Effect::Edit { path, force: false }),
+                    },
+                    None => Effect::Split { vertical, path },
+                });
+            }
             "reload" => self.out.push(Effect::Edit {
                 path: None,
                 force: true,

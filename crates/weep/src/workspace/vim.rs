@@ -360,6 +360,15 @@ impl Workspace {
                     self.focus_editor_now(window, cx);
                 }
             }
+            Effect::SplitAlone { vertical, open } => {
+                let edge = if vertical {
+                    crate::tiling::Edge::Right
+                } else {
+                    crate::tiling::Edge::Bottom
+                };
+                self.vim_split_alone(editor, edge, *open, window, cx);
+            }
+            Effect::FormatSelection => self.format_selection(editor, cx),
             Effect::Focus(focus) => self.vim_focus(focus, window, cx),
             Effect::SwapSplit(focus) => self.vim_swap_split(focus, cx),
             Effect::CloseOthers => self.vim_only(window, cx),
@@ -440,6 +449,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(path) = self.vim_find_file(editor, name, cx) else {
+            return;
+        };
+        self.open_path(path.clone(), false, cx);
+        self.vim_place(&path, line, column, cx);
+        self.focus_editor_now(window, cx);
+    }
+
+    /// The file `name` means in `editor`'s text (`gf`); none is said.
+    fn vim_find_file(
+        &mut self,
+        editor: &Entity<EditorView>,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
         let dir = editor
             .read(cx)
             .path(cx)
@@ -452,14 +476,24 @@ impl Workspace {
             home.as_deref(),
             |p| p.is_file(),
         );
-        let Some(path) = found else {
+        if found.is_none() {
             editor.update(cx, |e, cx| e.vim_say(effects::not_found(name), true, cx));
-            return;
-        };
-        self.open_path(path.clone(), false, cx);
+        }
+        found
+    }
+
+    /// The caret of `path`'s editor, just opened, put on the line and column
+    /// its name came with.
+    fn vim_place(
+        &mut self,
+        path: &Path,
+        line: Option<usize>,
+        column: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         let opened = self
             .active_editor()
-            .filter(|e| e.read(cx).path(cx).as_deref() == Some(path.as_path()))
+            .filter(|e| e.read(cx).path(cx).as_deref() == Some(path))
             .cloned();
         if let (Some(line), Some(opened)) = (line, opened) {
             opened.update(cx, |e, cx| {
@@ -467,7 +501,6 @@ impl Workspace {
                 e.select_range(at..at, cx);
             });
         }
-        self.focus_editor_now(window, cx);
     }
 
     /// The editor tabs' documents as `:ls` and `:b` number them (each
@@ -627,6 +660,48 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.split_active(edge, window, cx);
+    }
+
+    /// Helix mode's Ctrl+W `n` and `f`, `:vs {file}`: a new split at `edge`
+    /// that holds what `open` names alone, and takes the focus. A file open
+    /// in another split is a second view of it here. The new file is a
+    /// scratch file also where `new-file` asks for a name
+    /// (`createScratchOnNewFile` off): the split is of something.
+    fn vim_split_alone(
+        &mut self,
+        editor: &Entity<EditorView>,
+        edge: crate::tiling::Edge,
+        open: Effect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The file first: one not found leaves no split behind.
+        let (path, line, column) = match open {
+            Effect::OpenFile { path, line, column } => {
+                (self.vim_find_file(editor, &path, cx), line, column)
+            }
+            Effect::Edit {
+                path: Some(path), ..
+            } => (Some(self.vim_path(&path)), None, None),
+            _ => (self.new_scratch(cx), None, None),
+        };
+        let Some(path) = path else {
+            return;
+        };
+        let from = self.panes[self.active_pane].id;
+        let new = self.insert_pane(self.active_pane, edge, cx);
+        self.active_pane = new;
+        self.open_path_unchecked(path.clone(), false, cx);
+        if self.panes[new].tabs.is_empty() {
+            // It cannot be shown (said by who tried).
+            let pane = self.panes.remove(new);
+            self.splits.remove(pane.id);
+            self.active_pane = self.pane_index(from).unwrap_or(0);
+        } else {
+            self.vim_place(&path, line, column, cx);
+        }
+        self.focus_editor_now(window, cx);
+        cx.notify();
     }
 
     /// Ctrl+W h/j/k/l: the split beside, else the open panel on that side;
