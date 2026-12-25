@@ -324,11 +324,16 @@ pub fn forked_debug_port(value: Option<&str>) -> Option<u16> {
 
 /// A port of this machine's loopback nothing listens on now, for a JVM
 /// WEEP has wait there for its debugger: the system's own choice (a bind
-/// to port 0, let go at once). Another program may take it before the JVM
-/// does; the JVM then says so and its build fails.
+/// to port 0, let go at once), asked again where the port is taken after
+/// all: on IPv6's loopback, or still held (seen once on a Mac under load).
+/// Another program may take it before the JVM does; the JVM then says so
+/// and its build fails.
 pub fn free_port() -> Option<u16> {
-    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).ok()?;
-    listener.local_addr().ok().map(|a| a.port())
+    let choice = || {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).ok()?;
+        listener.local_addr().ok().map(|a| a.port())
+    };
+    (0..8).filter_map(|_| choice()).find(|p| !port_taken(*p))
 }
 
 /// Whether `line` is Surefire's banner, after which it forks the JVM that

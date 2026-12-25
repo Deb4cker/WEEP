@@ -282,7 +282,15 @@ mod tests {
     fn a_real_jvm_reads_a_registry_folder_with_white_space() {
         let java = std::env::var_os("WEEP_TEST_JDK")
             .map(|home| PathBuf::from(home).join("bin").join("java"))
-            .or_else(|| crate::find_on("java", std::env::var_os("PATH").as_deref()));
+            .or_else(|| {
+                // macOS' `/usr/bin/java` is there without a JDK, and fails.
+                crate::find_on("java", std::env::var_os("PATH").as_deref()).filter(|java| {
+                    std::process::Command::new(java)
+                        .arg("-version")
+                        .output()
+                        .is_ok_and(|out| out.status.success())
+                })
+            });
         let Some(java) = java else {
             eprintln!("skipped: no JDK (WEEP_TEST_JDK, or a java on PATH)");
             return;

@@ -65,8 +65,20 @@ fn authority(dir: &Path, name: &str) {
     );
 }
 
-/// A server certificate for `localhost` alone, signed by `ca`.
-fn server_certificate(dir: &Path, ca: &str) {
+/// Whether `key` holds P-256's number in its 32 bytes, as it must. LibreSSL
+/// (macOS' `openssl`) leaves out a leading zero byte, in 3 keys of 1500, and
+/// rustls refuses such a key: another is made then.
+fn whole_key(key: &Path) -> bool {
+    let out = Command::new("openssl")
+        .args(["asn1parse", "-in"])
+        .arg(key)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).contains("0201010420")
+}
+
+/// The key and the request of [`server_certificate`].
+fn server_request(dir: &Path) {
     openssl(
         Command::new("openssl")
             .args(["req", "-new", "-newkey", "ec", "-pkeyopt"])
@@ -78,6 +90,16 @@ fn server_certificate(dir: &Path, ca: &str) {
             .arg("-out")
             .arg(dir.join("server.csr")),
     );
+}
+
+/// A server certificate for `localhost` alone, signed by `ca`.
+fn server_certificate(dir: &Path, ca: &str) {
+    let key = dir.join("server.key");
+    let made = (0..10).any(|_| {
+        server_request(dir);
+        whole_key(&key)
+    });
+    assert!(made, "no whole key in ten");
     let ext = dir.join("server.ext");
     std::fs::write(
         &ext,
