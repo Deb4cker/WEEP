@@ -329,8 +329,8 @@ reStructuredText by it.
 - **The start**: `weep_run::http` resolves the row to the launcher's call
   (`RunConfig::command`); `workspace/runs.rs`' `config_command` adds the chosen environment
   and the user's keys (`weep_run::http::apply`, `workspace/http.rs`' `http_start`), and the
-  unsaved text of every request file the start sends from, its `dependsOn` rows' too, is
-  written first (`http_save_request_files`), since the launcher reads the file; where a save
+  unsaved text of every request file the start sends from, its `dependsOn` rows' too, and of
+  the environment files they read (step 7), is written first (`http_save_request_files`), since the launcher reads the file; where a save
   fails nothing is sent and a notification says so. **Rerun** goes the same way
   (`runs.rs`' `prepare_run`), so it runs with the environment, the settings and the text as
   they are then. A row that says `#2` keeps what its file's requests were
@@ -427,7 +427,7 @@ which; never a value); a method at a request's first word; header names; values 
 public one with the name selected; the private one opened, nothing selected), else the `@name`
 line, else a notification. A `{{name}}` nothing gives is a warning (source
 `weep-http-inspections`), looked for 500 ms after an edit, again when the environment is
-chosen or an environment file saved; `{{$x}}` WEEP does not know is one too. With no
+chosen, an environment file saved or one changed by another program (step 7); `{{$x}}` WEEP does not know is one too. With no
 environment chosen every name the file does not give itself is warned of, in words that say
 no environment is chosen.
 
@@ -483,7 +483,7 @@ request and deleted the file.
 |---|---|
 | The colours, folds and symbols of a request file; the status bar's "HTTP" | A `.http` or `.rest` file opened |
 | The run icons on its requests | A `.http` or `.rest` file opened, wherever it lies; read from its text, nothing started |
-| Completion, the unresolved-name warnings, Go to Declaration | A request file opened; the environment files read for names when the popup is asked for, 500 ms after an edit, on the jump |
+| Completion, the unresolved-name warnings, Go to Declaration | A request file opened; the environment files read for names when the popup is asked for, 500 ms after an edit, on the jump; with an environment chosen, a `stat` of them each second |
 | The run tab's "Open response" row | A request's run ended with a response; the file written only on the click |
 | The status bar's environment item | A request file is the active editor |
 | `weep/http/select-environment` in Goto; the five Settings rows | A `.http` or `.rest` file in the workspace |
@@ -606,6 +606,32 @@ request was made to an outside host (the lane's rule allows no network use), so 
 roots and the system store's were not seen to accept a public server. The quiet test (step 4)
 was not run again for the second pass.
 
+### Step 7: three leftovers (2026-12-25)
+
+- **Unsaved environment files** are written before a start as the request files are: those of
+  the folders from the request file up to the root (`env::places`), public and private, when the
+  start names an environment (without one the launcher reads no value of theirs). Where a save
+  fails nothing is sent; the notification has the file's name and nothing of its text.
+- **An environment file another program changes** (or makes, or deletes) has the warnings and
+  the status bar's item looked at again: a `stat` of those same places on the workspace's disk
+  poll (1 s), off the main thread, one look at a time, only while a request file is open and an
+  environment chosen (`http_watch_environments`). The item of a chosen environment that no file
+  of the request file has is in the error colour and its tooltip says so.
+- **A name taken from the popup** before a `}}` leaves the caret after it: the braces, and the
+  rest of a name between, are part of what is replaced (`edit::complete`).
+
+Tests: `env.rs` (the places), `edit.rs` (the caret after the braces, another name's braces left
+alone), `workspace/http.rs` (the files a start writes, a changed stamp, the item's words).
+
+Seen on Linux through `xprobe.py` in the `fleet` skin, a build of the commit before beside this
+one, against a server on 127.0.0.1: a value typed and not saved is what the server got (the old
+build sent the disk's); a save refused by the file system sent nothing and said so (the old build
+sent the old value); `dev` taken out of the public file by another program warned of `{{who}}`
+within three seconds and put back took the warning away, with no key pressed (the old build saw
+neither); `dev` gone from both files made the item red, with its tooltip; `w` and Enter between
+`{{` and `}}` left the caret after the braces. Not seen: the `tui` skin, macOS, Windows, and a
+private file with unsaved text (tested by its path only).
+
 ## Left
 
 - A cancel while the name is looked up or the TCP connect is on its way leaves a thread
@@ -613,12 +639,8 @@ was not run again for the second pass.
 - The response document is made from the run tab's text: a body the tab cut at its limit is
   cut in the document, a binary body is its size line, JSON is as the tab laid it out. No
   saving of a response, no diff of two.
-- The unresolved names' warnings are not looked at again when another program changes an
-  environment file (only on an edit, a save in WEEP or a choice of environment).
-- A name taken from the popup between `{{` and `}}` leaves the caret before the `}}`.
 - `http-responses/` is not swept at start (a killed WEEP leaves its open documents' files), and
   such a leftover is not deleted when it is opened and closed again: another process wrote it.
-- Unsaved text of an environment file is not written before a start; the disk's is read.
 - A request edited together with others around it, so that nothing tells which it was, counts as
   gone for a rerun.
 - One environment for the workspace, not one per file.

@@ -38,6 +38,10 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(5);
 /// could not end (estimate).
 const CLI_GRACE: Duration = Duration::from_secs(1);
 
+/// What `=` says where nothing formats a selection.
+const NO_RANGE_FORMATTING: &str =
+    "No language server formats a selection here (:format does the file)";
+
 /// What a reformat is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Purpose {
@@ -226,6 +230,91 @@ impl Workspace {
                 step,
             })
             .collect()
+    }
+
+    /// Whether the project's own formatter runs on `path` in the server's
+    /// stead and takes a range of it.
+    fn formats_ranges(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        self.format_steps(path, true, cx).iter().any(|planned| {
+            matches!(planned.step, Step::Tool(row)
+                if matches!(&row.runs, Runs::Cli(cli) if cli.range.is_some()))
+        })
+    }
+
+    /// Helix mode's `=`: the one selection formatted, by the project's own
+    /// formatter where it stands in for the server's and takes a range
+    /// (Prettier), else by the server's range formatting. What cannot be
+    /// done is said in the status bar, as Helix says it, and nothing else is
+    /// formatted in its place: `:format` does the file.
+    pub(in crate::workspace) fn format_selection(
+        &mut self,
+        editor: &Entity<EditorView>,
+        cx: &mut Context<Self>,
+    ) {
+        let say = |text: String, cx: &mut Context<Self>| {
+            editor.update(cx, |e, cx| e.vim_say(text, true, cx));
+        };
+        let ranges = editor.update(cx, |e, cx| e.selection_ranges(cx));
+        let [range] = &ranges[..] else {
+            return say("= formats one selection at a time".into(), cx);
+        };
+        let Some(path) = editor.read(cx).path(cx) else {
+            return say(NO_RANGE_FORMATTING.into(), cx);
+        };
+        if self.formats_ranges(&path, cx) {
+            // Nothing selected (the row after the final line break) would be
+            // the whole file here.
+            if range.is_empty() {
+                return;
+            }
+            let purpose = Purpose::Reformat(Some(range.clone()));
+            return self.reformat(editor, purpose, cx);
+        }
+        // The server's copy of the text first.
+        let document = editor.read(cx).document.clone();
+        self.smart_document_changed(&document, cx);
+        let wanted = method::<RangeFormatting>();
+        let located = self
+            .serving(&path, wanted)
+            .filter(|ix| self.smart.servers[*ix].client.provides(wanted))
+            .and_then(|ix| self.locate_at(ix, editor, Some(range.start), cx));
+        let Some(located) = located else {
+            return say(NO_RANGE_FORMATTING.into(), cx);
+        };
+        let (server, asked) = (located.server, located.version);
+        let enc = self.encoding_of(server);
+        let (options, end) = {
+            let buffer = &document.read(cx).buffer;
+            (
+                formatting_options(buffer.indent),
+                sent(buffer, range.end, enc),
+            )
+        };
+        let editor = editor.downgrade();
+        self.request::<RangeFormatting>(
+            server,
+            lsp::DocumentRangeFormattingParams {
+                text_document: lsp::TextDocumentIdentifier { uri: located.uri },
+                range: lsp::Range {
+                    start: located.position,
+                    end,
+                },
+                options,
+                work_done_progress_params: no_progress(),
+            },
+            move |this, answer, cx| {
+                let Some(editor) = editor.upgrade() else {
+                    return;
+                };
+                if let Err(e) = &answer {
+                    let why = e.message.lines().next().unwrap_or_default();
+                    let text = format!("The selection was not formatted: {why}");
+                    editor.update(cx, |e, cx| e.vim_say(text, true, cx));
+                    return;
+                }
+                this.formatted(&editor, server, answer, asked, cx);
+            },
+        );
     }
 
     /// The running, ready server of the row `server` on `path`.

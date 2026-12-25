@@ -338,6 +338,15 @@ fn folders(file: &Path, root: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Where the environment files of the request file at `file` may lie, there
+/// or not: what [`read`] looks for.
+pub fn places(file: &Path, root: &Path) -> Vec<PathBuf> {
+    folders(file, root)
+        .iter()
+        .flat_map(|folder| [folder.join(PUBLIC), folder.join(PRIVATE)])
+        .collect()
+}
+
 /// Where a variable of an environment is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Declared {
@@ -617,6 +626,22 @@ mod tests {
         assert!(token.private && token.name.is_none());
         assert!(declared(&file, root, "dev", "nothing").is_none());
         assert!(declared(&file, root, "prod", "port").is_none());
+    }
+
+    #[test]
+    fn the_places_are_the_two_files_of_each_folder_up_to_the_root() {
+        let places = |file: &str| places(Path::new(file), Path::new("/w"));
+        let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(
+            places("/w/a/r.http"),
+            paths(&[
+                "/w/http-client.env.json",
+                "/w/http-client.private.env.json",
+                "/w/a/http-client.env.json",
+                "/w/a/http-client.private.env.json",
+            ])
+        );
+        assert_eq!(places("/x/r.http").len(), 2);
     }
 
     #[test]

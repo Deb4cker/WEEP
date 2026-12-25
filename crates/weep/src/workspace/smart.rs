@@ -48,7 +48,7 @@ use weep_lsp::lsp_types::notification::{
 use weep_lsp::lsp_types::request::{
     CodeActionRequest, CodeActionResolveRequest, CodeLensRequest, CodeLensResolve,
     Completion as CompletionRequest, ExecuteCommand, Formatting, GotoDefinition,
-    GotoTypeDefinition, HoverRequest, PrepareRenameRequest, References, Rename,
+    GotoTypeDefinition, HoverRequest, PrepareRenameRequest, RangeFormatting, References, Rename,
     ResolveCompletionItem, SemanticTokensFullRequest, SignatureHelpRequest,
 };
 use weep_lsp::stale::{is_stale, FileState, Moment, Sent, Source, Versions};
@@ -176,6 +176,18 @@ fn command_in_flight(pending: &HashMap<RequestId, Pending>) -> Option<&Moment> {
         .iter()
         .filter_map(|(id, p)| Some((id, p.command.as_ref()?)));
     commands.min_by_key(|(id, _)| **id).map(|(_, sent)| sent)
+}
+
+/// What a formatting request says of the document's indent.
+fn formatting_options(indent: weep_text::Indent) -> lsp::FormattingOptions {
+    lsp::FormattingOptions {
+        tab_size: indent.width as u32,
+        insert_spaces: !indent.use_tabs,
+        properties: HashMap::new(),
+        trim_trailing_whitespace: None,
+        insert_final_newline: None,
+        trim_final_newlines: None,
+    }
 }
 
 /// The edits of a formatting answer for the text at buffer version `asked`,
@@ -4188,7 +4200,9 @@ impl Workspace {
 
     /// `reformat-code`: the server's formatting of the whole file, in one
     /// undo step; with the web pack's tools, their steps
-    /// (`smart/format.rs`), on the selection where a tool takes a range.
+    /// (`smart/format.rs`), on the selection where a tool takes a range. In
+    /// Helix mode something is always selected, so there it is the file:
+    /// the selection's key is `=` ([`Self::format_selection`]).
     pub(super) fn reformat_code(
         &mut self,
         _: &ReformatCode,
@@ -4198,8 +4212,11 @@ impl Workspace {
         let Some(editor) = self.active_editor().cloned() else {
             return;
         };
-        let range = editor.update(cx, |e, cx| e.selection_range(cx));
-        self.reformat(&editor, format::Purpose::Reformat(Some(range)), cx);
+        let range = match crate::helix::enabled(cx) {
+            true => None,
+            false => Some(editor.update(cx, |e, cx| e.selection_range(cx))),
+        };
+        self.reformat(&editor, format::Purpose::Reformat(range), cx);
     }
 
     /// Asks the server to format the editor's file. When it answers (also
@@ -4218,10 +4235,7 @@ impl Workspace {
         let Some(located) = self.locate(editor, None, method::<Formatting>(), cx) else {
             return false;
         };
-        let (tab_size, insert_spaces) = {
-            let indent = editor.read(cx).document.read(cx).buffer.indent;
-            (indent.width as u32, !indent.use_tabs)
-        };
+        let options = formatting_options(document.read(cx).buffer.indent);
         let editor = editor.clone();
         let server = located.server;
         let asked = located.version;
@@ -4229,34 +4243,41 @@ impl Workspace {
             server,
             lsp::DocumentFormattingParams {
                 text_document: lsp::TextDocumentIdentifier { uri: located.uri },
-                options: lsp::FormattingOptions {
-                    tab_size,
-                    insert_spaces,
-                    properties: HashMap::new(),
-                    trim_trailing_whitespace: None,
-                    insert_final_newline: None,
-                    trim_final_newlines: None,
-                },
+                options,
                 work_done_progress_params: no_progress(),
             },
             move |this, result, cx| {
                 if !still(this, cx) {
                     return;
                 }
-                let now = document.read(cx).buffer.version();
-                let edits = formatting_edits(result, asked, now);
-                if !edits.is_empty() {
-                    let enc = this.encoding_of(server);
-                    let text = document.read(cx).buffer.text();
-                    let changes = weep_lsp::changes(&text, &edits, enc);
-                    let edits: Vec<(Range<usize>, String)> =
-                        changes.into_iter().map(|c| (c.range, c.text)).collect();
-                    editor.update(cx, |e, cx| e.replace_ranges_in_place(edits, cx));
-                }
+                this.formatted(&editor, server, result, asked, cx);
                 then(this, cx);
             },
         );
         true
+    }
+
+    /// Applies a formatting answer for the text at version `asked`.
+    fn formatted(
+        &mut self,
+        editor: &Entity<EditorView>,
+        server: usize,
+        answer: Result<Value, ResponseError>,
+        asked: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let document = editor.read(cx).document.clone();
+        let now = document.read(cx).buffer.version();
+        let edits = formatting_edits(answer, asked, now);
+        if edits.is_empty() {
+            return;
+        }
+        let enc = self.encoding_of(server);
+        let text = document.read(cx).buffer.text();
+        let changes = weep_lsp::changes(&text, &edits, enc);
+        let edits: Vec<(Range<usize>, String)> =
+            changes.into_iter().map(|c| (c.range, c.text)).collect();
+        editor.update(cx, |e, cx| e.replace_ranges_in_place(edits, cx));
     }
 
     /// `save-file` through Smart Mode: `editor.formatOnSave` reformats

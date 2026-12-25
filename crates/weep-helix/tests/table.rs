@@ -182,3 +182,58 @@ fn keys_give_the_selections_helix_gives() {
         ("|one^ two\n", "vl", "o|ne^ two\n"),
     ]);
 }
+
+/// The row after a final line break (`real_hx.rs` asks Helix of it with
+/// some thousand combinations; these hold without it).
+#[test]
+fn the_row_after_the_final_line_break_is_one() {
+    check(&[
+        ("one\ntwo\n", "jj", "one\ntwo\n^|"),
+        ("one\ntwo\n", "9j", "one\ntwo\n^|"),
+        ("one\ntwo\n", "jjk", "one\n^t|wo\n"),
+        ("one\ntwo\n", "jllljk", "one\ntwo^\n|"),
+        ("one\ntwo\n", "jglll", "one\ntwo\n^|"),
+        ("one\ntwo\n", "jjh", "one\ntwo^\n|"),
+        ("one\ntwo\n", "jjgl", "one\ntwo\n^|"),
+        ("one\ntwo\n", "jjb", "one\n|two^\n"),
+        // `ge`, `G` and a line's number stop at the last line of text.
+        ("one\ntwo\n", "ge", "one\n^t|wo\n"),
+        ("one\ntwo\n", "jjge", "one\n^t|wo\n"),
+        ("one\ntwo\n", "9G", "one\n^t|wo\n"),
+        ("one\ntwo\n", ":9<ret>", "one\n^t|wo\n"),
+        // Select mode does not go there, and begins there on the break.
+        ("one\ntwo\n", "vj", "^one\nt|wo\n"),
+        ("one\ntwo\n", "vjj", "^one\nt|wo\n"),
+        ("one\ntwo\n", "v9j", "^o|ne\ntwo\n"),
+        ("one\ntwo\n", "jjv", "one\ntwo^\n|"),
+        ("one\ntwo\n", "jjvk", "one|\ntwo\n^"),
+        ("one\ntwo\n", "%j", "one\ntwo\n^|"),
+        // Nothing to take, replace, join or paste over there.
+        ("one\ntwo\n", "jjx", "one\ntwo\n^|"),
+        ("one\ntwo\n", "jjX", "one\ntwo\n^|"),
+        ("one\ntwo\n", "jjd", "one\ntwo\n^|"),
+        ("one\ntwo\n", "jjJ", "one\ntwo\n^|"),
+        ("one\ntwo\n", "wyjjR", "one\ntwo\n^|"),
+        ("one\ntwo\n", "jJ", "one\n^t|wo"),
+        ("one\ntwo\n", "xyjjp", "one\ntwo\n^one\n|"),
+        ("one\ntwo\n", "wyjjP", "one\ntwo\n^one|"),
+        ("one\ntwo\n", "jj]<space>", "one\ntwo\n\n^|"),
+        // Both open the one line, `o` with the indent of the row before.
+        ("  one\n", "jo", "  one\n  |\n"),
+        ("  one\n", "jO", "  one\n|\n"),
+        ("one\n", "jiX<esc>", "one\nX^|"),
+        ("one\n", "jaX<esc>", "one\nX^|"),
+        ("one\n", "xaX<esc>", "^one\nX|\n"),
+        // One more selection goes there; no page and no row up from it.
+        ("one\ntwo\n", "CC", "^o|ne\n^t|wo\n^|*"),
+        ("one\ntwo\n", "jj<C-b>", "one\ntwo\n^|"),
+        ("one\ntwo\n", "jjzk", "one\ntwo\n^|"),
+        ("", "jo", "\n|"),
+        ("", "v", "^|"),
+        // Whole lines changed.
+        ("  one\n  two\n", "xc", "  |\n  two\n"),
+        ("  one\n  two\n", "%c", "|\n"),
+        ("one\ntwo\n", "%<A-s>c", "|\n|\n"),
+        ("one\ntwo\n", "%s$<ret>", "one^\n|*two^\n|"),
+    ]);
+}

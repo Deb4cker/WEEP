@@ -192,10 +192,23 @@ pub fn line_after(b: &Buffer, row: usize) -> usize {
     (line_end(b, row) + 1).min(b.len_chars())
 }
 
-/// The last row that holds text: the empty row after a final line break is
-/// not one, as Helix shows the text.
+/// The last row that holds text, where `ge` and `G` stop: the empty row
+/// after a final line break is not one.
 pub fn last_row(b: &Buffer) -> usize {
     weep_vim::motion::last_row(b)
+}
+
+/// The last row there is, where `j` stops: the empty one after a final
+/// line break, if the text has one.
+pub fn end_row(b: &Buffer) -> usize {
+    b.line_count().saturating_sub(1)
+}
+
+/// Whether `at` is on an empty last row: the text's end after a final line
+/// break (or an empty text). The cursor there is on no char.
+pub fn on_end_row(b: &Buffer, at: usize) -> bool {
+    let len = b.len_chars();
+    at >= len && (len == 0 || ch(b, len - 1) == Some('\n'))
 }
 
 pub fn first_non_blank(b: &Buffer, row: usize) -> usize {

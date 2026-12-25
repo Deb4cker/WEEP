@@ -81,14 +81,14 @@ tables (`tests/table.rs`, `tests/app.rs`). The table is as of the second pass (2
 | Section | Built | Not built |
 |---|---|---|
 | Movement | `h j k l` and the arrows, `w b e W B E`, `t f T F` (across lines), `G`, `Alt-.`, Home, End, Ctrl+B/F, Page Up/Down, Ctrl+U/D, Ctrl+I/Tab, Ctrl+O, Ctrl+S; `j`, `k` and the arrows by the rows a wrapped line is drawn in, `gj` and `gk` by text lines | |
-| Changes | `r R ~` `` ` `` `` Alt-` `` `i a I A o O . u U Alt-u Alt-U y p P " > < = d Alt-d c Alt-c Ctrl+A Ctrl+X Q q` | `.` repeats the last insert (as Helix's); `Alt-u`/`Alt-U` are undo and redo steps (WEEP's history is no tree); `=` is `reformat-code` on the file |
+| Changes | `r R ~` `` ` `` `` Alt-` `` `i a I A o O . u U Alt-u Alt-U y p P " > < = d Alt-d c Alt-c Ctrl+A Ctrl+X Q q` | `.` repeats the last insert (as Helix's); `Alt-u`/`Alt-U` are undo and redo steps (WEEP's history is no tree); `=` formats the selection ("The last leftovers" below) |
 | Shell | `\|`, `Alt-\|`, `!`, `Alt-!`, `$` through the app's shell: 10 s for all of a key's commands together, stopped at the first failure, which is said ("The fixes" below) | |
 | Selection manipulation | `s S Alt-s Alt-minus Alt-_ & _ ; Alt-; Alt-: , Alt-, C Alt-C ( ) Alt-( Alt-) % x X Alt-x J Alt-J K Alt-K`, Ctrl+C (when listed), `Alt-o Alt-i Alt-p Alt-n` and the Alt arrows, `Alt-e Alt-b`, `Alt-a` (all siblings), `Alt-I` (all children) | |
 | Search | `/ ? n N * Alt-*`, the register `/`, smart case, wrap around | |
 | View mode `z`, `Z` | `z c t b m`, `j k` and the arrows, Ctrl+B/F/U/D, Page Up/Down, `/ ? n N`; `Z` sticky | |
 | Goto mode `g` | `g e f h l s t c b d D y r i a n p . j k \| w m`, a count before `g` | |
 | Match mode `m` | `mm`, `ms`, `mr`, `md`, `ma`, `mi` with `w W p`, the pairs `( [ { < ' "` `` ` ``, `m` (closest pair), `a` (argument, from the text), `f t c T e x` (function, type, comment, test, entry, element: from the tree), `g` (change) | |
-| Window mode Ctrl+W | `w v s q o h j k l` and the arrows, each also with Ctrl; `f F` (goto file in a split), `H J K L` (swap), `n s`, `n v` (a new file in a split) | |
+| Window mode Ctrl+W | `w v s q o h j k l` and the arrows, each also with Ctrl; `f F` (goto file in a split), `H J K L` (swap), `n s`, `n v` (a new file in a split); a split of `n`, `f` or `:vs {file}` holds that file alone | |
 | Space mode | every row but that right; `E` opens the Files tool, as `e` | `'` (last picker: Goto keeps no last query to come back to) |
 | Space `G` debug | sticky; `l r b c h i o n v t`, `s t` and `s f` (the Debug tool, which lists threads and frames), `e E`, Ctrl+C, Ctrl+L (the Breakpoints tool, where exception breakpoints, a condition and a log message are edited) | |
 | Popup, completion menu, signature help | WEEP's own popups with their own keys; Ctrl+X in insert mode opens completion | Helix's keys in them |
@@ -161,7 +161,7 @@ key as it was and is named in the load's notification.
 | `gD`, `gy` | `go-to-type-declaration` |
 | `gi` | `go-to-sub` |
 | `]d`, `[d` | `editor/go-to-next-problem`, `editor/go-to-previous-problem` |
-| `=`, `:format` | `reformat-code` |
+| `:format` | `reformat-code`, the whole file whatever is selected |
 | `:lsp-restart` | `weep/smart/restart-servers` |
 | `gn`, `gp`, `:bn`, `:bp` | the next and previous tab |
 
@@ -227,11 +227,11 @@ each action it asks for is one WEEP has.
 ## Tested, and seen
 
 - `cargo test -p weep-helix`: unit tests of the ranges, the word and find motions, the key
-  notation and the default keymaps; `tests/table.rs` (133 rows of text, keys and the text with
+  notation and the default keymaps; `tests/table.rs` (some 175 rows of text, keys and the text with
   its selections marked); `tests/app.rs` (effects, key hints, the prompt, modes and shapes, a
   config's remappings and what it passes over, the tree's keys on a toy tree, a selection the
   app made, which keys the engine takes, registers and the clipboard, macros, paging).
-- `tests/real_hx.rs`: 230 cases (267 since the second pass) of text and keys run in the real `hx` 25.07.1 in a PTY and
+- `tests/real_hx.rs`: some 330 cases, and the last empty row's by combination (two fifths of them unless `WEEP_HX_ALL=1`), of text and keys run in the real `hx` 25.07.1 in a PTY and
   compared with the engine's text, all equal; skipped with a message when `hx` or `script` is
   not on PATH (run: `nix-shell -p helix`, then the built test). What the oracle corrected
   while building: `J` joins once whatever the count on one line; a word object's "around"
@@ -412,16 +412,57 @@ completion, a click or a lost focus, and the shell's and the counts' messages.
 255); the two others differ in a box of the caret's size (its blink) and in the tooltip with the
 run's own folder.
 
+## The last leftovers (2026-12-25)
+
+**The row after a final line break.** The text of a file that ends in a line break has one row
+more, empty. What `hx` 25.07.1 does there, asked with some 6,000 combinations of texts, ways to
+the row and keys (`the_empty_last_row_is_as_the_real_helixs`), and WEEP now too:
+
+- `j`, a count, `C` and Ctrl+F reach it; `ge`, `G` and `:n` stop at the last line of
+  text. In select mode `j` does not go there. `k`, `h` and `b` go back as from any row;
+  `gl` stays.
+- There is no char under the cursor: `x`, `X`, `d`, `J`, `R`, `r` do nothing, `v` takes the line
+  break before it. `i`, `a`, `p` and `P` write at the text's end; `o` opens a line with the
+  indent of the last line, `O` one with none; Ctrl+B and `zk` do nothing once the top is shown.
+- `%` ends there with the head on the last line break, so `%j` goes to the row.
+- `%s$` keeps its empty matches but for one at the selection's end.
+- Found beside it and matched: `c` on whole lines leaves one line with their indent; `g.` is the
+  end of the primary selection's edit; `o` with two selections on a line opens two.
+
+WEEP's own way stays in three places, which the test leaves out: whole lines pasted after a last
+line that has no line break get one; the indent `c` leaves in a bracket is the line's own; `>`
+indents by the file's own indent.
+
+In the app the row is drawn, numbered and holds the caret; vim mode goes on hiding it
+(`vim_hides_last_row`).
+
+**A split with the new file alone.** `Ctrl+W n`, `Ctrl+W f`/`F` and `:vs`/`:hs {file}`
+(`Effect::SplitAlone`) open a split that holds only what they name, a second view where the file
+is open elsewhere. A file `Ctrl+W f` does not find is said and nothing is split (`hx` opens an
+empty file of that name). The new file is a scratch file whatever `createScratchOnNewFile` says.
+Vim mode's splits are as they were.
+
+**`=` formats the selection** (`Effect::FormatSelection`, `format_selection`). `hx` asks the
+server's range formatting; with no such server it says so and changes nothing, and it refuses
+several selections. WEEP does the same in its own words. One thing is WEEP's: where the project's
+Prettier stands in for the server's formatter, `=` runs it on the range, as Reformat Code does.
+`:format` and Reformat Code do the whole file in Helix mode.
+
+**Seen on the screens** (release builds of the commit before and of this, `xprobe.py`, Linux,
+Fleet skin): `jj`, `jjihi` and `CC` on `one`, `two` (also in the tui skin); the block on row 3 where the old build
+stops on row 2; `Ctrl+W n v`, `Ctrl+W f`, `:vs`; a name not found; `=` with clangd on the second
+of three functions (the old build formatted all), on three selections, with no server, and with
+Prettier 3.8 on a line of JavaScript; `j` through a wrapped last line and `k` back; the same file
+in vim mode and with both modes off, as before. Not looked at: macOS and Windows.
+
 ## Left
 
-- `j` in `hx` goes on to the empty row after a final line break; WEEP's stays on the last line.
 - Space `'` (last picker): Goto keeps no last query.
 - Helix's keys in single-line fields: a field's normal mode (`weep.vim.fields`) runs vim's engine
   on a caret, and Helix's keys act on selections; Helix's own prompts have no normal mode either,
   Escape closing them, which is what a field does with Helix mode on.
-- `=` on the selection alone; an undo tree for `:earlier 5m`.
-- `Ctrl+W n` and `Ctrl+W f` open the new split as Ctrl+W `s` does, with a second view of the
-  file in it, the new file's tab beside that; Helix's holds the new file alone.
+- An undo tree for `:earlier 5m`.
+- After an insert with `a` undone by `u`, `hx` has one char more selected than WEEP.
 - `]D` and `[D` go to the last and first problem by going round from the end, through WEEP's
   next and previous problem actions.
 - An Alt+Shift chord of another layout than US on macOS and Windows, where gpui gives the key and

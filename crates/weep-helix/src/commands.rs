@@ -362,6 +362,17 @@ fn rows_of(b: &weep_text::Buffer, r: Range) -> (usize, usize) {
 
 const PAIRS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>')];
 
+/// `at`, or from the row after the final line break the last row with text
+/// (the paragraph `mip` takes there).
+fn on_text(b: &weep_text::Buffer, at: usize) -> usize {
+    if !text::on_end_row(b, at) {
+        return at;
+    }
+    let rows = (0..b.line_count()).rev();
+    let row = rows.into_iter().find(|&row| b.line_len(row) > 0);
+    row.map_or(at, |row| line_start(b, row))
+}
+
 /// The pair a surround char names: a bracket's two, else the char twice.
 pub(crate) fn pair_of(c: char) -> (char, char) {
     PAIRS
@@ -479,22 +490,11 @@ impl Exec<'_> {
         self.out.push(Effect::Action(id.to_string()));
     }
 
-    /// The furthest the cursor goes: the final line break, or past the
-    /// last char of a text without one.
-    fn max_pos(&self) -> usize {
-        let len = self.len();
-        if len > 0 && ch(self.buf, len - 1) == Some('\n') {
-            len - 1
-        } else {
-            len
-        }
-    }
-
     // ---- movement -------------------------------------------------------------
 
     fn horizontal(&mut self, forward: bool, extend: bool) {
         let n = self.count();
-        let max = self.max_pos();
+        let max = self.len();
         self.map_sel(|b, r| {
             let c = r.cursor();
             let pos = if forward {
@@ -506,13 +506,21 @@ impl Exec<'_> {
         });
     }
 
+    /// By text lines. Select mode's `j` does not take the row after the
+    /// final line break in, as Helix's.
     pub(crate) fn vertical(&mut self, rows: isize, extend: bool) {
+        self.vertical_to(rows, extend, false);
+    }
+    fn vertical_to(&mut self, rows: isize, extend: bool, end_row: bool) {
         self.map_sel(|b, r| {
             let c = r.cursor();
             let row = row_of(b, c);
             let col = r.goal.unwrap_or(c - line_start(b, row));
-            let last = text::last_row(b) as isize;
+            let last = text::end_row(b) as isize;
             let to = (row as isize + rows).clamp(0, last) as usize;
+            if extend && !end_row && rows > 0 && text::on_end_row(b, line_start(b, to)) {
+                return r;
+            }
             let pos = line_start(b, to) + col.min(b.line_len(to));
             let mut out = r.put_cursor(b, pos, extend);
             out.goal = Some(col);
@@ -559,6 +567,9 @@ impl Exec<'_> {
             let Some((pos, column)) = visual(b, r.cursor(), rows, r.goal) else {
                 return r;
             };
+            if extend && rows > 0 && text::on_end_row(b, pos) {
+                return r;
+            }
             let mut out = r.put_cursor(b, pos.min(b.len_chars()), extend);
             out.goal = Some(column);
             out
@@ -853,12 +864,12 @@ impl Exec<'_> {
     fn goto_file_end(&mut self) {
         let e = self.extend();
         self.push_jump();
-        let max = self.max_pos();
+        let max = self.len();
         self.map_sel(|b, r| r.put_cursor(b, max, e));
     }
     fn extend_to_file_end(&mut self) {
         self.push_jump();
-        let max = self.max_pos();
+        let max = self.len();
         self.map_sel(|b, r| r.put_cursor(b, max, true));
     }
 
@@ -899,21 +910,26 @@ impl Exec<'_> {
         let e = self.extend();
         self.map_sel(|b, r| r.put_cursor(b, line_start(b, row), e));
     }
-    fn goto_window_top(&mut self) {
+    /// The row `gt`, `gc` and `gb` go to, kept `scrolloff` clear of the
+    /// view's first row and its last (the first wins on a short text).
+    fn window_line(&mut self, row: impl Fn(usize, usize, usize) -> usize) {
         let (top, bottom) = self.view_rows();
-        let so = self.hx.options.scrolloff.min((bottom - top) / 2);
-        let row = (top + so + self.count() - 1).min(bottom);
+        let so = self.hx.options.scrolloff;
+        let so = so.min(self.ctx.viewport.rows.saturating_sub(1) / 2);
+        let lowest = bottom.saturating_sub(so).max(top);
+        let row = row(top, bottom, so).max(top + so).min(lowest);
         self.window_row(row);
+    }
+    fn goto_window_top(&mut self) {
+        let n = self.count() - 1;
+        self.window_line(|top, _, so| top + so + n);
     }
     fn goto_window_center(&mut self) {
-        let (top, bottom) = self.view_rows();
-        self.window_row(top + (bottom - top) / 2);
+        self.window_line(|top, bottom, _| top + (bottom - top) / 2);
     }
     fn goto_window_bottom(&mut self) {
-        let (top, bottom) = self.view_rows();
-        let so = self.hx.options.scrolloff.min((bottom - top) / 2);
-        let row = bottom.saturating_sub(so + self.count() - 1).max(top);
-        self.window_row(row);
+        let n = self.count() - 1;
+        self.window_line(|_, bottom, so| bottom.saturating_sub(so + n));
     }
 
     fn goto_last_modification(&mut self) {
@@ -922,7 +938,6 @@ impl Exec<'_> {
         if let Some(at) = self.view.last_modification {
             let e = self.extend();
             self.push_jump();
-            let at = at.min(self.max_pos());
             self.map_sel(|b, r| r.put_cursor(b, at, e));
         }
     }
@@ -1003,7 +1018,7 @@ impl Exec<'_> {
     fn goto_last_diag(&mut self) {
         let row = text::last_row(self.buf);
         self.go_row(row, false);
-        let end = self.max_pos();
+        let end = self.len();
         self.map_sel(|b, r| r.put_cursor(b, end, false));
         self.action("editor/go-to-previous-problem");
     }
@@ -1340,8 +1355,11 @@ impl Exec<'_> {
             let rows = self.ctx.viewport.rows.max(1);
             return self.insert_move(move |c, b| c.move_page(b, rows, true, false));
         }
-        let rows = self.ctx.viewport.rows.max(1) as isize;
-        self.page(-rows);
+        // The view at its top cannot move, and the cursor goes with it alone.
+        if self.ctx.viewport.top > 0 {
+            let rows = self.ctx.viewport.rows.max(1) as isize;
+            self.page(-rows);
+        }
     }
     fn page_down(&mut self) {
         if self.view.mode == Mode::Insert {
@@ -1349,7 +1367,10 @@ impl Exec<'_> {
             return self.insert_move(move |c, b| c.move_page(b, rows, false, false));
         }
         let rows = self.ctx.viewport.rows.max(1) as isize;
-        self.page(rows);
+        let e = self.extend();
+        // A whole page takes the row after the final line break in.
+        self.vertical_to(rows, e, true);
+        self.out.push(Effect::Scroll(rows));
     }
     fn half_page_up(&mut self) {
         self.page_cursor_half_up();
@@ -1369,9 +1390,10 @@ impl Exec<'_> {
     /// The view scrolled by rows, the cursor only moved to stay in it.
     fn scroll(&mut self, rows: isize) {
         let (top, bottom) = self.view_rows();
-        let last = text::last_row(self.buf) as isize;
+        let last = text::end_row(self.buf) as isize;
         let new_top = (top as isize + rows).clamp(0, last);
-        let new_bottom = (bottom as isize + rows).clamp(new_top, last);
+        // By what the top can move: at the text's start not at all.
+        let new_bottom = (bottom as isize + new_top - top as isize).clamp(new_top, last);
         let row = row_of(self.buf, self.primary().cursor()) as isize;
         let delta = if row < new_top {
             new_top - row
@@ -1382,7 +1404,7 @@ impl Exec<'_> {
         };
         if delta != 0 {
             let e = self.extend();
-            self.vertical(delta, e);
+            self.vertical_to(delta, e, true);
         }
         self.out.push(Effect::Scroll(rows));
     }
@@ -1416,8 +1438,15 @@ impl Exec<'_> {
         }
     }
     fn select_mode(&mut self) {
-        // Each selection at least a char wide, as Helix makes them.
-        self.map_sel(|b, r| r.widened(b));
+        // Each selection at least a char wide, as Helix makes them: at the
+        // text's end the char before the cursor.
+        self.map_sel(|b, r| {
+            if r.is_empty() && r.head == b.len_chars() {
+                Range::new(r.head.saturating_sub(1), r.head)
+            } else {
+                r.widened(b)
+            }
+        });
         self.view.mode = Mode::Select;
     }
     fn exit_select_mode(&mut self) {
@@ -1463,9 +1492,37 @@ impl Exec<'_> {
     }
 
     fn append_mode(&mut self) {
-        let carets = self.view.sel.iter().map(Range::to).collect();
-        let anchors = self.view.sel.iter().map(|r| Some(r.from())).collect();
+        let len = self.len();
         let depth = self.buf.undo_depth();
+        // The last selection up to the text's end gets a line break after
+        // what is typed there.
+        let last = self.view.sel.last().copied();
+        let breaks = last.is_some_and(|r| !r.is_empty() && r.to() == len);
+        let mut carets: Vec<usize> = Vec::new();
+        let mut anchors: Vec<Option<usize>> = Vec::new();
+        let mut primary = 0;
+        let mut touched = None;
+        for (i, r) in self.view.sel.iter().enumerate() {
+            // One before the cursor after the final line break stays on its
+            // own char; that cursor has none to stay behind.
+            let at_end = !r.is_empty() && r.to() == len && !breaks;
+            let caret = if at_end { len - 1 } else { r.to() };
+            if touched == Some(r.from()) && !r.is_empty() {
+                // Selections that touch are one.
+                *carets.last_mut().expect("one touched") = caret;
+            } else {
+                carets.push(caret);
+                anchors.push((!r.is_empty() && !at_end).then(|| r.from()));
+            }
+            touched = Some(r.to());
+            if i == self.view.primary {
+                primary = carets.len() - 1;
+            }
+        }
+        if breaks {
+            self.edit(vec![(len..len, "\n".to_string())]);
+        }
+        self.view.primary = primary;
         self.enter_insert(carets, anchors, true, depth);
     }
 
@@ -1523,6 +1580,10 @@ impl Exec<'_> {
         for r in &self.view.sel {
             let (first, last) = rows_of(self.buf, *r);
             let row = if below { last } else { first };
+            // The row after the final line break becomes the new line, which
+            // `o` indents by the row before it.
+            let on_end = below && row > 0 && text::on_end_row(self.buf, r.cursor());
+            let row = if on_end { row - 1 } else { row };
             let indent = indent_of(self.buf, row);
             let deeper = below
                 && self.ctx.indenter
@@ -1533,20 +1594,21 @@ impl Exec<'_> {
                 indent
             };
             let width = indent.chars().count();
-            let (at, text, offsets) = if below {
+            let (at, text, offsets) = if below && !on_end {
                 let at = line_end(self.buf, row);
                 let text = format!("\n{indent}").repeat(n);
                 let offsets = (1..=n).map(|i| i * (width + 1)).collect();
                 (at, text, offsets)
             } else {
-                let at = line_start(self.buf, row);
+                let at = if on_end {
+                    self.len()
+                } else {
+                    line_start(self.buf, row)
+                };
                 let text = format!("{indent}\n").repeat(n);
                 let offsets = (0..n).map(|i| i * (width + 1) + width).collect();
                 (at, text, offsets)
             };
-            if edits.last().is_some_and(|(e, _)| e.start == at) {
-                continue;
-            }
             edits.push((at..at, text));
             carets_in.push(offsets);
         }
@@ -1595,8 +1657,9 @@ impl Exec<'_> {
         let ranges = old
             .iter()
             .map(|r| {
-                // The text stays selected: lines above push it down.
-                let from = mapped(r.from(), &lens, !below);
+                // The text stays selected: lines above push it down, as any
+                // line does the cursor after the final line break.
+                let from = mapped(r.from(), &lens, !below || r.is_empty());
                 Range::new(from, from + r.len()).directed(r.forward())
             })
             .collect();
@@ -1650,7 +1713,16 @@ impl Exec<'_> {
             .map(|(i, r)| (r.from()..r.to(), f(i, &r.text(self.buf))))
             .collect();
         let forward: Vec<bool> = self.view.sel.iter().map(Range::forward).collect();
-        let lens = self.edit(edits);
+        // The new lengths of them all: `edit` leaves out one that does
+        // nothing (the cursor after the final line break has no text).
+        let lens: Vec<(Span<usize>, usize)> = edits
+            .iter()
+            .map(|(r, t)| (r.clone(), t.chars().count()))
+            .collect();
+        let acts = |(r, len): &(Span<usize>, usize)| !r.is_empty() || *len > 0;
+        if self.edit(edits).is_empty() && lens.iter().any(acts) {
+            return self.adopt();
+        }
         let mut shift = 0isize;
         let mut ranges = Vec::new();
         for ((range, len), fwd) in lens.iter().zip(forward) {
@@ -1658,12 +1730,8 @@ impl Exec<'_> {
             ranges.push(Range::new(from, from + len).directed(fwd));
             shift += *len as isize - range.len() as isize;
         }
-        if ranges.len() == self.view.sel.len() {
-            let p = self.view.primary;
-            self.set_sel(ranges, p);
-        } else {
-            self.adopt();
-        }
+        let p = self.view.primary;
+        self.set_sel(ranges, p);
     }
 
     fn replace_with_yanked(&mut self) {
@@ -1682,7 +1750,11 @@ impl Exec<'_> {
         if !self.copies_fit(&values, n) {
             return;
         }
-        self.replace_each(|i, _| values[i.min(values.len() - 1)].repeat(n));
+        self.replace_each(|i, old| match old {
+            // No text, nothing to replace.
+            "" => String::new(),
+            _ => values[i.min(values.len() - 1)].repeat(n),
+        });
         self.exit_select_mode();
     }
 
@@ -1898,26 +1970,47 @@ impl Exec<'_> {
                 self.write_register(reg, values);
             }
         }
-        // Whole lines changed keep their line break.
+        // Whole lines, and nothing else, leave a line of their indent (one
+        // for lines that touch, no indent at the text's end).
         let b = &*self.buf;
-        let edits: Vec<(Span<usize>, String)> = self
-            .view
-            .sel
-            .iter()
-            .map(|r| {
-                let (from, mut to) = (r.from(), r.to());
-                let whole = to > from
-                    && from == line_start(b, row_of(b, from))
-                    && ch(b, to - 1) == Some('\n');
-                if whole {
-                    to -= 1;
+        let whole = |r: &Range| {
+            let (first, last) = rows_of(b, *r);
+            r.from() == line_start(b, first)
+                && r.to() == line_after(b, last)
+                && r.text(b).contains('\n')
+        };
+        let lines = self.view.sel.iter().all(whole);
+        let mut edits: Vec<(Span<usize>, String)> = Vec::new();
+        let mut primary = 0;
+        for (i, r) in self.view.sel.iter().enumerate() {
+            match edits.last_mut() {
+                Some((last, _)) if lines && last.end == r.from() => last.end = r.to(),
+                _ => edits.push((r.from()..r.to(), String::new())),
+            }
+            if i == self.view.primary {
+                primary = edits.len() - 1;
+            }
+        }
+        if lines {
+            for (r, text) in &mut edits {
+                if r.end < b.len_chars() {
+                    *text = indent_of(b, row_of(b, r.start));
                 }
-                (from..to, String::new())
-            })
+                text.push('\n');
+            }
+        }
+        self.view.primary = primary;
+        let typed: Vec<usize> = edits
+            .iter()
+            .map(|(_, t)| t.chars().count().saturating_sub(1))
             .collect();
         let starts: Vec<usize> = edits.iter().map(|(r, _)| r.start).collect();
         let lens = self.edit(edits);
-        let carets: Vec<usize> = starts.iter().map(|s| mapped(*s, &lens, false)).collect();
+        let carets: Vec<usize> = starts
+            .iter()
+            .zip(typed)
+            .map(|(s, n)| mapped(*s, &lens, false) + n)
+            .collect();
         let anchors = vec![None; carets.len()];
         self.enter_insert(carets, anchors, false, depth);
     }
@@ -2005,7 +2098,7 @@ impl Exec<'_> {
     }
 
     fn format_selections(&mut self) {
-        self.action("reformat-code");
+        self.out.push(Effect::FormatSelection);
     }
 
     fn join(&mut self, select_space: bool) {
@@ -2013,7 +2106,7 @@ impl Exec<'_> {
         let n = 1;
         let b = &*self.buf;
         let mut edits: Vec<(Span<usize>, String)> = Vec::new();
-        let last_row = text::last_row(b);
+        let last_row = text::end_row(b);
         for r in &self.view.sel {
             let (first, last) = rows_of(b, *r);
             let end = if first == last { first + n } else { last };
@@ -2204,8 +2297,8 @@ impl Exec<'_> {
             for row in first..=last {
                 let from = line_start(b, row).max(r.from());
                 let to = line_end(b, row).min(r.to());
-                if to > from || (to == from && row != last) {
-                    ranges.push(Range::new(from, to.max(from)));
+                if to >= from {
+                    ranges.push(Range::new(from, to));
                 }
             }
         }
@@ -2288,7 +2381,7 @@ impl Exec<'_> {
     fn copy_on_line(&mut self, down: bool) {
         let n = self.count();
         let b = &*self.buf;
-        let last_row = text::last_row(b);
+        let last_row = text::end_row(b);
         let mut ranges = self.view.sel.clone();
         let mut primary = self.view.primary;
         let mut full = false;
@@ -2298,10 +2391,7 @@ impl Exec<'_> {
             let (head, anchor) = if r.anchor < r.head {
                 (r.head - 1, r.anchor)
             } else {
-                (
-                    r.head,
-                    r.anchor.saturating_sub(usize::from(r.anchor > r.head)),
-                )
+                (r.head, r.anchor.saturating_sub(1))
             };
             let cell = |p: usize| {
                 let row = row_of(b, p);
@@ -2315,11 +2405,11 @@ impl Exec<'_> {
                 let offset = step * height;
                 let (h_row, a_row) = if down {
                     (hr + offset, ar + offset)
+                } else if hr.max(ar) + height > offset {
+                    // One that would begin above the first row begins on it.
+                    (hr.saturating_sub(offset), ar.saturating_sub(offset))
                 } else {
-                    match (hr.checked_sub(offset), ar.checked_sub(offset)) {
-                        (Some(h), Some(a)) => (h, a),
-                        _ => break,
-                    }
+                    break;
                 };
                 if h_row > last_row || a_row > last_row {
                     break;
@@ -2335,7 +2425,7 @@ impl Exec<'_> {
                     let a = line_start(b, a_row) + ac;
                     let h = line_start(b, h_row) + hc;
                     let copy = Range::point(a).put_cursor(b, h, true);
-                    ranges.push(if r.is_empty() { Range::point(h) } else { copy });
+                    ranges.push(copy);
                     if i == self.view.primary {
                         primary = ranges.len() - 1;
                     }
@@ -2405,7 +2495,7 @@ impl Exec<'_> {
             let whole = r.from() == start && r.to() == end;
             let more = if whole { n } else { n - 1 };
             if below {
-                let last_row = text::last_row(b);
+                let last_row = text::end_row(b);
                 Range::new(start, line_after(b, (last + more).min(last_row)))
             } else {
                 Range::new(end, line_start(b, first.saturating_sub(more)))
@@ -2703,7 +2793,7 @@ impl Exec<'_> {
             let span: Option<Span<usize>> = match name {
                 'w' | 'W' => word_object(b, c, name == 'W', around),
                 'a' => weep_vim::object::object(b, c, name, !around, n).map(|s| s.range),
-                'p' => weep_vim::object::object(b, c, 'p', !around, n).map(|s| {
+                'p' => weep_vim::object::object(b, on_text(b, c), 'p', !around, n).map(|s| {
                     let first = row_of(b, s.range.start);
                     let last = row_of(b, s.range.end.max(s.range.start + 1) - 1);
                     line_start(b, first)..line_after(b, last)
@@ -2915,13 +3005,13 @@ impl Exec<'_> {
         self.goto_file();
         let opened: Vec<Effect> = self.out.drain(before..).collect();
         for effect in opened {
-            if matches!(effect, Effect::OpenFile { .. }) {
-                self.out.push(Effect::Split {
+            self.out.push(match effect {
+                Effect::OpenFile { .. } => Effect::SplitAlone {
                     vertical,
-                    path: None,
-                });
-            }
-            self.out.push(effect);
+                    open: Box::new(effect),
+                },
+                effect => effect,
+            });
         }
     }
     fn goto_file_hsplit(&mut self) {
@@ -2931,12 +3021,16 @@ impl Exec<'_> {
         self.goto_file_split(true);
     }
     fn hsplit_new(&mut self) {
-        self.hsplit();
-        self.out.push(Effect::NewTab(None));
+        self.split_new(false);
     }
     fn vsplit_new(&mut self) {
-        self.vsplit();
-        self.out.push(Effect::NewTab(None));
+        self.split_new(true);
+    }
+    fn split_new(&mut self, vertical: bool) {
+        self.out.push(Effect::SplitAlone {
+            vertical,
+            open: Box::new(Effect::NewTab(None)),
+        });
     }
     fn wclose(&mut self) {
         self.out.push(Effect::Close { force: false });

@@ -129,6 +129,16 @@ pub enum Effect {
         vertical: bool,
         path: Option<String>,
     },
+    /// Helix mode's Ctrl+W `n` and `f`, `:vs {file}`: a split that holds
+    /// what `open` opens alone ([`Effect::NewTab`], [`Effect::OpenFile`] or
+    /// [`Effect::Edit`]; vim mode asks for none).
+    SplitAlone {
+        vertical: bool,
+        open: Box<Effect>,
+    },
+    /// Helix mode's `=`: the selection formatted by the language server
+    /// (vim mode asks for none).
+    FormatSelection,
     /// Ctrl+W h/j/k/l/w/W.
     Focus(Focus),
     /// Helix mode's Ctrl+W H/J/K/L: this split and the one on that side
