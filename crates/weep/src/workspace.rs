@@ -61,7 +61,7 @@ mod snippets;
 mod sql_complete;
 mod structure; // M12: the Symbols in File tool // the databases pack: completion in a .sql file from the catalog
 mod switch_files; // Ctrl+Tab's "Switch Files" (`switcher.rs`)
-mod tab_strip; // a panel's tab row with more tabs than fit: it scrolls under its `+`
+mod tab_strip; // a tab row with more tabs than fit: a panel's scrolls under its `+`, every row follows its selected tab
 mod tables; // a CSV file as a table in its tab, a data grid's export // M10: `insert-snippet`
 mod terminal_close; // M13: the question before a busy terminal closes, and getting it back
 mod terminal_status; // M13: what a terminal's program says, on its tab and as a notification
@@ -371,10 +371,11 @@ struct Half {
     slots: Slots,
     /// The tab row's scroll, for more tabs than fit (`workspace/tab_strip.rs`).
     tab_scroll: ScrollHandle,
-    /// The active tab the row was last scrolled to: one that changes (or
-    /// is clicked) is brought into view once, so the wheel can scroll it
-    /// out again and a resize leaves the row where it is, as Fleet's.
-    tab_revealed: Rc<Cell<Option<ToolTab>>>,
+    /// The tab the row was last scrolled to, and the row's width then: a
+    /// tab that becomes the active one (or is clicked) and a row that
+    /// changes its width bring it into view once, so the wheel can scroll
+    /// it out again.
+    tab_revealed: Rc<Cell<tab_strip::Revealed>>,
     /// When the wheel last scrolled the row: its scroll bar shows a while.
     tab_scrolled: Rc<Cell<Option<std::time::Instant>>>,
 }
@@ -393,7 +394,7 @@ impl Half {
             bounds: Rc::new(Cell::new(Bounds::default())),
             slots: Slots::default(),
             tab_scroll: ScrollHandle::new(),
-            tab_revealed: Rc::new(Cell::new(None)),
+            tab_revealed: Rc::default(),
             tab_scrolled: Rc::new(Cell::new(None)),
         }
     }
@@ -887,7 +888,10 @@ struct Pane {
     id: usize,
     tabs: Vec<Tab>,
     active: Option<usize>,
+    /// The tab row's scroll, and the row's width when it last followed its
+    /// selected tab (`workspace/tab_strip.rs`).
     scroll: ScrollHandle,
+    revealed: Rc<Cell<tab_strip::Revealed>>,
     focus_handle: FocusHandle,
     /// The split's find and replace bar, over its active editor.
     find: Entity<FindBar>,
@@ -919,6 +923,7 @@ impl Pane {
             tabs: Vec::new(),
             active: None,
             scroll: ScrollHandle::new(),
+            revealed: Rc::default(),
             focus_handle: cx.focus_handle(),
             find,
             tui_grid: Rc::new(Cell::new((0, 0))),
@@ -4135,7 +4140,6 @@ impl Workspace {
             })
             .collect();
         let overflow = pane.scroll.max_offset().x > px(0.);
-        let offset = pane.scroll.offset().x;
         let arrow = |which: &'static str, path: &'static str, delta: f32| {
             let scroll = pane.scroll.clone();
             div()
@@ -4189,7 +4193,17 @@ impl Workspace {
                     .when(overflow, |d| d.pl(px(m.editor_tab_gap)))
                     .children(tabs),
             )
-            .when(overflow && offset < px(0.), |d| d)
+            // A row that changes its width keeps its selected tab in view.
+            .child(Self::pane_row_follow(
+                cx.entity_id(),
+                pane,
+                tab_strip::RowFollow {
+                    slot: self.pane_active_slot(p),
+                    pad: 0.,
+                    lead: if overflow { m.editor_tab_gap } else { 0. },
+                    step: None,
+                },
+            ))
             .when(overflow, |d| {
                 d.child(arrow(
                     "tabs-right",
@@ -4322,37 +4336,60 @@ impl Workspace {
         if crate::skin::Skin::current(cx) == crate::skin::Skin::Tui {
             let cell = crate::skin::Cell::current(cx);
             let strip: Vec<gpui::AnyElement> = if show_tabs {
-                vec![div()
-                    .id(ElementId::NamedInteger("tui-tabs".into(), p as u64))
-                    .flex()
-                    // Past the last tab: the row's own menu, as Fleet's skin.
-                    .on_mouse_down(MouseButton::Right, {
-                        let row_menu = cx.entity();
-                        move |event, window, cx| {
-                            let position = event.position;
-                            row_menu.update(cx, |this, cx| {
-                                this.tab_row_context_menu(p, position, window, cx)
-                            });
-                        }
-                    })
-                    .overflow_x_scroll()
-                    .track_scroll(&pane.scroll)
-                    // Each tab ends in its cell of line, so tabs sit one cell apart.
-                    // The dragged tab has left the strip; the gap is its cells.
-                    .children(
-                        self.pane_row(p)
-                            .into_iter()
-                            .enumerate()
-                            .map(|(slot, shown)| match shown {
-                                crate::tiling::Slot::Tab { index, .. } => self
-                                    .render_tab(p, index, slot, theme, m, window, cx, Some(cell))
-                                    .into_any_element(),
-                                crate::tiling::Slot::Gap => {
-                                    self.render_gap(&pane.slots, slot, px(cell.h))
-                                }
-                            }),
+                vec![
+                    div()
+                        .id(ElementId::NamedInteger("tui-tabs".into(), p as u64))
+                        .flex()
+                        // Past the last tab: the row's own menu, as Fleet's skin.
+                        .on_mouse_down(MouseButton::Right, {
+                            let row_menu = cx.entity();
+                            move |event, window, cx| {
+                                let position = event.position;
+                                row_menu.update(cx, |this, cx| {
+                                    this.tab_row_context_menu(p, position, window, cx)
+                                });
+                            }
+                        })
+                        .overflow_x_scroll()
+                        .track_scroll(&pane.scroll)
+                        // Each tab ends in its cell of line, so tabs sit one cell apart.
+                        // The dragged tab has left the strip; the gap is its cells.
+                        .children(
+                            self.pane_row(p).into_iter().enumerate().map(
+                                |(slot, shown)| match shown {
+                                    crate::tiling::Slot::Tab { index, .. } => self
+                                        .render_tab(
+                                            p,
+                                            index,
+                                            slot,
+                                            theme,
+                                            m,
+                                            window,
+                                            cx,
+                                            Some(cell),
+                                        )
+                                        .into_any_element(),
+                                    crate::tiling::Slot::Gap => {
+                                        self.render_gap(&pane.slots, slot, px(cell.h))
+                                    }
+                                },
+                            ),
+                        )
+                        .into_any_element(),
+                    // A row that changes its width keeps its selected tab
+                    // in view.
+                    Self::pane_row_follow(
+                        cx.entity_id(),
+                        pane,
+                        tab_strip::RowFollow {
+                            slot: self.pane_active_slot(p),
+                            pad: 0.,
+                            lead: 0.,
+                            step: None,
+                        },
                     )
-                    .into_any_element()]
+                    .into_any_element(),
+                ]
             } else {
                 Vec::new()
             };
@@ -4822,10 +4859,12 @@ impl Workspace {
             .child(Self::tab_row_follow(
                 cx.entity_id(),
                 panel,
-                self.half_active_slot(side, h),
-                m.panel_pad_x,
-                m.panel_pad_x,
-                None,
+                tab_strip::RowFollow {
+                    slot: self.half_active_slot(side, h),
+                    pad: m.panel_pad_x,
+                    lead: m.panel_pad_x,
+                    step: None,
+                },
             ))
             .when_some(thumb, |d, (start, len)| {
                 d.child(
@@ -5525,10 +5564,12 @@ impl Workspace {
             .child(Self::tab_row_follow(
                 cx.entity_id(),
                 panel,
-                self.half_active_slot(side, h),
-                cell.w,
-                0.,
-                Some(cell.w),
+                tab_strip::RowFollow {
+                    slot: self.half_active_slot(side, h),
+                    pad: cell.w,
+                    lead: 0.,
+                    step: Some(cell.w),
+                },
             ))
             .into_any_element()];
         let anchor = panel.plus_anchor.clone();

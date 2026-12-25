@@ -1125,9 +1125,11 @@ same programs; of 469 shots 403 are equal. The others, of which one of each
 kind was opened but for the `helix` scene's: tab fills and the badge now
 right, Helix mode's new Settings rows, the `helix` scene itself, fixture
 names, carets, the language server's timing.
-Seen there, in both builds and left: a tab row that gets narrower (a panel
-opened by a drag) does not bring its selected tab back into view; what Fleet
-does then is not recorded. Nothing of it has run on macOS or Windows.
+Seen there, in both builds: a tab row that gets narrower (a panel opened by a
+drag) did not bring its selected tab back into view. Fleet's does, at once and
+with any change of the width; every row does since the lane `tab-reveal`
+(2026-12-25; `docs/fleet-probe.md`, "A tab row that changes its width").
+Nothing of it has run on macOS or Windows.
 
 Both rounds were then read by four reviewers (the HTTP client, the common app
 code, the language packs, Helix mode): 40 findings, fixed by the lanes

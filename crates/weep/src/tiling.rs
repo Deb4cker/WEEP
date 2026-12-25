@@ -1218,6 +1218,28 @@ impl RowScroll {
         self.clamp(to)
     }
 
+    /// The scroll of a row as just laid out, whose view was `was` wide when
+    /// its selected tab (from `start` to `end`) was last brought in: the tab
+    /// is brought in again when it became the selected one (`chosen`) or
+    /// when the row's width changed, narrower or wider, even if the wheel
+    /// had scrolled it away (Fleet's rows, `docs/fleet-probe.md`, "A tab row
+    /// that changes its width"). Otherwise the row stays where it is.
+    pub fn follow(
+        &self,
+        was: f32,
+        chosen: bool,
+        scroll: f32,
+        (start, end): (f32, f32),
+        pad: f32,
+    ) -> f32 {
+        // A tenth of a pixel is the layout's rounding, no resize.
+        if chosen || (self.view - was).abs() > 0.1 {
+            self.reveal(scroll, start, end, pad)
+        } else {
+            self.clamp(scroll)
+        }
+    }
+
     /// The scroll after the wheel turned `notches` (positive: up, which
     /// brings the row's start back, as Fleet's does), `step` a notch.
     pub fn wheel(&self, scroll: f32, notches: f32, step: f32) -> f32 {
@@ -1307,6 +1329,40 @@ mod row_scroll_tests {
         };
         assert_eq!(narrow.reveal(0., 100., 220., 6.), 94.);
         assert_eq!(narrow.reveal(300., 100., 220., 6.), 94.);
+    }
+
+    #[test]
+    fn a_row_that_changes_its_width_brings_its_selected_tab_back() {
+        // Fleet's editor row, 896 px in the 1280 px window; the last of its
+        // tabs selected, the row at its end.
+        let at = |view: f32| RowScroll {
+            view,
+            content: 1096.,
+        };
+        let last = (971., 1090.);
+        assert_eq!(at(896.).follow(896., false, 200., last, 6.), 200.);
+        // The window 280 px narrower: the row's new end. Wider again: back.
+        assert_eq!(at(616.).follow(896., false, 200., last, 6.), 480.);
+        assert_eq!(at(896.).follow(616., false, 480., last, 6.), 200.);
+        // A tab in the middle: still whole, nothing moves; cut, the least
+        // move that shows it with its pad.
+        let middle = (614., 738.);
+        assert_eq!(at(716.).follow(896., false, 200., middle, 6.), 200.);
+        assert_eq!(at(528.).follow(896., false, 200., middle, 6.), 216.);
+        // The first one never leaves a row at its start.
+        assert_eq!(at(528.).follow(896., false, 0., (6., 122.), 6.), 0.);
+        // Scrolled away by the wheel, the row left alone: it stays away.
+        assert_eq!(at(896.).follow(896., false, 0., last, 6.), 0.);
+        // Any change of the width brings it back, a wider row's too.
+        assert_eq!(at(886.).follow(896., false, 0., last, 6.), 210.);
+        assert_eq!(at(906.).follow(896., false, 0., last, 6.), 190.);
+        assert_eq!(at(886.).follow(896., false, 210., (6., 122.), 6.), 0.);
+        // The layout's rounding is no change.
+        assert_eq!(at(896.05).follow(896., false, 0., last, 6.), 0.);
+        // A tab that became the selected one, whatever the width.
+        assert_eq!(at(896.).follow(896., true, 0., last, 6.), 200.);
+        // Tabs that fit again: the row's start.
+        assert_eq!(at(1200.).follow(896., false, 200., last, 6.), 0.);
     }
 
     #[test]

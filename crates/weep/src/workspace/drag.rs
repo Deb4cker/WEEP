@@ -1438,7 +1438,7 @@ impl Workspace {
         panel.current = h;
         panel.active = ix;
         // A clicked tab cut off by the row's end comes into view.
-        panel.halves[h].tab_revealed.set(None);
+        panel.halves[h].tab_revealed.take();
         self.focus_tool_tab(side, ix, window, cx);
         cx.notify();
     }

@@ -5885,12 +5885,43 @@ need 465.5 px; then the panel dragged to 200. Shots (scratch, not kept in the re
 | A cut end | fades into the island's colour over 12 px, a straight ramp (a selected tab's `#142F4D` to `#18191B` over device px 360-384 before a `+` box from 384), on the left from the island's edge, on the right up to the `+` box; an end with nothing beyond it has no fade | `PANEL_TAB_FADE` 12, measured; WEEP's ramp reads within one step of Fleet's on every pixel |
 | The wheel over the row | a notch moves it 30 px (the vertical wheel; up brings the start back), stopping at the ends | `PANEL_TAB_WHEEL_LINE` 10 a line, gpui's notch being 3 lines: 30 px, measured |
 | A tool opened, or a tab clicked | the row moves the least that shows the tab whole with the row's 6 px beyond it (a cut Docker clicked: its box's end to 329.5; a new last tab: the row's end); a click on a tab that shows whole moves nothing | the same (`RowScroll::reveal`; a clicked cut Symbols: its box's end to 330) |
-| The panel resized | the row stays where it is: after the drag to 200 the active Docker was left cut by the fade | the same: only a tab that becomes active or is clicked is brought in |
+| The panel resized | (corrected on 2026-12-25) the row does follow its active tab, but takes the `+` for part of its view: the tab comes in 24 px short, under the fade and the `+`, which this pass read as a row that stays (the active Docker cut after the drag to 200) | the tab comes in whole ("A tab row that changes its width", below) |
 | The row's scroll bar | a thumb 2 px thick on the island's top edge (device rows 72-75 of an island from 72), `#363739` on the island's `#18191B`, there 0.3 s after a notch, `#262728` at 0.7 s after a single one, gone at 1.7 s; never on hover alone. The seven tabs' thumb is 259.5 long and runs from 15 (7 inside the island) at the start to the island's right edge at the end, 0.683 px a scrolled px | `PANEL_TAB_BAR` 2 and `PANEL_TAB_BAR_INSET` 7 measured, the colour `scrollbar_thumb` (`#363739` in the shot); shown `PANEL_TAB_BAR_MS` 700 ms without dimming (estimate). WEEP's thumb is the view's share of that track (509 device px for WEEP's seven tabs against Fleet's 519 for its own seven, other tools: Fleet's length did not follow from the widths measured, so the proportion is an estimate). Dragging Fleet's thumb was not tried; WEEP's is not draggable |
 
 The tui skin's form of it is in `docs/tui-skin.md`, "Tabs". Not measured: the same in Fleet's
 bottom and right panels and in a half (taken to be the same row), a tab cut on the left
 clicked (taken as the mirror image), and whether Fleet's row follows a tab dragged along it.
+
+## A tab row that changes its width (Linux, `xprobe.py` display 1040, scale 2, 2026-12-25)
+
+Fleet 1.48 on the probe fixture (Preview mode, 1280 x 800, offline), ten files open through
+Goto, so an editor row of about 1097 px in a view of 896; then Breakpoints, Docker and Debug
+added to the left panel, seven tools as in the section above. The last, a middle and the first
+tab were selected in turn; the gap beside the left panel was dragged with stops (a shot while
+the button is held, one after), the left and right panels hidden and shown, the window made
+1000, 860, 1260, 1270, 1290 and 1300 px wide and 1280 again, a split made with Ctrl+\ and its
+gap dragged. The rows were also scrolled by the wheel until the selected tab was gone, and the
+same done again. WEEP's rows are `workspace/tab_strip.rs` (`row_follow`) on
+`tiling::RowScroll::follow`.
+
+| What | Fleet | WEEP |
+|---|---|---|
+| An editor row made narrower, its selected tab cut or out of view | the tab is in view at every stop of a drag, the button still held, not only after the release | the same, a frame later (the row is laid out, then scrolled) |
+| By how much | the least move that shows the tab whole, its box ending 6 px inside the island's edge (986 in an island to 992, 1256 to 1262, 1276 to 1282); a tab that shows whole does not move | the least move; the box ends at the row's `›`, as when a tab is opened (WEEP's rows have the arrows, no 6 px) |
+| The row made wider again | the tabs keep their place unless the row would end before its view; then its end meets the view's | the same |
+| A selected tab scrolled away by the wheel | comes back with any change of the width, narrower or wider, by 10 px as by 280, to the nearer end: the last tab at the right, the first at the left | the same |
+| The height alone changed (1280 x 700) | the row stays where the wheel left it | the same |
+| The row's focus | no matter: the tab of an unfocused editor row comes in too | the same |
+| A split made, its gap dragged | the old split's row shows its selected tab, the wheel's scroll forgotten | the same |
+| A panel's row, its edge dragged | follows its active tool in the same cases, but only until the tab's box ends 8 px inside the island's edge (328 in an island to 336, 238 to 246, 356 to 364), where the `+` lies: 24 px of the tab are under the fade and the `+`. A tool clicked or opened comes in whole | **the tab comes in whole**, 6 px clear as after a click: Fleet's 24 px are taken for a slip and not copied |
+
+WEEP's own cases: while a dragged tab has left its row or the row shows the gap, the row is
+left alone; it follows after the release or Escape (a band that opened a panel beside a full
+row). In the tui skin the panel's rows follow in whole cells, a cell clear; an editor row's
+last tab can still end under the badge at the frame's right (`× 2`), as when it is opened: the
+badge lies over the row's end, before this change too. Not measured: a row whose tabs change
+their own width (a zoom step, a title that grows), Fleet's bottom and right panels, and Fleet's
+row while a tab is dragged. No constant was added.
 
 ## A side pane's list scrolled under its top edge (Linux, `xprobe.py` display 143, scale 2, 2026-12-20)
 
