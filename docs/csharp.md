@@ -612,7 +612,8 @@ not seen in Fleet (a probe of a `.razor` file would settle them); C#'s `#region`
 `#endregion` do not fold as a pair (each is a line of its own in the grammar); the symbol kinds
 and `complete-statement` unprobed in Fleet; F#'s grammar misreads some valid code (its errors
 are unsaid, but its colours there may be off until the grammar grows); the inheritance marks
-(`relations.rs`) wait for rung 1's type hierarchy, as do test calls (rung 3). Rung 1 next:
+(`relations.rs`) are not built for C#, though both its servers answer the type hierarchy they
+need (tested 2026-12-24); test calls wait for rung 3. Rung 1 next:
 roslyn-ls (else csharp-ls) and FsAutoComplete on a file of theirs with Smart Mode on.
 
 ### Rung 1: the shared .NET plumbing
@@ -1058,7 +1059,8 @@ click), no choice among several solutions but WEEP's plainest rule.
 
 **Left after C#'s rung 1**: the Restore offer on the notice (rung 5); workspace diagnostics
 into the Problems tool; code lens counts, call and type hierarchy reach the common tools as any
-server's and were not looked at one by one; roslyn-ls' `_vs_onAutoInsert` (`///` doc stubs) and
+server's and were not looked at one by one (the type hierarchy tested in `weep-lsp` against
+both servers on 2026-12-24, an interface and its class in both directions; not seen in the app); roslyn-ls' `_vs_onAutoInsert` (`///` doc stubs) and
 its `"..."` refactorings' options (D.2); Razor (decision 10); the install on a click not run
 against nuget.org by WEEP (rule 4; the package was installed by hand once).
 

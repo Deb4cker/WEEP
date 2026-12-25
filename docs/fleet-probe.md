@@ -5732,7 +5732,11 @@ WEEP's own:
 - The tool's name "Hierarchy" (it was "Call Hierarchy"), its place in the chooser's
   alphabetical list (after Git), the header's words (`Supertypes of X`, `Subtypes of X`,
   the button `Show Supertypes` / `Show Subtypes`), and that `weep/type-hierarchy` opens on
-  the subtypes.
+  the subtypes (since 2026-12-24 on the supertypes when there is no subtype).
+- 2026-12-24: the row's kind badge (the Symbols tool's, a letter in two cells in the tui
+  skin), and the line under a root with nothing below it in the secondary colour, one level
+  in: "No subtypes of X", "No subtypes or supertypes of X", "The language server did not
+  answer".
 - The tooltips' words: "Is overridden in N places…", "Has N subtypes…", "Overrides
   <line>", "Implements an item in <file>" (M9's said "of a trait").
 - The notifications' words where nothing answers: "<server> does not provide a type

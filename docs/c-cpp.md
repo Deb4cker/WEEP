@@ -41,6 +41,12 @@ source of the header, as clangd finds it. Lines a preprocessor condition
 leaves out (`#if 0`, the branch of an `#ifdef` not taken) are drawn in the
 comment colour while Smart Mode is on.
 
+The gutter marks classes that others derive from, and virtual functions that
+are overridden or that override another's. A click on a mark goes to the other
+declaration, or lists them when there are several. **Type Hierarchy**
+(`weep/type-hierarchy`) shows the subtypes and supertypes of the class at the
+caret in the Hierarchy tool.
+
 ## CMake projects
 
 A folder with a `CMakeLists.txt` gets the build tool's tool, named **CMake**
