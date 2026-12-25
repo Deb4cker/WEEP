@@ -31,6 +31,7 @@ mod markdown;
 /// A Markdown code span's key (WEEP's own, `docs/weep-ids.md`).
 pub const MARKDOWN_CODE_SPAN: &str = markdown::CODE_SPAN;
 mod markup;
+pub mod nodes; // a tree's nodes kept without its parser (Helix mode's tree keys)
 pub mod obsolete;
 pub mod outline;
 mod python;

@@ -393,6 +393,24 @@ as UI), tmux and vim (status line, command line), Neovide (a grid editor on a GP
 - **The search highlight** (`hlsearch`, incsearch, `:s///c`'s match) is the find bar's match
   box.
 
+### Helix mode (`weep.helix.enabled`, `docs/helix.md`)
+Vim mode's forms, drawn by the same code (`workspace/vim.rs`), with Helix's words:
+- **The pill**: ` NOR `, ` INS ` or ` SEL ` in vim's normal, insert and visual colours; the
+  recording tag ` ●@ ` (Helix's default macro register) before it.
+- **Pending keys** (`g`, `"a3`, `<space>w`) in the caret position's segment, as vim's.
+- **The prompt** takes the whole row, as vim's command line: `:` and the text, or the prompt's
+  name and the text (`select:`, `split:`, `search:`, `keep:`, `pipe:`), the caret an inverted
+  cell.
+- **The key hints** (`weep.helix.keyHints`): a box of cells over the status bar's right end
+  while a key is pending, on `popup_bg` with a `popup_border` frame: the menu's name in bold,
+  then a row per key that may follow, the key in `link`, two cells, what it does in
+  `popup_text`. Gone with the next key.
+- **Carets and selections**: every selection is drawn as a selection, its head's cell as the
+  mode's caret: a block in normal mode (a filled cell, the char inverted, never blinking), an
+  underline in select mode, the bar in insert mode.
+- **A regex prompt's matches** (`s`, `S`, `/`, `?`, `K`) show as the selections they would
+  make, while typed.
+
 ### Files tool
 - As built: rows of whole cells, `├─ └─` guides, `▸ ▾` folders, a glyph per file type, git letters
   in the last column. Drag targets fill their row in `drag_bg`; a drop line is a rule.

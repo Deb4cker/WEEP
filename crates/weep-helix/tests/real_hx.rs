@@ -1,0 +1,426 @@
+//! The engine against the real Helix: each case's text and keys go to
+//! `hx` in a PTY (`script`, a scratch HOME and config folder, an empty
+//! config), the file is written with `:w`, and the text must be the
+//! engine's. Selections cannot be read from a terminal cheaply, so the
+//! cases end in an edit that shows where they were.
+//!
+//! Skipped with a message when `hx` or `script` is not on PATH
+//! (`nix-shell -p helix` gives Helix 25.07.1, the version these were
+//! checked against).
+
+mod common;
+
+use common::Run;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|p| p.join(name))
+            .find(|p| p.is_file())
+    })
+}
+
+/// Helix's notation as the bytes a terminal sends.
+fn bytes(keys: &str) -> Vec<Vec<u8>> {
+    weep_helix::parse_keys(keys)
+        .into_iter()
+        .map(|k| {
+            use weep_helix::KeyCode::*;
+            let mut out = Vec::new();
+            if k.alt {
+                out.push(0x1b);
+            }
+            match k.code {
+                Char(c) if k.ctrl => out.push(c as u8 & 0x1f),
+                Char(c) => out.extend(c.to_string().as_bytes()),
+                Esc => out.push(0x1b),
+                Enter => out.push(b'\r'),
+                Tab => out.push(b'\t'),
+                Backspace => out.push(0x7f),
+                Delete => out.extend(b"\x1b[3~"),
+                Up => out.extend(b"\x1b[A"),
+                Down => out.extend(b"\x1b[B"),
+                Right => out.extend(b"\x1b[C"),
+                Left => out.extend(b"\x1b[D"),
+                Home => out.extend(b"\x1b[H"),
+                End => out.extend(b"\x1b[F"),
+                PageUp => out.extend(b"\x1b[5~"),
+                PageDown => out.extend(b"\x1b[6~"),
+                _ => {}
+            }
+            out
+        })
+        .collect()
+}
+
+fn real(hx: &std::path::Path, n: usize, text: &str, keys: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("weep-helix-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    let file = dir.join("case.txt");
+    let config = dir.join("config.toml");
+    std::fs::write(&file, text).unwrap();
+    // Spaces, as the engine's default indent, and no popups over the text.
+    std::fs::write(&config, "[editor]\nauto-info = false\n").unwrap();
+    std::fs::write(dir.join("languages.toml"), "").unwrap();
+    let line = format!(
+        "stty rows 40 cols 120; {} -c {} {}",
+        hx.display(),
+        config.display(),
+        file.display()
+    );
+    let mut child = Command::new("script")
+        .args(["-qfec", &line, "/dev/null"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("TERM", "xterm-256color")
+        .env("HOME", dir.join("home"))
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_CACHE_HOME", dir.join("home"))
+        .env("XDG_DATA_HOME", dir.join("home"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut send = |b: &[u8], ms: u64| {
+        let _ = stdin.write_all(b);
+        let _ = stdin.flush();
+        std::thread::sleep(Duration::from_millis(ms));
+    };
+    std::thread::sleep(Duration::from_millis(1200));
+    for b in bytes(keys) {
+        // An Escape needs time to be told from an Alt chord's.
+        let slow = b.first() == Some(&0x1b);
+        send(&b, if slow { 200 } else { 60 });
+    }
+    send(b"\x1b", 300);
+    send(b":w!\r", 300);
+    send(b":q!\r", 300);
+    drop(send);
+    drop(stdin);
+    for _ in 0..30 {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let out = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+/// A text (its first char under the cursor) and the keys.
+const CASES: &[(&str, &str)] = &[
+    // Word motions select what they pass.
+    ("one two three\nfour five\n", "wd"),
+    ("one two three\nfour five\n", "wwd"),
+    ("one two three\nfour five\n", "2wd"),
+    ("one two three\nfour five\n", "ed"),
+    ("one two three\nfour five\n", "eed"),
+    ("one two three\nfour five\n", "wwbd"),
+    ("one two three\nfour five\n", "wwwwd"),
+    ("one.two three\n", "wd"),
+    ("one.two three\n", "Wd"),
+    ("one.two three\n", "Ed"),
+    ("one two.three four\n", "wwwBd"),
+    ("a  b\n\n  c d\n", "wwd"),
+    ("a  b\n\n  c d\n", "wwwd"),
+    // Select mode extends.
+    ("one two three\nfour five\n", "vwwd"),
+    ("one two three\nfour five\n", "ved"),
+    ("one two three\nfour five\n", "wwvbbd"),
+    ("one two three\nfour five\n", "vlld"),
+    ("one two three\nfour five\n", "llvhhd"),
+    ("one two three\nfour five\n", "vjd"),
+    // Chars and lines.
+    ("one two three\nfour five\n", "3ld"),
+    ("one two three\nfour five\n", "lllhd"),
+    ("abcdef\nabc\nxyz\n", "gljd"),
+    ("abcdef\nabc\nxyz\n", "gljjd"),
+    ("abc\nabcdef\n", "gljd"),
+    ("one\ntwo\nthree\n", "jkjd"),
+    ("one\ntwo\nthree\n", "glld"),
+    ("one\ntwo\nthree\n", "gllld"),
+    // Finds cross lines.
+    ("one two\nthree four\n", "fwd"),
+    ("one two\nthree four\n", "twd"),
+    ("one two\nthree four\n", "frd"),
+    ("one two\nthree four\n", "2fod"),
+    ("one two\nthree four\n", "geglFtd"),
+    ("one two\nthree four\n", "geglTtd"),
+    ("one two\nthree four\n", "to<A-.>d"),
+    ("one two\nthree four\n", "fo<A-.><A-.>d"),
+    // Goto.
+    ("one\ntwo\nthree\n", "ged"),
+    ("one\ntwo\nthree\n", "gegg d"),
+    ("one\ntwo\nthree\n", "2ggd"),
+    ("one\ntwo\nthree\n", "3Gd"),
+    ("one\ntwo\nthree\n", "Gd"),
+    ("  one two\n", "gld"),
+    ("  one two\n", "glghd"),
+    ("  one two\n", "gsd"),
+    ("  one two\n", "vgld"),
+    ("  one two\n", "4g|d"),
+    // Lines.
+    ("one\ntwo\nthree\n", "xd"),
+    ("one\ntwo\nthree\n", "xxd"),
+    ("one\ntwo\nthree\n", "2xd"),
+    ("one\ntwo\nthree\n", "jxxd"),
+    ("one\ntwo\nthree\n", "lXd"),
+    ("one\ntwo\nthree\n", "lvjXd"),
+    ("one\ntwo\nthree\n", "lvjj<A-x>d"),
+    ("one\ntwo\nthree\n", "%d"),
+    // Changes.
+    ("one two\n", "wcX<esc>"),
+    ("one\ntwo\n", "xcX<esc>"),
+    ("one\ntwo\n", "xyp"),
+    ("one\ntwo\n", "xyP"),
+    ("one\ntwo\n", "xyjp"),
+    ("one two\n", "wyp"),
+    ("one two\n", "wyP"),
+    ("one two\n", "wy3p"),
+    ("one two\n", "wywR"),
+    ("one two\n", "wdp"),
+    ("one two\n", "w<A-d>wyP"),
+    ("one two\n", "wrx"),
+    ("one two\n", "w~"),
+    ("one two\n", "w~`"),
+    ("one two\n", "w<A-`>"),
+    ("one two\n", "iX<esc>d"),
+    ("one two\n", "aX<esc>d"),
+    ("one two\n", "wiX<esc>d"),
+    ("one two\n", "waX<esc>d"),
+    ("one two\n", "wIX<esc>d"),
+    ("one two\n", "AX<esc>d"),
+    ("  one\ntwo\n", "IX<esc>d"),
+    ("  one\ntwo\n", "oX<esc>"),
+    ("  one\ntwo\n", "OX<esc>"),
+    ("one\ntwo\n", "2oX<esc>"),
+    ("one\ntwo\n", "oX<esc>u"),
+    ("one\ntwo\n", "xdu"),
+    ("one\ntwo\n", "xduU"),
+    ("one two\n", "wdwdu"),
+    ("one two\n", "iab<esc>u"),
+    ("one two\n", "wc<esc>p"),
+    ("one two\n", "\"ayw\"ap"),
+    ("one two\n", "wyw\"_dP"),
+    ("  one\n", ">"),
+    ("  one\ntwo\n", "x>"),
+    ("  one\n    two\nthree\n", "%<lt>"),
+    ("one\n  two\nthree\n", "J"),
+    ("one\n  two\nthree\n", "xxJ"),
+    ("one\n  two\nthree\n", "%J"),
+    ("one\n\nthree\n", "J"),
+    ("one\n  two\nthree\n", "<A-J>d"),
+    ("a 9 b\n", "wl<C-a>"),
+    ("a 9 b\n", "w<C-a>"),
+    ("a 9 b\n", "wl5<C-x>"),
+    // Selections.
+    ("one two one\n", "%sone<ret>cX<esc>"),
+    ("one two one\n", "%so<ret>d"),
+    ("one two one\n", "%s\\w+<ret>ms("),
+    ("one two one\n", "xS <ret>d"),
+    ("one two one\n", "xS <ret><A-,>d"),
+    (" one two\n", "xS <ret>iX<esc>"),
+    ("one\ntwo\nthree\n", "%<A-s>iX<esc>"),
+    ("one\ntwo\nthree\n", "%<A-s>aX<esc>"),
+    ("one\ntwo\nthree\n", "%<A-s>Ktw<ret>d"),
+    ("one\ntwo\nthree\n", "%<A-s><A-K>tw<ret>d"),
+    ("one\ntwo\nthree\n", "%<A-s><A-minus>d"),
+    ("one two three\n", "wvw;d"),
+    ("one two three\n", "wvw<A-;>;d"),
+    ("one two three\n", "wb<A-:>;d"),
+    ("abcd\nabc\nabcde\n", "lllCd"),
+    ("abcd\nab\nabcde\n", "lllCd"),
+    ("abcd\nabc\nabcde\n", "C,d"),
+    ("abcd\nabc\nabcde\n", "CC<A-,>d"),
+    ("abcd\nabc\nabcde\n", "ge<A-C>d"),
+    ("abcd\nabc\nabcde\n", "2Cd"),
+    ("ab cd\nab cd\n", "wCd"),
+    ("one two three\n", "%s\\w+<ret>)d"),
+    ("one two three\n", "%s\\w+<ret>(,d"),
+    ("one two three\n", "%s\\w+<ret><A-)>"),
+    ("one two three\n", "%s\\w+<ret><A-(>"),
+    ("  one  \n", "x_d"),
+    ("a b\nccc d\n", "%s\\w+<ret>&"),
+    ("one two\nthree\n", "%s\\w+<ret><A-_>d"),
+    // Match mode.
+    ("a (b c) d\n", "wmmd"),
+    ("a (b c) d\n", "wlmmd"),
+    ("a (b c) d\n", "wlmmmmd"),
+    ("a (b [c] d) e\n", "wwwmi(d"),
+    ("a (b [c] d) e\n", "wwwma(d"),
+    ("a (b [c] d) e\n", "wwwmi[d"),
+    ("a (b [c] d) e\n", "wwwlmimd"),
+    ("a (b [c] d) e\n", "wwwlmamd"),
+    ("a \"b c\" d\n", "wlmi\"d"),
+    ("a \"b c\" d\n", "wlma\"d"),
+    ("one two three\n", "wmiwd"),
+    ("one two three\n", "wmawd"),
+    ("one two three\n", "wlmiwd"),
+    ("a\nb\n\nc\nd\n", "mipd"),
+    ("a\nb\n\nc\nd\n", "mapd"),
+    ("one two\n", "wms("),
+    ("one two\n", "wms)"),
+    ("one two\n", "wms\"d"),
+    ("(one) two\n", "lmd("),
+    ("(one) two\n", "lmr([d"),
+    ("(a [b] c)\n", "wwlmdm"),
+    ("(a [b] c)\n", "wwl2md("),
+    // Search.
+    ("foo bar foo baz foo\n", "/foo<ret>d"),
+    ("foo bar foo baz foo\n", "/foo<ret>nd"),
+    ("foo bar foo baz foo\n", "/foo<ret>nnd"),
+    ("foo bar foo baz foo\n", "/foo<ret>Nd"),
+    ("foo bar foo baz foo\n", "?foo<ret>d"),
+    ("foo bar foo baz foo\n", "/ba.<ret>vnd"),
+    ("foo bar foo baz foo\n", "miw*nd"),
+    ("foo bar foo baz foo\n", "miw*vnnd"),
+    ("Foo foo FOO\n", "/foo<ret>d"),
+    ("Foo foo FOO\n", "/FOO<ret>d"),
+    // Paragraphs and blank lines.
+    ("a\nb\n\nc\nd\n\ne\n", "]pd"),
+    ("a\nb\n\nc\nd\n\ne\n", "]p]pd"),
+    ("a\nb\n\nc\nd\n\ne\n", "ge[pd"),
+    ("a\nb\n\nc\nd\n\ne\n", "ge[p[pd"),
+    ("a\nb\n", "]<space>"),
+    ("a\nb\n", "[<space>"),
+    ("a\nb\n", "]<space>d"),
+    // Macros and registers.
+    ("one two three four\n", "Qwd<esc>Qq"),
+    ("one two three four\n", "QiX<esc>wQ2q"),
+    ("one two\n", "iab<esc>w."),
+    // Insert mode's keys.
+    ("one two\n", "wwiab<C-w>X<esc>"),
+    ("one two\n", "A three<C-u>X<esc>"),
+    ("one two\n", "li<C-k>X<esc>"),
+    ("one two\n", "wi<C-d>X<esc>"),
+    ("one two\n", "wi<backspace>X<esc>"),
+    ("one two\n", "wi<ret>X<esc>"),
+    ("one two\n", "wiX<left>Y<right>Z<esc>"),
+    // More than one selection through the changes.
+    ("ab\ncd\nef\n", "CCiX<esc>"),
+    ("ab\ncd\nef\n", "CCaX<esc>"),
+    ("ab\ncd\nef\n", "CCAX<esc>"),
+    ("ab\ncd\nef\n", "CCIX<esc>"),
+    ("ab\ncd\nef\n", "CCoX<esc>"),
+    ("ab\ncd\nef\n", "CCOX<esc>"),
+    ("ab\ncd\nef\n", "CCcX<esc>"),
+    ("ab\ncd\nef\n", "CCxd"),
+    ("ab\ncd\nef\n", "CCrx"),
+    ("ab\ncd\nef\n", "Cyp"),
+    ("a b c\n", "%s\\w<ret>yp"),
+    ("a b c\n", "%s\\w<ret>yP"),
+    ("a b c\n", "%s\\w<ret>y,p"),
+    ("a b c\n", "wy%s\\w<ret>p"),
+    ("a b c\n", "%s\\w<ret>ygeR"),
+    ("a b c\n", "%s\\w<ret>d"),
+    ("a b c\n", "%s\\w<ret>dp"),
+    ("ab\ncd\n", "Cvld"),
+    // Undo takes an insert whole.
+    ("ab\n", "iX<esc>iY<esc>u"),
+    ("ab\n", "oX<ret>Y<esc>u"),
+    ("ab\n", "oX<ret>Y<esc>uU"),
+    ("ab\n", "cX<esc>u"),
+    // Select mode.
+    ("one two three\n", "vwvwd"),
+    ("one two\n", "vwyp"),
+    ("one\ntwo\nthree\n", "vjxd"),
+    ("one two three\n", "vfed"),
+    ("one two three\n", "vtwd"),
+    ("one\ntwo\nthree\n", "vged"),
+    ("one\ntwo\nthree\n", "gevggd"),
+    ("  one two\n", "glvghd"),
+    ("  one two\n", "glvgsd"),
+    ("one two\n", "v;d"),
+    ("one two\n", "wv<esc>ld"),
+    ("one\ntwo\n", "x;d"),
+    // Counts.
+    ("a\nb\nc\nd\n", "3J"),
+    ("  a\nb\n", "j2>"),
+    ("  a\nb\nc\n", "jxx2>"),
+    ("one two\n", "lr<ret>"),
+    ("a b\n", "wR"),
+    ("  a\n", "A<ret>b<esc>"),
+    ("one two three\n", "wi<A-d>X<esc>"),
+    // Search again.
+    ("foo foo\n", "/foo<ret>d"),
+    ("foo\n", "/foo<ret>d"),
+    ("one two\n", "/zzz<ret>d"),
+    ("one two\n", "/tw<esc>d"),
+    ("one two one\n", "%sone<esc>d"),
+    ("one\ntwo\n", "xdp"),
+    ("one\ntwo\n", "xdP"),
+    // The shell.
+    ("one two\n", "w|tr a-z A-Z<ret>"),
+    ("one two\n", "w!echo hi<ret>"),
+    ("one two\n", "w<A-!>echo hi<ret>"),
+    ("one\ntwo\n", "%<A-s>$grep -q w<ret>d"),
+    ("one\ntwo\n", "%<A-s>:pipe tr a-z A-Z<ret>"),
+    ("one two\n", "w<A-|>cat<ret>d"),
+    // The command line.
+    ("c\nb\na\n", "%<A-s>:sort<ret>"),
+    ("one\ntwo\nthree\n", ":3<ret>d"),
+    ("one\ntwo\nthree\n", ":goto 2<ret>d"),
+];
+
+#[test]
+fn the_engine_does_as_the_real_helix() {
+    let (Some(hx), Some(_)) = (on_path("hx"), on_path("script")) else {
+        eprintln!("skipped: `hx` and `script` are not both on PATH (nix-shell -p helix)");
+        return;
+    };
+    let only = std::env::var("WEEP_HX_CASE").ok();
+    let cases: Vec<(usize, &(&str, &str))> = CASES
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, k))| only.as_deref().is_none_or(|o| *k == o))
+        .collect();
+    let mut failed = Vec::new();
+    for chunk in cases.chunks(24) {
+        let results: Vec<(usize, String)> = std::thread::scope(|s| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|(n, (text, keys))| {
+                    let hx = &hx;
+                    s.spawn(move || (*n, real(hx, *n, text, keys)))
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for (n, theirs) in results {
+            let (text, keys) = CASES[n];
+            let mut run = Run::new(text);
+            // Helix reads a file's indent from its text: these have two spaces.
+            run.editor.buffer.set_indent(weep_text::Indent::spaces(2));
+            run.keys(keys);
+            run.keys("<esc>");
+            let mut ours = run.text();
+            // Helix writes a final line break where the text has none.
+            if !ours.is_empty() && !ours.ends_with('\n') {
+                ours.push('\n');
+            }
+            if ours != theirs {
+                failed.push(format!(
+                    "{text:?} {keys}\n     hx {theirs:?}\n   weep {ours:?}"
+                ));
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} of {} differ:\n{}",
+        failed.len(),
+        cases.len(),
+        failed.join("\n")
+    );
+}

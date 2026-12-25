@@ -6616,6 +6616,7 @@ impl Workspace {
             .text_color(theme.status_text)
             .relative()
             .children(vim.as_ref().and_then(|v| v.output(theme, m, None)))
+            .children(vim.as_ref().and_then(|v| v.hints(theme, m, None)))
             .child(
                 div()
                     .flex()
@@ -6776,6 +6777,7 @@ impl Workspace {
         div()
             .relative()
             .children(vim.as_ref().and_then(|v| v.output(theme, &m, Some(cell))))
+            .children(vim.as_ref().and_then(|v| v.hints(theme, &m, Some(cell))))
             .w(cells(cols))
             .h(px(cell.h))
             .flex()

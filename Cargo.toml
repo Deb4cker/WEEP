@@ -33,6 +33,7 @@ members = [
     "crates/weep-maven",
     "crates/weep-cmake",
     "crates/weep-vim",
+    "crates/weep-helix",
     "crates/weep-spell",
     "crates/weep-plugin",
     "crates/weep-pack-index",
@@ -91,6 +92,7 @@ weep-maven = { path = "crates/weep-maven" }
 weep-cmake = { path = "crates/weep-cmake" }
 weep-http = { path = "crates/weep-http" }
 weep-vim = { path = "crates/weep-vim" }
+weep-helix = { path = "crates/weep-helix" }
 weep-spell = { path = "crates/weep-spell" }
 weep-plugin = { path = "crates/weep-plugin" }
 weep-pack-index = { path = "crates/weep-pack-index" }

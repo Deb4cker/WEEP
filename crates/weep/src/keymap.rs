@@ -622,6 +622,9 @@ action_table! {
     // Vim mode's vimrc (`vim_rc.rs`), WEEP's own; no chord.
     "weep/vim/edit-rc" => EditVimRc, WORKSPACE;
     "weep/vim/reload-rc" => ReloadVimRc, WORKSPACE;
+    // Helix mode's config (`helix.rs`), WEEP's own; no chord.
+    "weep/helix/edit-config" => EditHelixConfig, WORKSPACE;
+    "weep/helix/reload-config" => ReloadHelixConfig, WORKSPACE;
     "jump-to-gallery-tool" => GalleryJumpToTool, WORKSPACE;
     "new-gallery-tool" => NewGalleryTool, WORKSPACE;
     // M12, the structure lane: Fleet's ids, no chord in Fleet's keymap.
@@ -1015,6 +1018,8 @@ pub fn action_title(id: &str) -> String {
         "weep/toggle-frame-rate" => Some("Toggle Frame Rate Counter"),
         "weep/vim/edit-rc" => Some("Edit Vim RC File"),
         "weep/vim/reload-rc" => Some("Reload Vim RC File"),
+        "weep/helix/edit-config" => Some("Edit Helix Config File"),
+        "weep/helix/reload-config" => Some("Reload Helix Config File"),
         "weep/run/apply-fix" => Some("Apply Suggested Fix"),
         // M12: WEEP's words (estimate, Fleet has no bookmarks), the tool's
         // row in the form "Jump to X Tool".
@@ -1741,7 +1746,8 @@ mod tests {
         // The bookmarks' leftovers: the chooser, the new list, and ten
         // digits' toggles and jumps.
         // The HTTP client's `weep/http/select-environment`.
-        assert_eq!(own.len(), 181);
+        // Helix mode's config file, edited and reloaded.
+        assert_eq!(own.len(), 183);
         assert!(is_editor_action("weep/switch-source-header"));
         for id in &own {
             assert!(action_for(id).is_some(), "{id}");

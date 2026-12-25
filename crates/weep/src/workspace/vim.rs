@@ -74,7 +74,8 @@ impl Workspace {
         let weak = cx.weak_entity();
         let handle = self.window;
         cx.intercept_keystrokes(move |event, window, cx| {
-            if window.window_handle() != handle || !app::enabled(cx) {
+            if window.window_handle() != handle || !(app::enabled(cx) || crate::helix::enabled(cx))
+            {
                 return;
             }
             let taken = weak
@@ -109,6 +110,9 @@ impl Workspace {
         let Some(editor) = self.vim_focused_editor(window, cx) else {
             return self.vim_panel_key(event, window, cx);
         };
+        if crate::helix::enabled(cx) {
+            return self.helix_keystroke(&editor, keystroke, cx);
+        }
         let (active, mode, popup) = {
             let e = editor.read(cx);
             (e.vim_active(cx), e.vim_mode(), e.vim_popup_open())
@@ -193,6 +197,51 @@ impl Workspace {
         }
         cx.notify();
         true
+    }
+
+    /// One key with Helix mode on and an editor focused
+    /// (`crate::helix::route`): whether the engine took it.
+    fn helix_keystroke(
+        &mut self,
+        editor: &Entity<EditorView>,
+        keystroke: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = crate::helix::key_of(keystroke);
+        let (active, mode, popup, takes) = {
+            let e = editor.read(cx);
+            (
+                e.vim_active(cx),
+                e.vim_mode(),
+                e.vim_popup_open(),
+                key.is_some_and(|k| e.helix_takes(k, cx)),
+            )
+        };
+        if !active {
+            return false;
+        }
+        let chords = crate::helix::ctrl_chords(cx);
+        if crate::helix::route(key, mode, popup, takes, &chords) != Route::Engine {
+            return false;
+        }
+        let Some(key) = key else {
+            return false;
+        };
+        let clipboard = editor
+            .read(cx)
+            .helix_wants_clipboard(key, cx)
+            .then(|| cx.read_from_clipboard())
+            .flatten()
+            .and_then(|item| item.text());
+        let root = self.root.clone();
+        let outcome = editor.update(cx, |e, cx| {
+            e.vim_set_root(root);
+            e.vim_feed(key, clipboard, cx)
+        });
+        cx.notify();
+        // A plain key is the engine's whatever it made of it: it never
+        // types into the text.
+        outcome.consumed || (key.plain().is_some() && !key.alt)
     }
 
     /// What an editor's engine asked of the workspace, done once the event
@@ -640,6 +689,7 @@ impl Workspace {
             status,
             message,
             output,
+            hints: editor.vim_key_hints(cx),
         })
     }
 }
@@ -669,6 +719,8 @@ pub(super) struct VimBar {
     pub status: app::Status,
     pub message: Option<(String, bool)>,
     pub output: Option<Vec<String>>,
+    /// Helix mode's popup of the keys that may follow the pending ones.
+    pub hints: Option<weep_helix::Info>,
 }
 
 impl VimBar {
@@ -848,6 +900,54 @@ impl VimBar {
         out
     }
 
+    /// Helix mode's key hints over the status bar's right end while keys
+    /// are pending: the menu's title, then a row per key that may follow
+    /// with what it does, in the box a long message has.
+    pub fn hints(
+        &self,
+        theme: &Theme,
+        m: &Metrics,
+        tui: Option<crate::skin::Cell>,
+    ) -> Option<AnyElement> {
+        let info = self.hints.clone()?;
+        let (size, pad) = match tui {
+            Some(cell) => (cell.font_size, cell.w),
+            None => (m.vim_pill_font, m.popup_pad),
+        };
+        let lines = hint_lines(&info);
+        Some(
+            div()
+                .absolute()
+                .right(px(m.island_margin))
+                .bottom(px(m.status_bar_height))
+                .max_h(px(size * 2. * 40.))
+                .overflow_hidden()
+                .p(px(pad))
+                .when(tui.is_none(), |d| d.rounded(px(m.popup_radius)))
+                .border_1()
+                .border_color(theme.popup_border)
+                .bg(theme.popup_bg)
+                .text_color(theme.popup_text)
+                .font_family(theme.mono_font.clone())
+                .text_size(px(size))
+                .when_some(tui, |d, cell| d.line_height(px(cell.h)))
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .font_weight(FontWeight::BOLD)
+                        .child(info.title),
+                )
+                .children(lines.into_iter().map(|(key, text)| {
+                    div()
+                        .flex()
+                        .whitespace_nowrap()
+                        .child(div().text_color(theme.link).child(key))
+                        .child(text)
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// A message of several lines over the status bar's left end, until
     /// the next key.
     pub fn output(
@@ -884,6 +984,21 @@ impl VimBar {
                 .into_any_element(),
         )
     }
+}
+
+/// The key hints' rows as drawn: each key padded to the widest (the font
+/// is the editor's, of one width), two spaces, then what it does.
+fn hint_lines(info: &weep_helix::Info) -> Vec<(String, String)> {
+    let width = info
+        .rows
+        .iter()
+        .map(|(key, _)| key.chars().count())
+        .max()
+        .unwrap_or(0);
+    info.rows
+        .iter()
+        .map(|(key, text)| (format!("{key:<width$}  "), text.clone()))
+        .collect()
 }
 
 #[cfg(test)]

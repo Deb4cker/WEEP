@@ -7805,6 +7805,7 @@ dependencies = [
  "weep-git",
  "weep-gomod",
  "weep-gradle",
+ "weep-helix",
  "weep-history",
  "weep-http",
  "weep-keymap",
@@ -7974,6 +7975,16 @@ dependencies = [
  "weep-crates",
  "weep-maven",
  "weep-run",
+]
+
+[[package]]
+name = "weep-helix"
+version = "0.8.0"
+dependencies = [
+ "regex",
+ "toml 1.1.8+spec-1.1.0",
+ "weep-text",
+ "weep-vim",
 ]
 
 [[package]]
