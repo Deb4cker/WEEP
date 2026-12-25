@@ -12,8 +12,9 @@
 //!   reads.
 //! - The user's own `weep.http.*` keys on each start.
 //! - `run/run-in-context` with the caret anywhere in a request.
-//! - The request files' unsaved text written before a start, or nothing
-//!   started; a rerun's request looked for in its file as it is now.
+//! - The unsaved text of the request files, and of the environment files
+//!   their requests read, written before a start, or nothing started; a
+//!   rerun's request looked for in its file as it is now.
 //! - The response as a document: the run tab's "Open response" row
 //!   (`pack::run_offer`) writes the run's responses, in the request
 //!   files' own form (`weep_http::show::response_document`), to a file in
@@ -30,6 +31,10 @@
 //!   a name nothing gives a value as a warning. The environment files are
 //!   read for names off the main thread; no value is kept, shown or
 //!   logged.
+//! - While a request file is open and an environment chosen, a `stat` of
+//!   its environment files on the workspace's disk poll, off the main
+//!   thread: one another program changed has the names looked at again, and
+//!   whether the chosen environment is there (the status bar's item).
 //!
 //! Rule 4: nothing here shows or runs until a request file is open or in
 //! the workspace, and nothing is sent until the user starts a request.
@@ -41,6 +46,7 @@ use crate::document::{DocumentEvent, Problem, Severity};
 use crate::editor::smart::Candidate;
 use crate::selector_popup::{Choice, Entry};
 use gpui::{Subscription, WeakEntity};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use weep_http::edit::{self, ItemKind};
@@ -49,6 +55,7 @@ use weep_lsp::lsp_types::{
     self as lsp, CompletionItem, CompletionItemKind, CompletionItemLabelDetails,
 };
 use weep_run::RunConfig;
+use weep_search::followed::FileStamp;
 
 /// The chars after which a request file's view asks for completion by
 /// itself (beside a word typed): a variable's opening brace and a
@@ -261,7 +268,46 @@ pub(super) struct State {
     environment: Option<String>,
     /// The request files' documents watched for names nothing gives, and
     /// the environment files' for their saves.
-    docs: Vec<(WeakEntity<Document>, Subscription)>,
+    docs: Vec<Watched>,
+    /// A look at the environment files' stamps is under way.
+    looking: bool,
+}
+
+/// A document watched, and for a request file what its last look read.
+struct Watched {
+    doc: WeakEntity<Document>,
+    _events: Subscription,
+    seen: Seen,
+}
+
+/// What a look at a request file read of its environment files.
+#[derive(Clone, Default)]
+struct Seen {
+    /// The files as they were, by the places they may lie at; none while no
+    /// environment is chosen, when nothing depends on them.
+    stamps: Stamps,
+    /// The chosen environment, when no file has it.
+    missing: Option<String>,
+}
+
+type Stamps = HashMap<PathBuf, Option<FileStamp>>;
+
+/// The environment files of the request file at `path` as they are now.
+fn stamps(path: &Path, root: &Path) -> Stamps {
+    weep_http::env::places(path, root)
+        .into_iter()
+        .map(|place| {
+            let stamp = FileStamp::read(&place);
+            (place, stamp)
+        })
+        .collect()
+}
+
+/// Whether a file is another now, came or went.
+fn changed(stamps: &Stamps) -> bool {
+    stamps
+        .iter()
+        .any(|(path, stamp)| FileStamp::read(path) != *stamp)
 }
 
 impl State {
@@ -269,6 +315,7 @@ impl State {
         State {
             environment: Layout::load_http_environment(root),
             docs: Vec::new(),
+            looking: false,
         }
     }
 }
@@ -291,9 +338,14 @@ fn environment_entries(names: &[String]) -> Vec<Entry> {
     entries
 }
 
-/// The status item's text and tooltip.
-fn status_words(chosen: Option<&str>) -> (String, String) {
+/// The status item's text and tooltip; `missing`: no file has the chosen
+/// environment.
+fn status_words(chosen: Option<&str>, missing: bool) -> (String, String) {
     match chosen {
+        Some(name) if missing => (
+            name.to_string(),
+            format!("No environment file of this request file has the environment \"{name}\". Click to choose another"),
+        ),
         Some(name) => (
             name.to_string(),
             format!("Requests run with the environment \"{name}\". Click to choose another"),
@@ -305,13 +357,21 @@ fn status_words(chosen: Option<&str>) -> (String, String) {
     }
 }
 
-/// The request files `steps` send from, their dependencies' among them.
+/// The request files `steps` send from, their dependencies' among them, and
+/// where the environment files a step reads its values from may lie.
 fn request_files(steps: &[crate::run_tool::RunStep]) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = steps
         .iter()
         .filter(|step| weep_run::http::is_row(&step.kind))
         .filter_map(|step| weep_http::Call::parse(&step.command.args))
-        .map(|call| call.file)
+        .flat_map(|call| {
+            let mut files = match call.environment {
+                Some(_) => weep_http::env::places(&call.file, &call.root),
+                None => Vec::new(),
+            };
+            files.push(call.file);
+            files
+        })
         .collect();
     files.sort();
     files.dedup();
@@ -339,11 +399,19 @@ impl Workspace {
     /// The status bar's item, while a request file is the active editor.
     pub(in crate::workspace) fn http_status(&self, cx: &App) -> Option<ConsoleStatus> {
         self.http_file(cx)?;
-        let (text, tooltip) = status_words(self.http.environment.as_deref());
+        let document = self.active_editor()?.read(cx).document.entity_id();
+        let chosen = self.http.environment.as_deref();
+        // Of the last look; one for another choice says nothing.
+        let watched = self.http.docs.iter();
+        let missing = chosen.is_some()
+            && watched
+                .filter(|w| w.doc.entity_id() == document)
+                .any(|w| w.seen.missing.as_deref() == chosen);
+        let (text, tooltip) = status_words(chosen, missing);
         Some(ConsoleStatus {
             text: text.into(),
             tooltip: tooltip.into(),
-            bad: false,
+            bad: missing,
         })
     }
 
@@ -436,7 +504,8 @@ impl Workspace {
     }
 
     /// Before the steps of a start run: the unsaved text of every request
-    /// file they send from is written, since the launcher reads the file.
+    /// file they send from, and of the environment files their values come
+    /// from, is written, since the launcher reads the files.
     /// Where it could not be written nothing starts: what is on the disk
     /// is not the request the user sees.
     pub(super) fn http_save_request_files(
@@ -801,8 +870,12 @@ impl Workspace {
                 _ => {}
             },
         );
-        self.http.docs.retain(|(d, _)| d.upgrade().is_some());
-        self.http.docs.push((doc.downgrade(), events));
+        self.http.docs.retain(|w| w.doc.upgrade().is_some());
+        self.http.docs.push(Watched {
+            doc: doc.downgrade(),
+            _events: events,
+            seen: Seen::default(),
+        });
         if !environment_file {
             self.http_inspect(doc, Duration::ZERO, cx);
         }
@@ -815,7 +888,7 @@ impl Workspace {
             .http
             .docs
             .iter()
-            .filter_map(|(d, _)| d.upgrade())
+            .filter_map(|w| w.doc.upgrade())
             .collect();
         for doc in docs {
             let request_file = doc
@@ -827,6 +900,45 @@ impl Workspace {
                 self.http_inspect(&doc, Duration::ZERO, cx);
             }
         }
+    }
+
+    /// On the disk poll: whether another program changed an environment file
+    /// an open request file was last looked at with (WEEP's own save has it
+    /// looked at already, and is seen here no second time). Nothing is asked
+    /// of the disk while no request file is open or no environment chosen.
+    pub(super) fn http_watch_environments(&mut self, cx: &mut Context<Self>) {
+        if self.http.looking || self.http.environment.is_none() {
+            return;
+        }
+        let watched: Vec<(WeakEntity<Document>, Stamps)> = self
+            .http
+            .docs
+            .iter()
+            .filter(|w| !w.seen.stamps.is_empty() && w.doc.upgrade().is_some())
+            .map(|w| (w.doc.clone(), w.seen.stamps.clone()))
+            .collect();
+        if watched.is_empty() {
+            return;
+        }
+        self.http.looking = true;
+        cx.spawn(async move |this, cx| {
+            let stale = cx
+                .background_spawn(async move {
+                    watched
+                        .into_iter()
+                        .filter(|(_, stamps)| changed(stamps))
+                        .map(|(doc, _)| doc)
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.http.looking = false;
+                for doc in stale.iter().filter_map(WeakEntity::upgrade) {
+                    this.http_inspect(&doc, Duration::ZERO, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Looks at a request file after `delay`, unless it was edited
@@ -853,19 +965,45 @@ impl Workspace {
             }) else {
                 return;
             };
-            let found = cx
+            let asked = chosen.clone();
+            let (found, seen) = cx
                 .background_spawn(async move {
+                    // Before the files are read: a change meanwhile is seen
+                    // by the next poll.
+                    let stamps = match chosen {
+                        Some(_) => stamps(&path, &root),
+                        None => Stamps::new(),
+                    };
                     let environments = chosen
                         .as_deref()
                         .map(|_| weep_http::env::read(&path, &root));
+                    let missing = chosen.clone().filter(|name| {
+                        environments
+                            .as_ref()
+                            .is_some_and(|all| all.get(name).is_none())
+                    });
                     let variables = chosen.as_deref().map(|name| {
                         let found = environments.as_ref().and_then(|all| all.get(name));
                         (name, found.cloned().unwrap_or_default())
                     });
-                    edit::unresolved(&text, variables.as_ref().map(|(name, v)| (*name, v)))
+                    let found =
+                        edit::unresolved(&text, variables.as_ref().map(|(name, v)| (*name, v)));
+                    (found, Seen { stamps, missing })
                 })
                 .await;
-            let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |this, cx| {
+                // Another environment was chosen meanwhile: its own look
+                // follows.
+                if this.http.environment != asked {
+                    return;
+                }
+                let id = doc.entity_id();
+                if let Some(w) = this.http.docs.iter_mut().find(|w| w.doc.entity_id() == id) {
+                    if w.seen.missing != seen.missing {
+                        cx.notify();
+                    }
+                    w.seen = seen;
+                }
                 doc.update(cx, |d, cx| {
                     if d.buffer.version() == version {
                         let problems = found
@@ -969,10 +1107,40 @@ mod tests {
 
     #[test]
     fn the_status_item_names_the_environment() {
-        assert_eq!(status_words(None).0, "No Environment");
-        let (text, tooltip) = status_words(Some("dev"));
+        assert_eq!(status_words(None, false).0, "No Environment");
+        let (text, tooltip) = status_words(Some("dev"), false);
         assert_eq!(text, "dev");
-        assert!(tooltip.contains("\"dev\""));
+        assert!(tooltip.starts_with("Requests run with the environment \"dev\""));
+        let (text, tooltip) = status_words(Some("dev"), true);
+        assert_eq!(text, "dev");
+        assert!(tooltip.starts_with("No environment file") && tooltip.contains("\"dev\""));
+    }
+
+    #[test]
+    fn an_environment_file_another_program_writes_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("api");
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("r.http");
+        let look = || stamps(&file, dir.path());
+        let seen = look();
+        assert_eq!(seen.len(), 4);
+        assert!(!changed(&seen));
+        // One that comes, in a folder above; another content; one that goes.
+        let public = dir.path().join(weep_http::env::PUBLIC);
+        std::fs::write(&public, "{}").unwrap();
+        assert!(changed(&seen));
+        let seen = look();
+        assert!(!changed(&seen));
+        std::fs::write(&public, r#"{"dev": {}}"#).unwrap();
+        assert!(changed(&seen));
+        let seen = look();
+        std::fs::remove_file(&public).unwrap();
+        assert!(changed(&seen));
+        // Another file of the folder is not looked at.
+        let seen = look();
+        std::fs::write(folder.join("package.json"), "{}").unwrap();
+        assert!(!changed(&seen));
     }
 
     #[test]
@@ -1076,5 +1244,20 @@ mod tests {
             [root.join("a.http"), root.join("b.http")]
         );
         assert!(request_files(&[]).is_empty());
+        // With an environment, the files its values may be in are written
+        // too, those of the folders up to the root.
+        let chosen = step(serde_json::json!({
+            "type": "weep.http", "name": "c", "file": "api/c.http", "environmentName": "dev",
+        }));
+        assert_eq!(
+            request_files(&[chosen]),
+            [
+                root.join("api/c.http"),
+                root.join("api/http-client.env.json"),
+                root.join("api/http-client.private.env.json"),
+                root.join("http-client.env.json"),
+                root.join("http-client.private.env.json"),
+            ]
+        );
     }
 }

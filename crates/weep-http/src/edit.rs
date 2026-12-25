@@ -37,7 +37,8 @@ pub struct Item {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Completion {
-    /// The chars typed so far of what is completed.
+    /// The chars typed so far of what is completed; of a `{{name}}` the
+    /// rest too, with its closing braces.
     pub replace: Range<usize>,
     pub items: Vec<Item>,
 }
@@ -180,11 +181,14 @@ pub fn complete(text: &str, caret: usize, environment: Option<&Variables>) -> Co
         let typed = &before[open + 2..];
         if !typed.contains("}}") && !typed.contains('{') {
             let name = typed.trim_start();
-            let close = if after.trim_start().starts_with("}}") {
-                ""
-            } else {
-                "}}"
-            };
+            // What is replaced after the caret: up to the braces' end where
+            // they are closed (the rest of a name, blanks), so that the
+            // caret ends up after them.
+            let rest = after.split_once("}}").map(|(rest, _)| rest);
+            let rest = rest.filter(|r| !r.contains('{') && r.split_whitespace().count() <= 1);
+            let blanks = rest.map_or("", |r| &r[r.trim_end().len()..]);
+            let close = format!("{blanks}}}}}");
+            let end = caret + rest.map_or(0, |r| count(r) + 2);
             let item = |label: &str, kind, detail| Item {
                 label: label.to_string(),
                 kind,
@@ -207,7 +211,7 @@ pub fn complete(text: &str, caret: usize, environment: Option<&Variables>) -> Co
                 items.push(item(label, ItemKind::Dynamic, "dynamic"));
             }
             return Completion {
-                replace: caret - count(name)..caret,
+                replace: caret - count(name)..end,
                 items,
             };
         }
@@ -474,9 +478,26 @@ mod tests {
         assert_eq!(done.items[3].kind, ItemKind::InPlace);
         // No value is anywhere in what is offered.
         assert!(!format!("{done:?}").contains("s3cret"));
-        // Before closing braces: the name alone. In a header and a body.
+        // Before closing braces these are taken in, so the caret goes after
+        // them; the blanks before them stay, the rest of a name goes.
+        let taken = |marked: &str| {
+            let (text, caret) = at(marked);
+            let done = complete(&text, caret, Some(&env));
+            let chars: Vec<char> = text.chars().collect();
+            let part = |r: Range<usize>| chars[r].iter().collect::<String>();
+            let (from, to) = (done.replace.start, done.replace.end);
+            let insert = &done.items[0].insert;
+            format!("{}{insert}|{}", part(0..from), part(to..chars.len()))
+        };
+        assert_eq!(taken("GET {{|}}/x\n"), "GET {{base}}|/x\n");
+        assert_eq!(taken("GET {{ b| }} {{x}}\n"), "GET {{ base }}| {{x}}\n");
+        assert_eq!(taken("GET {{b|ar}}/x\n"), "GET {{base}}|/x\n");
+        // Not another name's braces.
+        assert_eq!(taken("GET {{b| {{x}}\n"), "GET {{base}}| {{x}}\n");
+        assert_eq!(taken("GET {{b|/a b}}\n"), "GET {{base}}|/a b}}\n");
+        // In a header and a body.
         let (text, caret) = at("GET http://h\nX-A: {{|}}\n");
-        assert_eq!(complete(&text, caret, Some(&env)).items[0].insert, "base");
+        assert_eq!(complete(&text, caret, Some(&env)).items[0].insert, "base}}");
         let (text, caret) = at("POST http://h\n\n{\"a\": \"{{to|\"}\n");
         let done = complete(&text, caret, None);
         assert_eq!(done.replace, caret - 2..caret);
