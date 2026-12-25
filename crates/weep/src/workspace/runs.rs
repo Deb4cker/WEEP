@@ -99,6 +99,14 @@ fn stop_and_rerun_question(name: &str) -> (String, String) {
     )
 }
 
+/// The title a start that cannot be made is said under.
+fn cannot(then: Option<Then>) -> &'static str {
+    match then {
+        Some(Then::Debug) => "Cannot debug",
+        _ => "Cannot run",
+    }
+}
+
 /// What `run/rerun` and `run/stop` act on (M9: the Tests tool has a run of
 /// its own beside the run tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,9 +303,6 @@ impl Workspace {
     pub(super) fn launch_config(&mut self, config: &RunConfig, cx: &mut Context<Self>) -> bool {
         // A toolchain gone from the disk is found again first.
         self.toolchains_before_start(cx);
-        // The HTTP client: the request file's unsaved text is written
-        // first, since the launcher reads the file.
-        self.http_before_start(config, cx);
         // M9: a test configuration the Tests tool runs itself (the tests
         // lane), after its dependencies (in a run tab, through the chain's
         // gate) when it has any.
@@ -374,6 +379,34 @@ impl Workspace {
             .collect()
     }
 
+    /// What every start and every rerun of `config` goes through before
+    /// anything runs: its toolchain found again, its refusal to be
+    /// debugged, its chain ordered from run.json as it is now, every
+    /// command resolved with the settings and the choices as they are now,
+    /// and the request files the chain sends from written. The chain (less
+    /// `config` where `then` starts it) and its steps.
+    fn prepare_run(
+        &mut self,
+        config: &RunConfig,
+        then: Option<Then>,
+        cx: &mut Context<Self>,
+    ) -> Result<(Vec<RunConfig>, Vec<RunStep>), String> {
+        self.toolchains_before_start(cx);
+        if then == Some(Then::Debug) {
+            if let Some(refusal) = self.debug_refusal(config, cx) {
+                return Err(refusal);
+            }
+        }
+        let mut chain = self.plan_chain(config, cx)?;
+        if then.is_some() {
+            chain.pop();
+        }
+        let steps = self.chain_steps(&chain, cx)?;
+        // The HTTP client: the launcher reads the files.
+        self.http_save_request_files(&steps, cx)?;
+        Ok((chain, steps))
+    }
+
     /// Starts `config` after its dependencies; debugs it or runs its
     /// tests after them when `then` says (its own refusals checked first).
     /// Whether it started.
@@ -383,32 +416,18 @@ impl Workspace {
         then: Option<Then>,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.toolchains_before_start(cx);
         let debug = then == Some(Then::Debug);
-        let title = if debug { "Cannot debug" } else { "Cannot run" };
-        let refusal = if debug {
-            self.debug_refusal(config, cx)
-        } else {
-            None
-        };
-        let planned = match refusal {
-            Some(e) => Err(e),
-            None => self.plan_chain(config, cx).and_then(|mut chain| {
-                if then.is_some() {
-                    chain.pop();
-                }
-                let steps = self.chain_steps(&chain, cx)?;
-                Ok((chain, steps))
-            }),
-        };
-        let (chain, steps) = match planned {
-            Ok(planned) => planned,
+        let (chain, steps) = match self.prepare_run(config, then, cx) {
+            Ok(prepared) => prepared,
             Err(e) => {
-                self.notify_error(title, e, cx);
+                self.notify_error(cannot(then), e, cx);
                 return false;
             }
         };
-        let replan = (!config.depends_on.is_empty()).then(|| (config.clone(), then));
+        // A request is prepared again too: its file, the chosen
+        // environment and the settings may be others by then.
+        let again = !config.depends_on.is_empty() || weep_run::http::is_row(&config.kind);
+        let replan = again.then(|| (config.clone(), then));
         let then = then.map(|t| (config.clone(), t));
         let parallel: Vec<(&str, bool)> = chain
             .iter()
@@ -499,8 +518,9 @@ impl Workspace {
         }
     }
 
-    /// Rerun on a tab a `dependsOn` start made: the row ordered again from
-    /// run.json, in the same tab.
+    /// Rerun on a tab a `dependsOn` start or a request made: the row
+    /// prepared again as a start is ([`Workspace::prepare_run`]), in the
+    /// same tab.
     fn rerun_chain(
         &mut self,
         id: usize,
@@ -508,25 +528,16 @@ impl Workspace {
         then: Option<Then>,
         cx: &mut Context<Self>,
     ) {
-        let planned = self.plan_chain(&config, cx).and_then(|mut chain| {
-            if then.is_some() {
-                chain.pop();
-            }
-            self.chain_steps(&chain, cx)
+        let prepared = self.http_row_now(&config, cx).and_then(|config| {
+            let (_, steps) = self.prepare_run(&config, then, cx)?;
+            Ok((self.http_started(config, cx), steps))
         });
-        match planned {
-            Ok(steps) => {
+        match prepared {
+            Ok((config, steps)) => {
                 let after = then.map(|t| (config.clone(), t));
                 self.put_steps(id, steps, Some((config, then)), after, cx);
             }
-            Err(e) => {
-                let title = if then == Some(Then::Debug) {
-                    "Cannot debug"
-                } else {
-                    "Cannot run"
-                };
-                self.notify_error(title, e, cx);
-            }
+            Err(e) => self.notify_error(cannot(then), e, cx),
         }
     }
 
