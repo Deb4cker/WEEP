@@ -1937,8 +1937,8 @@ speaks JDWP's handshake to it and lets it run: one test passes, exit 0. `weep-ls
 live JVM tests pass with the spaced cache. Plain functions: the quoting, the ports, Maven's
 switch per row, `stop_ends`, the title, the Kotlin line (the message recorded from the live
 server), the link's form. `tools/windows/cross.sh check --workspace --all-targets` passes once the C compiler is given
-MinGW's pthreads headers (`CFLAGS_x86_64_pc_windows_gnu=-I<pthreads>/include`); as the script
-stands, `aws-lc-sys` does not build on this machine (`sched.h` not found), this pass apart.
+MinGW's pthreads headers (`CFLAGS_x86_64_pc_windows_gnu=-I<pthreads>/include`); the
+script sets that itself since (`docs/platform-checks.md`).
 
 **Seen** (headless, the debug build; fleet unless said):
 
