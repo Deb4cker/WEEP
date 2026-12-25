@@ -1135,3 +1135,28 @@ macOS (the marks, the questions and the undo were seen there when it was built):
 2. Item 8 above: a terminal among the editor's tabs.
 3. `cmd+q` from the Dock with a program running: it cannot be refused
    (`workspace/closing.rs`); note what is lost.
+
+## The HTTP client
+
+Built and looked at on Linux (2026-12-24, `docs/http.md`); nothing of it was run on macOS or
+Windows. A server of one's own is enough: `python3 -m http.server 8000 --bind 127.0.0.1`, and a
+file `a.http` with `GET http://127.0.0.1:8000/`.
+
+Both:
+
+1. `cargo test -p weep-http` with `openssl` on `PATH`. `tests/tls.rs` says "skipped" without it;
+   macOS's own is LibreSSL (the arguments name the curve and SHA-256 for it, untried). On
+   Windows the cancel test in `tests/server.rs` says "skipped: a full listen queue does not hold
+   a connect here" where the system refuses such a connect.
+2. The run icon on the request's line, its run (**no console window** on Windows: the launcher
+   is WEEP's own GUI program and its output goes to the run tab), Stop on a server that does
+   not answer: the tab ends at once and the launcher's process is gone.
+3. "Open response" under the output: a read-only tab with the headers folded. Its file is under
+   WEEP's cache (`~/Library/Caches/weep` on macOS, `%LOCALAPPDATA%` on Windows),
+   `http-responses/`, and gone when the tab closes. On Windows a file another program holds
+   open cannot be deleted: note whether one is ever left.
+4. An HTTPS request to a server with a company's or mkcert's certificate, `weep.http.caFile`
+   naming the authority's PEM file: answered. With the key set the roots are the file's and the
+   **system store's** (macOS's keychain, Windows' certificate store): a request to a public
+   host must still be answered.
+5. A request file outside the workspace opened from the command line: its run icon, its run.
