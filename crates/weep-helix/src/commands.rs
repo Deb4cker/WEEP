@@ -117,7 +117,6 @@ commands! {
     workspace_symbol_picker, "Open workspace symbol picker";
     diagnostics_picker, "Open diagnostic picker";
     workspace_diagnostics_picker, "Open workspace diagnostic picker";
-    last_picker, "Open last picker";
     insert_at_line_start, "Insert at start of line";
     insert_at_line_end, "Insert at end of line";
     open_below, "Open new line below selection";
@@ -272,6 +271,36 @@ commands! {
     repeat_last_insert, "Repeat last insert";
     copy_selection_on_next_line, "Copy selection on next line";
     copy_selection_on_prev_line, "Copy selection on previous line";
+    goto_word, "Jump to a two-character label";
+    extend_to_word, "Extend to a two-character label";
+    goto_last_modified_file, "Goto last modified file";
+    select_all_siblings, "Select all siblings of the current node";
+    select_all_children, "Select all children of the current node";
+    goto_next_change, "Goto next change";
+    goto_prev_change, "Goto previous change";
+    goto_first_change, "Goto first change";
+    goto_last_change, "Goto last change";
+    goto_next_test, "Goto next test";
+    goto_prev_test, "Goto previous test";
+    goto_next_entry, "Goto next pairing";
+    goto_prev_entry, "Goto previous pairing";
+    goto_next_xml_element, "Goto next (X)HTML element";
+    goto_prev_xml_element, "Goto previous (X)HTML element";
+    swap_view_left, "Swap with left split";
+    swap_view_right, "Swap with right split";
+    swap_view_up, "Swap with split above";
+    swap_view_down, "Swap with split below";
+    goto_file_hsplit, "Goto files in selections (hsplit)";
+    goto_file_vsplit, "Goto files in selections (vsplit)";
+    hsplit_new, "Horizontal bottom split scratch buffer";
+    vsplit_new, "Vertical right split scratch buffer";
+    file_explorer_in_current_buffer_directory, "Open file explorer at current buffer's directory";
+    dap_switch_thread, "Switch current thread";
+    dap_switch_stack_frame, "Switch stack frame";
+    dap_enable_exceptions, "Enable exception breakpoints";
+    dap_disable_exceptions, "Disable exception breakpoints";
+    dap_edit_condition, "Edit breakpoint condition on current line";
+    dap_edit_log, "Edit breakpoint log message on current line";
 }
 
 /// What `mi` and `ma` take: the popup's rows.
@@ -284,6 +313,10 @@ pub(crate) fn object_info(around: bool) -> Info {
         ("f", "Function (tree-sitter)"),
         ("a", "Argument/parameter"),
         ("c", "Comment (tree-sitter)"),
+        ("T", "Test (tree-sitter)"),
+        ("e", "Data structure entry (tree-sitter)"),
+        ("x", "(X)HTML element (tree-sitter)"),
+        ("g", "Change"),
         ("m", "Closest surrounding pair"),
         (" ", "... or any character acting as a pair"),
     ];
@@ -511,11 +544,54 @@ impl Exec<'_> {
         let n = self.count() as isize;
         self.vertical(n, false);
     }
+    /// `j` and `k`: by the rows a wrapped line is drawn in where the app
+    /// says how they lie ([`crate::Context::visual`]), else by text lines.
+    fn visual(&mut self, rows: isize, extend: bool) {
+        let Some(visual) = self.ctx.visual else {
+            return self.vertical(rows, extend);
+        };
+        if visual(self.buf, 0, 0, None).is_none() {
+            return self.vertical(rows, extend);
+        }
+        self.map_sel(|b, r| {
+            let Some((pos, column)) = visual(b, r.cursor(), rows, r.goal) else {
+                return r;
+            };
+            let mut out = r.put_cursor(b, pos.min(b.len_chars()), extend);
+            out.goal = Some(column);
+            out
+        });
+    }
+    /// Insert mode's Up and Down by the same rows.
+    fn insert_visual(&mut self, rows: isize) {
+        let laid_out = self
+            .ctx
+            .visual
+            .filter(|v| v(self.buf, 0, 0, None).is_some());
+        self.insert_move(|c, b| match laid_out {
+            Some(visual) => {
+                c.move_each(b, false, |b, s, goal| match visual(b, s.head, rows, goal) {
+                    Some((to, goal)) => (to, Some(goal)),
+                    None => (s.head, goal),
+                })
+            }
+            None if rows < 0 => c.move_up(b, false),
+            None => c.move_down(b, false),
+        });
+    }
     fn move_visual_line_up(&mut self) {
-        self.move_line_up();
+        if self.view.mode == Mode::Insert {
+            return self.insert_visual(-1);
+        }
+        let n = self.count() as isize;
+        self.visual(-n, false);
     }
     fn move_visual_line_down(&mut self) {
-        self.move_line_down();
+        if self.view.mode == Mode::Insert {
+            return self.insert_visual(1);
+        }
+        let n = self.count() as isize;
+        self.visual(n, false);
     }
     fn extend_char_left(&mut self) {
         self.horizontal(false, true);
@@ -532,10 +608,12 @@ impl Exec<'_> {
         self.vertical(n, true);
     }
     fn extend_visual_line_up(&mut self) {
-        self.extend_line_up();
+        let n = self.count() as isize;
+        self.visual(-n, true);
     }
     fn extend_visual_line_down(&mut self) {
-        self.extend_line_down();
+        let n = self.count() as isize;
+        self.visual(n, true);
     }
 
     fn word(&mut self, target: Word, long: bool, extend: bool) {
@@ -695,6 +773,7 @@ impl Exec<'_> {
                 self.textobject(around, c);
                 self.view.last_motion = Some(Motion::Object { around, name: c });
             }
+            Wait::Jump { first, extend } => self.jump_key(first, extend, c),
         }
     }
 
@@ -952,7 +1031,10 @@ impl Exec<'_> {
             let found = if forward {
                 objects.iter().filter(|o| o.start > c).nth(n - 1)
             } else {
-                objects.iter().rev().filter(|o| o.end <= c).nth(n - 1)
+                // Those that end before the cursor, the nearest end first.
+                let mut before: Vec<&Span<usize>> = objects.iter().filter(|o| o.end < c).collect();
+                before.sort_by_key(|o| (std::cmp::Reverse(o.end), o.start));
+                before.into_iter().nth(n - 1)
             };
             match found {
                 Some(o) if e => {
@@ -1022,6 +1104,232 @@ impl Exec<'_> {
         let o = self.tree_objects(ObjectKind::Comment);
         self.goto_object(o, false);
     }
+    fn goto_next_test(&mut self) {
+        let o = self.tree_objects(ObjectKind::Test);
+        self.goto_object(o, true);
+    }
+    fn goto_prev_test(&mut self) {
+        let o = self.tree_objects(ObjectKind::Test);
+        self.goto_object(o, false);
+    }
+    fn goto_next_entry(&mut self) {
+        let o = self.tree_objects(ObjectKind::Entry);
+        self.goto_object(o, true);
+    }
+    fn goto_prev_entry(&mut self) {
+        let o = self.tree_objects(ObjectKind::Entry);
+        self.goto_object(o, false);
+    }
+    fn goto_next_xml_element(&mut self) {
+        let o = self.tree_objects(ObjectKind::Element);
+        self.goto_object(o, true);
+    }
+    fn goto_prev_xml_element(&mut self) {
+        let o = self.tree_objects(ObjectKind::Element);
+        self.goto_object(o, false);
+    }
+
+    // ---- changes (the rows that differ from the file's version control) -----------
+
+    fn changes(&mut self) -> Vec<Span<usize>> {
+        match self.ctx.changes {
+            Some(list) => list.to_vec(),
+            None => {
+                self.err("Diff is not available in current buffer");
+                Vec::new()
+            }
+        }
+    }
+
+    /// A run of changed rows as a selection: its lines whole, or, where
+    /// rows were deleted, the first char of the line after them.
+    fn change_range(&self, rows: &Span<usize>) -> Range {
+        let last = text::last_row(self.buf);
+        let from = line_start(self.buf, rows.start.min(last));
+        if rows.is_empty() {
+            return Range::point(from);
+        }
+        Range::new(from, line_after(self.buf, (rows.end - 1).min(last)))
+    }
+
+    /// `]g` and `[g`: the `count`th run of changed rows that starts below
+    /// the cursor's row (above it, backward), selected whole.
+    fn goto_change(&mut self, forward: bool) {
+        let changes = self.changes();
+        if changes.is_empty() {
+            return;
+        }
+        let (n, e) = (self.count(), self.extend());
+        let found: Vec<Range> = self
+            .view
+            .sel
+            .iter()
+            .map(|r| {
+                let row = row_of(self.buf, r.cursor());
+                let hunk = if forward {
+                    changes.iter().filter(|h| h.start > row).nth(n - 1)
+                } else {
+                    changes
+                        .iter()
+                        .rev()
+                        .filter(|h| h.start < row && h.end <= row)
+                        .nth(n - 1)
+                };
+                match hunk {
+                    Some(h) if e => {
+                        let to = self.change_range(h);
+                        let pos = if forward {
+                            to.to().saturating_sub(1)
+                        } else {
+                            to.from()
+                        };
+                        r.put_cursor(self.buf, pos, true)
+                    }
+                    Some(h) => self.change_range(h),
+                    None => *r,
+                }
+            })
+            .collect();
+        let p = self.view.primary;
+        self.set_sel(found, p);
+    }
+    fn goto_next_change(&mut self) {
+        self.goto_change(true);
+    }
+    fn goto_prev_change(&mut self) {
+        self.goto_change(false);
+    }
+    fn goto_first_change(&mut self) {
+        let changes = self.changes();
+        if let Some(h) = changes.first() {
+            let r = self.change_range(h);
+            self.set_sel(vec![r], 0);
+        }
+    }
+    fn goto_last_change(&mut self) {
+        let changes = self.changes();
+        if let Some(h) = changes.last() {
+            let r = self.change_range(h);
+            self.set_sel(vec![r], 0);
+        }
+    }
+
+    // ---- `gw`: the jump labels ----------------------------------------------------
+
+    /// The words in view a label goes on, nearest the cursor first: those
+    /// after it and those before it in turn, the cursor's own left out.
+    /// A word is two or more letters, digits or underscores.
+    fn jump_targets(&self) -> Vec<Span<usize>> {
+        let (top, bottom) = self.view_rows();
+        let from = line_start(self.buf, top);
+        let to = line_end(self.buf, bottom);
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut words: Vec<Span<usize>> = Vec::new();
+        let mut start = None;
+        for at in from..=to {
+            let inside = at < to && ch(self.buf, at).is_some_and(word);
+            match (start, inside) {
+                (None, true) => start = Some(at),
+                (Some(s), false) => {
+                    if at - s >= 2 {
+                        words.push(s..at);
+                    }
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        let c = self.primary().cursor();
+        let mut after = words.iter().filter(|w| w.start > c);
+        let mut before = words.iter().rev().filter(|w| w.end <= c);
+        let mut out = Vec::new();
+        loop {
+            let (a, b) = (after.next(), before.next());
+            if a.is_none() && b.is_none() {
+                return out;
+            }
+            out.extend(a.cloned());
+            out.extend(b.cloned());
+        }
+    }
+
+    fn label_words(&mut self, extend: bool) {
+        let alphabet: Vec<char> = self.hx.options.jump_alphabet.chars().collect();
+        let n = alphabet.len();
+        if n == 0 {
+            return;
+        }
+        let targets = self.jump_targets();
+        self.view.labels = targets
+            .into_iter()
+            .take(n * n)
+            .enumerate()
+            .map(|(i, word)| (word, [alphabet[i / n], alphabet[i % n]]))
+            .collect();
+        if !self.view.labels.is_empty() {
+            self.view.wait = Some(Wait::Jump {
+                first: None,
+                extend,
+            });
+        }
+    }
+    fn goto_word(&mut self) {
+        self.label_words(false);
+    }
+    fn extend_to_word(&mut self) {
+        self.label_words(true);
+    }
+
+    /// A label's char: the first narrows the labels, the second jumps; a
+    /// char no label has ends it.
+    fn jump_key(&mut self, first: Option<char>, extend: bool, c: char) {
+        let Some(first) = first else {
+            if self.view.labels.iter().any(|(_, l)| l[0] == c) {
+                self.view.wait = Some(Wait::Jump {
+                    first: Some(c),
+                    extend,
+                });
+            }
+            return;
+        };
+        let Some((word, _)) = self
+            .view
+            .labels
+            .iter()
+            .find(|(_, l)| *l == [first, c])
+            .cloned()
+        else {
+            return;
+        };
+        let r = self.primary();
+        let to = if !extend {
+            Range::new(word.start, word.end)
+        } else if word.start < r.cursor() {
+            Range::new(r.to(), word.start)
+        } else {
+            Range::new(r.from(), word.end)
+        };
+        self.set_sel(vec![to], 0);
+    }
+
+    fn goto_last_modified_file(&mut self) {
+        let here = self.ctx.file;
+        let other = self
+            .hx
+            .modified
+            .iter()
+            .flatten()
+            .find(|f| Some(f.as_str()) != here)
+            .cloned();
+        match other {
+            Some(path) => self.out.push(Effect::Edit {
+                path: Some(path),
+                force: false,
+            }),
+            None => self.err("no other file was modified"),
+        }
+    }
+
     fn goto_next_parameter(&mut self) {
         let o = self.arguments();
         self.goto_object(o, true);
@@ -1101,7 +1409,7 @@ impl Exec<'_> {
         self.out.push(Effect::ScrollCaret(ScrollTo::Center));
     }
     fn align_view_middle(&mut self) {
-        self.err("align_view_middle: WEEP does not scroll sideways by a command");
+        self.out.push(Effect::ScrollCaret(ScrollTo::Middle));
     }
     fn align_view_top(&mut self) {
         self.out.push(Effect::ScrollCaret(ScrollTo::Top));
@@ -2129,6 +2437,41 @@ impl Exec<'_> {
             }
         }
     }
+    /// Every selection replaced by the nodes `f` names for it (one that
+    /// gets none stays).
+    fn tree_all(&mut self, f: impl Fn(&dyn crate::engine::Syntax, &Range) -> Vec<Span<usize>>) {
+        let Some(syntax) = self.ctx.syntax else {
+            self.err("Syntax-tree is not available in current buffer");
+            return;
+        };
+        let mut out = Vec::new();
+        let mut primary = 0;
+        for (i, r) in self.view.sel.iter().enumerate() {
+            let found: Vec<Range> = f(syntax, r)
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .map(|s| Range::new(s.start, s.end).directed(r.forward()))
+                .collect();
+            if i == self.view.primary {
+                // The primary stays on the node its cursor was in.
+                let c = r.cursor();
+                let own = found.iter().position(|f| f.from() <= c && c < f.to());
+                primary = out.len() + own.unwrap_or(0);
+            }
+            if found.is_empty() {
+                out.push(*r);
+            } else {
+                out.extend(found);
+            }
+        }
+        self.set_sel(out, primary);
+    }
+    fn select_all_siblings(&mut self) {
+        self.tree_all(|s, r| s.siblings(r.from()..r.to()));
+    }
+    fn select_all_children(&mut self) {
+        self.tree_all(|s, r| s.children(r.from()..r.to()));
+    }
     fn select_next_sibling(&mut self) {
         self.tree(|s, r| s.sibling(r.from()..r.to(), true));
     }
@@ -2277,12 +2620,34 @@ impl Exec<'_> {
             'f' => Some(self.tree_objects(ObjectKind::Function)),
             't' => Some(self.tree_objects(ObjectKind::Class)),
             'c' => Some(self.tree_objects(ObjectKind::Comment)),
-            'g' | 'x' | 'T' | 'e' => {
-                self.err(format!(
-                    "m{}{name}: WEEP has no such object",
-                    if around { 'a' } else { 'i' }
-                ));
-                return;
+            'T' | 'e' | 'x' => {
+                let kind = match name {
+                    'T' => ObjectKind::Test,
+                    'e' => ObjectKind::Entry,
+                    _ => ObjectKind::Element,
+                };
+                match (around, self.ctx.syntax) {
+                    (true, _) => Some(self.tree_objects(kind)),
+                    (false, Some(s)) => Some(s.objects_inside(kind)),
+                    (false, None) => Some(self.tree_objects(kind)),
+                }
+            }
+            'g' => {
+                let changes = self.changes();
+                let ranges: Vec<Range> = self
+                    .view
+                    .sel
+                    .iter()
+                    .map(|r| {
+                        let row = row_of(self.buf, r.cursor());
+                        match changes.iter().find(|h| h.start <= row && row < h.end) {
+                            Some(h) => self.change_range(h),
+                            None => *r,
+                        }
+                    })
+                    .collect();
+                let p = self.view.primary;
+                return self.set_sel(ranges, p);
             }
             _ => None,
         };
@@ -2295,6 +2660,12 @@ impl Exec<'_> {
                     let first = row_of(b, s.range.start);
                     let last = row_of(b, s.range.end.max(s.range.start + 1) - 1);
                     line_start(b, first)..line_after(b, last)
+                }),
+                'T' | 'e' | 'x' => objects.as_ref().and_then(|list| {
+                    list.iter()
+                        .filter(|o| o.start <= c && c < o.end)
+                        .min_by_key(|o| o.len())
+                        .cloned()
                 }),
                 'f' | 't' | 'c' => objects.as_ref().and_then(|list| {
                     let o = list
@@ -2454,6 +2825,47 @@ impl Exec<'_> {
             path: None,
         });
     }
+    fn swap_view_left(&mut self) {
+        self.out.push(Effect::SwapSplit(Focus::Left));
+    }
+    fn swap_view_right(&mut self) {
+        self.out.push(Effect::SwapSplit(Focus::Right));
+    }
+    fn swap_view_up(&mut self) {
+        self.out.push(Effect::SwapSplit(Focus::Up));
+    }
+    fn swap_view_down(&mut self) {
+        self.out.push(Effect::SwapSplit(Focus::Down));
+    }
+    /// The files the selections name, each in a split of its own.
+    fn goto_file_split(&mut self, vertical: bool) {
+        let before = self.out.len();
+        self.goto_file();
+        let opened: Vec<Effect> = self.out.drain(before..).collect();
+        for effect in opened {
+            if matches!(effect, Effect::OpenFile { .. }) {
+                self.out.push(Effect::Split {
+                    vertical,
+                    path: None,
+                });
+            }
+            self.out.push(effect);
+        }
+    }
+    fn goto_file_hsplit(&mut self) {
+        self.goto_file_split(false);
+    }
+    fn goto_file_vsplit(&mut self) {
+        self.goto_file_split(true);
+    }
+    fn hsplit_new(&mut self) {
+        self.hsplit();
+        self.out.push(Effect::NewTab(None));
+    }
+    fn vsplit_new(&mut self) {
+        self.vsplit();
+        self.out.push(Effect::NewTab(None));
+    }
     fn wclose(&mut self) {
         self.out.push(Effect::Close { force: false });
     }
@@ -2468,6 +2880,10 @@ impl Exec<'_> {
         self.action("goto/file");
     }
     fn file_explorer(&mut self) {
+        self.action("files/jump-to-tool");
+    }
+    fn file_explorer_in_current_buffer_directory(&mut self) {
+        // The Files tool shows the active file's row among its folder's.
         self.action("files/jump-to-tool");
     }
     fn buffer_picker(&mut self) {
@@ -2490,9 +2906,6 @@ impl Exec<'_> {
     }
     fn changed_file_picker(&mut self) {
         self.action("weep/goto/git");
-    }
-    fn last_picker(&mut self) {
-        self.action("goto/everything");
     }
     fn code_action(&mut self) {
         self.action("quick-fixes");
@@ -2544,5 +2957,26 @@ impl Exec<'_> {
     }
     fn dap_terminate(&mut self) {
         self.action("debug/stop");
+    }
+    // The threads and frames are the Debug tool's lists; the exception
+    // breakpoints, a breakpoint's condition and its log message the
+    // Breakpoints tool's.
+    fn dap_switch_thread(&mut self) {
+        self.action("debug/jump-to-tool");
+    }
+    fn dap_switch_stack_frame(&mut self) {
+        self.action("debug/jump-to-tool");
+    }
+    fn dap_enable_exceptions(&mut self) {
+        self.action("debug/breakpoints/jump-to-tool");
+    }
+    fn dap_disable_exceptions(&mut self) {
+        self.action("debug/breakpoints/jump-to-tool");
+    }
+    fn dap_edit_condition(&mut self) {
+        self.action("debug/breakpoints/jump-to-tool");
+    }
+    fn dap_edit_log(&mut self) {
+        self.action("debug/breakpoints/jump-to-tool");
     }
 }

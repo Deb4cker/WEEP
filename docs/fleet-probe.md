@@ -6456,6 +6456,8 @@ is drawn with vim mode's measured forms; what is new is an estimate.
 | --- | --- | --- |
 | The pill | vim's pill (69 × 20) with `NOR`, `INS`, `SEL` in the `vim.mode.normal`, `.insert` and `.visual` colours | Helix's status line words in Fleet's vim colours; WEEP's own choice |
 | The key hints popup | vim's long-message box (`popup_bg`, `popup_border`, radius and padding the popups'; the mono face at 12) at the status bar's right end, the island margin from the window's edge; the title in bold, a key in `link`, two spaces, its words; at most 40 rows; clear of a toast (`toast_gap`, a cell in the tui skin): left of it, above it where there is no room, unmoved where there is none for either | WEEP's own form, estimate |
+| The jump labels (`gw`) | two letters over a word's first two cells, bold, the editor's background on `link` | WEEP's own form, estimate |
+| The prompt's completions | the key hints' box at the bar's left end, `COMPLETION_ROWS` 12 at a time | WEEP's own form, estimate |
 | The carets by mode | block in normal, bar in insert, underline in select | the owner's ask; Helix's own default is a block in all three (`[editor.cursor-shape]` changes it) |
 | `scrolloff` | 5 rows, Helix's default | Helix's documentation |
 | `\|`, `!`, `$` and `:sh` | the command waits at most 10 s, as vim mode's | estimate |

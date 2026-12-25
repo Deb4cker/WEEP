@@ -625,6 +625,8 @@ action_table! {
     // Helix mode's config (`helix.rs`), WEEP's own; no chord.
     "weep/helix/edit-config" => EditHelixConfig, WORKSPACE;
     "weep/helix/reload-config" => ReloadHelixConfig, WORKSPACE;
+    // Helix's `:lsp-restart`: every language server started again.
+    "weep/smart/restart-servers" => RestartLanguageServers, WORKSPACE;
     "jump-to-gallery-tool" => GalleryJumpToTool, WORKSPACE;
     "new-gallery-tool" => NewGalleryTool, WORKSPACE;
     // M12, the structure lane: Fleet's ids, no chord in Fleet's keymap.
@@ -1020,6 +1022,7 @@ pub fn action_title(id: &str) -> String {
         "weep/vim/reload-rc" => Some("Reload Vim RC File"),
         "weep/helix/edit-config" => Some("Edit Helix Config File"),
         "weep/helix/reload-config" => Some("Reload Helix Config File"),
+        "weep/smart/restart-servers" => Some("Restart Language Servers"),
         "weep/run/apply-fix" => Some("Apply Suggested Fix"),
         // M12: WEEP's words (estimate, Fleet has no bookmarks), the tool's
         // row in the form "Jump to X Tool".
@@ -1747,7 +1750,8 @@ mod tests {
         // digits' toggles and jumps.
         // The HTTP client's `weep/http/select-environment`.
         // Helix mode's config file, edited and reloaded.
-        assert_eq!(own.len(), 183);
+        // Helix mode's second pass: `weep/smart/restart-servers`.
+        assert_eq!(own.len(), 184);
         assert!(is_editor_action("weep/switch-source-header"));
         for id in &own {
             assert!(action_for(id).is_some(), "{id}");

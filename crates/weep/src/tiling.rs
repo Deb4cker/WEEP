@@ -975,6 +975,29 @@ impl SplitTree {
         }
     }
 
+    /// The two splits change places, each taking the other's room (WEEP's
+    /// own, for a modal mode's swap keys). False when one is not there or
+    /// they are the same.
+    pub fn swap(&mut self, a: usize, b: usize) -> bool {
+        let leaves = self.leaves();
+        if a == b || !leaves.contains(&a) || !leaves.contains(&b) {
+            return false;
+        }
+        fn walk(node: &mut Node, a: usize, b: usize) {
+            match node {
+                Node::Leaf(id) if *id == a => *id = b,
+                Node::Leaf(id) if *id == b => *id = a,
+                Node::Leaf(_) => {}
+                Node::Split { first, second, .. } => {
+                    walk(first, a, b);
+                    walk(second, a, b);
+                }
+            }
+        }
+        walk(&mut self.root, a, b);
+        true
+    }
+
     /// The split beside `id` across `edge`: of those touching that side,
     /// the first one level with `id`'s own start.
     pub fn neighbour(&self, id: usize, edge: Edge) -> Option<usize> {
@@ -2203,5 +2226,20 @@ mod tests {
         let js = junctions(&gaps(&islands, &SplitTree::new(1), 1., true), 0.);
         assert_eq!(js.len(), 1);
         assert_eq!(js[0].hit, Rect::new(21., 19., 1., 1.));
+    }
+
+    #[test]
+    fn two_splits_change_places() {
+        let mut tree = SplitTree::new(1);
+        tree.split(1, Edge::Right, 2);
+        tree.split(2, Edge::Bottom, 3);
+        assert_eq!(tree.leaves(), [1, 2, 3]);
+        assert_eq!(tree.neighbour(1, Edge::Right), Some(2));
+        assert!(tree.swap(1, 2));
+        assert_eq!(tree.leaves(), [2, 1, 3]);
+        assert_eq!(tree.neighbour(2, Edge::Right), Some(1));
+        assert_eq!(tree.neighbour(1, Edge::Bottom), Some(3));
+        assert!(!tree.swap(1, 1) && !tree.swap(1, 9));
+        assert_eq!(tree.leaves(), [2, 1, 3]);
     }
 }

@@ -488,6 +488,8 @@ actions!(frame_meter, [ToggleFrameRate]);
 // none that it says.
 actions!(vim_rc, [EditVimRc, ReloadVimRc]);
 actions!(helix, [EditHelixConfig, ReloadHelixConfig]);
+// Helix's `:lsp-restart`, WEEP's own: Fleet has no id for it.
+actions!(smart, [RestartLanguageServers]);
 
 // M12: the TODO tool (`workspace/todo.rs`), WEEP's own: Fleet has none.
 actions!(todo, [TodoJumpToTool, TodoRefresh]);

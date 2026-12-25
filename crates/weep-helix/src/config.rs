@@ -8,6 +8,18 @@ use crate::keymap::{command_index, parse_key, parse_keys, Binding, Keymaps, Menu
 use crate::prompt::TYPABLE;
 use toml::{Table, Value};
 
+/// One binding as [`Helix::listed`] gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub modes: Vec<Mode>,
+    pub keys: Vec<weep_vim::Key>,
+    /// The command as a config names it, and what it does.
+    pub name: String,
+    pub doc: String,
+    /// The config's, not the default keymap's.
+    pub configured: bool,
+}
+
 impl Helix {
     /// Reads `text` as a `config.toml`: the keymaps start again from the
     /// defaults and take its `[keys]` tables, the options start again from
@@ -80,6 +92,36 @@ impl Helix {
     /// runs, for an app to list.
     pub fn bindings(&self, mode: Mode) -> Vec<(Vec<weep_vim::Key>, Binding)> {
         self.keymaps.bindings(mode)
+    }
+
+    /// The three modes' bindings as one list for an app to show: normal
+    /// mode's in the keymap's order, then what select mode has beside or
+    /// instead of them, then insert mode's; a binding two modes share is
+    /// one row.
+    pub fn listed(&self) -> Vec<Listed> {
+        let default = Keymaps::default();
+        let mut out: Vec<Listed> = Vec::new();
+        for mode in [Mode::Normal, Mode::Select, Mode::Insert] {
+            for (keys, binding) in self.keymaps.bindings(mode) {
+                let configured = default.lookup(mode, &keys) != Some(&binding);
+                let row = Listed {
+                    modes: vec![mode],
+                    name: binding.name(),
+                    doc: binding.describe(),
+                    keys,
+                    configured,
+                };
+                // The rows of one key path are few: the first of its keys
+                // and name is the one.
+                match out.iter_mut().find(|r| {
+                    r.keys == row.keys && r.name == row.name && r.configured == row.configured
+                }) {
+                    Some(same) => same.modes.push(mode),
+                    None => out.push(row),
+                }
+            }
+        }
+        out
     }
 
     /// The Ctrl chords a mode's keymap begins a binding with.

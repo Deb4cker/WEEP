@@ -1220,6 +1220,11 @@ impl DisplayMap {
         }
     }
 
+    /// Whether lines wrap in it.
+    fn wraps(&self) -> bool {
+        self.wrap_cols.is_some()
+    }
+
     fn display_row(&self, row: usize, column: usize) -> usize {
         match self.rows.get(row) {
             Some(r) => r.display_start + self.segment_of(row, column),
@@ -9166,6 +9171,15 @@ impl Element for EditorElement {
                 window,
                 cx,
             );
+            vim::paint_jump_labels(
+                &self.editor,
+                prepaint,
+                bounds,
+                text_x,
+                text_mask,
+                window,
+                cx,
+            );
             // Code vision rows: the titles with their baseline Fleet's distance
             // below the row's top (gpui centres a line's ascent and descent).
             // Scrolled sideways, they stop at the gutter.
@@ -10104,6 +10118,7 @@ fn paint_tui(
     // the last one's bottom edge, no shadow.
     // M10: the rename's stroke and pill, over the rows.
     rename::paint_rename(editor, prepaint, bounds, text_x, text_mask, window, cx);
+    vim::paint_jump_labels(editor, prepaint, bounds, text_x, text_mask, window, cx);
     let sticky = prepaint.sticky.len();
     if sticky > 0 {
         let height = lh * sticky as f32;

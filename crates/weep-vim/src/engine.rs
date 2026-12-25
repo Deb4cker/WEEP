@@ -93,6 +93,9 @@ pub enum ScrollTo {
     Top,
     Center,
     Bottom,
+    /// The caret's column in the middle of the view's width (Helix mode's
+    /// `zm`; vim mode asks for none).
+    Middle,
 }
 
 /// What the engine asks the app to do: what it cannot do on a buffer.
@@ -128,6 +131,9 @@ pub enum Effect {
     },
     /// Ctrl+W h/j/k/l/w/W.
     Focus(Focus),
+    /// Helix mode's Ctrl+W H/J/K/L: this split and the one on that side
+    /// change places (vim mode asks for none).
+    SwapSplit(Focus),
     /// `:only`, Ctrl+W o.
     CloseOthers,
     /// `gt` (+1), `gT` (-1), `{count}gt` as `Tab(Goto)`: the editor tabs.

@@ -274,9 +274,13 @@ j = { k = "normal_mode" }
 }
 
 /// A tree for the tests: nodes as nested ranges.
+#[derive(Default)]
 struct Tree {
     nodes: Vec<Span<usize>>,
     functions: Vec<Span<usize>>,
+    /// Entries, elements and tests are one list here, with their insides.
+    objects: Vec<Span<usize>>,
+    insides: Vec<Span<usize>>,
 }
 
 impl Syntax for Tree {
@@ -314,8 +318,36 @@ impl Syntax for Tree {
     fn objects(&self, kind: ObjectKind) -> Vec<Span<usize>> {
         match kind {
             ObjectKind::Function => self.functions.clone(),
+            ObjectKind::Entry | ObjectKind::Element | ObjectKind::Test => self.objects.clone(),
             _ => Vec::new(),
         }
+    }
+    fn objects_inside(&self, _: ObjectKind) -> Vec<Span<usize>> {
+        self.insides.clone()
+    }
+    fn siblings(&self, range: Span<usize>) -> Vec<Span<usize>> {
+        let node = if self.nodes.contains(&range) {
+            range.clone()
+        } else {
+            match self.expand(range.clone()) {
+                Some(node) => node,
+                None => return Vec::new(),
+            }
+        };
+        let Some(parent) = self.expand(node) else {
+            return Vec::new();
+        };
+        self.children(parent)
+    }
+    fn children(&self, range: Span<usize>) -> Vec<Span<usize>> {
+        let mut kids: Vec<Span<usize>> = self
+            .nodes
+            .iter()
+            .filter(|n| self.expand((*n).clone()).as_ref() == Some(&range))
+            .cloned()
+            .collect();
+        kids.sort_by_key(|n| n.start);
+        kids
     }
 }
 
@@ -326,6 +358,7 @@ fn the_tree_gives_nodes_and_functions() {
     let tree = Tree {
         nodes: vec![0..25, 0..14, 15..24, 4..11, 5..6, 8..10],
         functions: vec![0..14, 15..24],
+        ..Default::default()
     };
     let run = |keys: &str| {
         let mut run = Run::new(text);
@@ -347,6 +380,13 @@ fn the_tree_gives_nodes_and_functions() {
     assert_eq!(run("5lmaf"), "^fn a(x, yy) {}|\nfn b() {}\n");
     assert_eq!(run("]f"), "fn a(x, yy) {}\n^fn b() {}|\n");
     assert_eq!(run("]f[f"), "|fn a(x, yy) {}^\nfn b() {}\n");
+    // All siblings, all children (checked against hx 25.07.1 on a Rust
+    // file: the named nodes, the commas between them left).
+    assert_eq!(run("5l<A-a>"), "fn a(^x|*, ^yy|) {}\nfn b() {}\n");
+    assert_eq!(run("5l<A-o><A-I>"), "fn a(^x|*, ^yy|) {}\nfn b() {}\n");
+    assert_eq!(run("8l<A-a>"), "fn a(^x|, ^yy|*) {}\nfn b() {}\n");
+    // A node with no children stays.
+    assert_eq!(run("5l<A-I>"), "fn a(^x|, yy) {}\nfn b() {}\n");
     // Without a tree the keys say so and change nothing.
     let mut plain = Run::new(text);
     plain.keys("<A-o>");
@@ -452,4 +492,315 @@ fn page_keys_scroll_by_the_viewport() {
         "{:?}",
         run.effects
     );
+}
+
+#[test]
+fn entries_elements_and_tests_come_from_the_tree() {
+    // As hx 25.07.1 does on this JSON: a pair or a list's element is the
+    // entry, `mi` takes the pair's key or value under the cursor.
+    //          0         1         2         3
+    //          0123456789012345678901234567890123456
+    let text = "{\"a\": 1, \"b\": [1, 2], \"c\": {\"d\": 3}}\n";
+    let tree = Tree {
+        objects: vec![1..7, 9..20, 15..16, 18..19, 22..35, 28..34],
+        insides: vec![1..4, 6..7, 9..12, 14..20, 22..25, 27..35, 28..31, 33..34],
+        ..Default::default()
+    };
+    let run = |keys: &str| {
+        let mut run = Run::new(text);
+        run.keys_with(keys, Some(&tree), 0, 40);
+        run.keys("d");
+        run.text()
+    };
+    assert_eq!(run("2lmie"), "{: 1, \"b\": [1, 2], \"c\": {\"d\": 3}}\n");
+    assert_eq!(run("2lmae"), "{, \"b\": [1, 2], \"c\": {\"d\": 3}}\n");
+    assert_eq!(run("]e"), "{, \"b\": [1, 2], \"c\": {\"d\": 3}}\n");
+    assert_eq!(run("]e]e"), "{\"a\": 1, , \"c\": {\"d\": 3}}\n");
+    assert_eq!(run("14lmae"), "{\"a\": 1, , \"c\": {\"d\": 3}}\n");
+    assert_eq!(run("14lmie"), "{\"a\": 1, \"b\": , \"c\": {\"d\": 3}}\n");
+    assert_eq!(
+        run("15lmae"),
+        "{\"a\": 1, \"b\": [, 2], \"c\": {\"d\": 3}}\n"
+    );
+    assert_eq!(run("15lmie"), "{\"a\": 1, \"b\": , \"c\": {\"d\": 3}}\n");
+    assert_eq!(run("28lmae"), "{\"a\": 1, \"b\": [1, 2], \"c\": {}}\n");
+    // Backward: the entry that ends nearest before the cursor.
+    assert_eq!(run("gl[e"), "{\"a\": 1, \"b\": [1, 2], \"c\": {}}\n");
+    assert_eq!(run("gl[e[e"), "{\"a\": 1, , \"c\": {\"d\": 3}}\n");
+    assert_eq!(run("gl2[e"), "{\"a\": 1, , \"c\": {\"d\": 3}}\n");
+    assert_eq!(run("v]e"), ", \"b\": [1, 2], \"c\": {\"d\": 3}}\n");
+    // The same lists serve `x` and `T`.
+    assert_eq!(run("]x"), run("]e"));
+    assert_eq!(run("2lmaT"), run("2lmae"));
+    assert_eq!(run("]T]T"), run("]e]e"));
+    // No tree: said, nothing changed.
+    let mut plain = Run::new(text);
+    plain.keys("]e");
+    assert_eq!(plain.messages().len(), 1);
+    // No status of changes at hand: said.
+    plain.keys("]g");
+    assert_eq!(
+        plain.messages(),
+        vec!["Diff is not available in current buffer"]
+    );
+    plain.keys("mig");
+    assert_eq!(plain.messages().len(), 1);
+}
+
+#[test]
+fn the_jump_labels_are_data() {
+    let mut run = Run::new("aa bb cc\ndd ee ff\ngg hh\n");
+    // Two rows in view: the third row's words get no label.
+    run.keys_with("gw", None, 0, 2);
+    let labels = run.view.jump_labels();
+    assert_eq!(
+        labels,
+        vec![
+            (3, "aa".to_string()),
+            (6, "ab".to_string()),
+            (9, "ac".to_string()),
+            (12, "ad".to_string()),
+            (15, "ae".to_string())
+        ]
+    );
+    assert_eq!(run.view.pending_keys(), "gw");
+    // The first char typed: the second chars of those it begins, a char on.
+    run.keys_with("a", None, 0, 2);
+    assert_eq!(run.view.jump_labels()[0], (4, "a".to_string()));
+    assert_eq!(run.view.jump_labels().len(), 5);
+    run.keys_with("c", None, 0, 2);
+    assert!(run.view.jump_labels().is_empty());
+    assert_eq!(run.shown(), "aa bb cc\n^dd| ee ff\ngg hh\n");
+    assert_eq!(run.view.pending_keys(), "");
+    // `jump-label-alphabet`.
+    run.keys(":set jump-label-alphabet xy<ret>gg");
+    run.keys("gw");
+    let labels: Vec<String> = run.view.jump_labels().into_iter().map(|l| l.1).collect();
+    assert_eq!(labels, ["xx", "xy", "yx", "yy"]);
+    run.keys("yy");
+    assert_eq!(run.shown(), "aa bb cc\ndd ^ee| ff\ngg hh\n");
+    assert_eq!(run.hx.option("jump-label-alphabet").as_deref(), Some("xy"));
+}
+
+#[test]
+fn j_and_k_go_by_the_rows_the_app_draws() {
+    // A view 4 chars wide: a row every 4 chars of the one line.
+    let mut run = Run::new("abcdefghij\nxy\n");
+    let visual = |_: &weep_text::Buffer, at: usize, rows: isize, goal: Option<usize>| {
+        let col = goal.unwrap_or(at % 4);
+        let row = (at as isize / 4 + rows).clamp(0, 2) as usize;
+        Some(((row * 4 + col).min(9), col))
+    };
+    let ctx = Context {
+        visual: Some(&visual),
+        ..Default::default()
+    };
+    let feed = |run: &mut Run, keys: &str| {
+        for key in parse_keys(keys) {
+            run.hx
+                .feed_editor(&mut run.view, &mut run.editor, &ctx, key);
+        }
+        run.shown()
+    };
+    assert_eq!(feed(&mut run, "lj"), "abcde^f|ghij\nxy\n");
+    assert_eq!(feed(&mut run, "j"), "abcdefghi^j|\nxy\n");
+    assert_eq!(feed(&mut run, "2k"), "a^b|cdefghij\nxy\n");
+    assert_eq!(feed(&mut run, "vj"), "a^bcdef|ghij\nxy\n");
+    // Insert mode's arrows too.
+    assert_eq!(feed(&mut run, "<esc>;i<down>X<esc>"), "abcdefghiX^j|\nxy\n");
+    // `gj` is by text lines whatever the rows.
+    assert_eq!(feed(&mut run, "gj"), "abcdefghiXj\nxy^\n|");
+}
+
+#[test]
+fn the_second_passes_keys_are_effects() {
+    let effect = |keys: &str| {
+        let mut run = Run::new("src/main.rs two\n");
+        run.keys(keys);
+        run.effects.clone()
+    };
+    use Effect::*;
+    assert_eq!(effect("<C-w>H"), vec![SwapSplit(weep_helix::Focus::Left)]);
+    assert_eq!(effect("<C-w>J"), vec![SwapSplit(weep_helix::Focus::Down)]);
+    assert_eq!(effect("<C-w>K"), vec![SwapSplit(weep_helix::Focus::Up)]);
+    assert_eq!(
+        effect("<space>wL"),
+        vec![SwapSplit(weep_helix::Focus::Right)]
+    );
+    let open = OpenFile {
+        path: "src/main.rs".into(),
+        line: None,
+        column: None,
+    };
+    let split = |vertical| Split {
+        vertical,
+        path: None,
+    };
+    assert_eq!(effect("<C-w>f"), vec![split(false), open.clone()]);
+    assert_eq!(effect("<C-w>F"), vec![split(true), open]);
+    assert_eq!(effect("<C-w>ns"), vec![split(false), NewTab(None)]);
+    assert_eq!(effect("<C-w>n<C-v>"), vec![split(true), NewTab(None)]);
+    assert_eq!(effect("zm"), vec![ScrollCaret(ScrollTo::Middle)]);
+    assert_eq!(
+        effect("<space>E"),
+        vec![Action("files/jump-to-tool".into())]
+    );
+    assert_eq!(
+        effect(":lsp-restart<ret>"),
+        vec![Action("weep/smart/restart-servers".into())]
+    );
+    assert_eq!(
+        effect("]D").last(),
+        Some(&Action("editor/go-to-previous-problem".into()))
+    );
+    assert_eq!(
+        effect("[D").last(),
+        Some(&Action("editor/go-to-next-problem".into()))
+    );
+    // A Ctrl chord that goes on with the pending keys is the engine's.
+    let mut run = Run::new("one\n");
+    let key = |k: &str| parse_keys(k)[0];
+    assert!(!run.hx.binds_pending(&run.view, key("<C-s>")));
+    run.keys("<C-w>");
+    assert!(run.hx.binds_pending(&run.view, key("<C-s>")));
+    assert!(!run.hx.binds_pending(&run.view, key("<C-c>")));
+    run.keys("n");
+    assert!(run.hx.binds_pending(&run.view, key("<C-s>")));
+    // The debug menu stays open until Escape.
+    let mut run = Run::new("one\n");
+    run.keys("<space>Gn");
+    assert_eq!(run.effects, vec![Action("debug/step-over".into())]);
+    assert_eq!(
+        run.hx.info(&run.view).map(|i| i.title),
+        Some("Debug".to_string())
+    );
+    run.keys("st");
+    assert_eq!(run.effects, vec![Action("debug/jump-to-tool".into())]);
+    run.keys("e");
+    assert_eq!(
+        run.effects,
+        vec![Action("debug/breakpoints/jump-to-tool".into())]
+    );
+    run.keys("<esc>");
+    assert_eq!(run.hx.info(&run.view), None);
+    // `gm`: the file last changed that is not this one.
+    let mut run = Run::new("one\n");
+    run.keys("gm");
+    assert_eq!(run.messages().len(), 1);
+    run.keys("d");
+    run.keys("gm");
+    assert_eq!(run.messages().len(), 1, "this file alone was changed");
+    let other = Context {
+        file: Some("/w/other.rs"),
+        ..Default::default()
+    };
+    for key in parse_keys("d") {
+        run.hx
+            .feed_editor(&mut run.view, &mut run.editor, &other, key);
+    }
+    let out = run
+        .hx
+        .feed_editor(&mut run.view, &mut run.editor, &other, parse_keys("g")[0]);
+    assert!(out.effects.is_empty());
+    let out = run
+        .hx
+        .feed_editor(&mut run.view, &mut run.editor, &other, parse_keys("m")[0]);
+    assert_eq!(
+        out.effects,
+        vec![Edit {
+            path: Some("/w/main.rs".into()),
+            force: false
+        }]
+    );
+}
+
+#[test]
+fn tab_completes_the_prompt() {
+    let mut run = Run::new("one\n");
+    let rows = |run: &Run| -> Vec<String> {
+        run.view
+            .completions()
+            .map(|(rows, _)| rows.into_iter().map(|r| r.0).collect())
+            .unwrap_or_default()
+    };
+    let line = |run: &Run| run.view.command_line().map(|c| c.text).unwrap_or_default();
+    // Every command while nothing is typed; no list on a regex prompt.
+    run.keys(":");
+    assert_eq!(rows(&run).len(), TYPABLE.len());
+    run.keys("<esc>/");
+    assert_eq!(run.view.completions(), None);
+    // A name by how it or an alias of it begins.
+    run.keys("<esc>:wri");
+    assert_eq!(
+        rows(&run),
+        [
+            "write",
+            "write!",
+            "write-quit",
+            "write-quit!",
+            "write-all",
+            "write-quit-all"
+        ]
+    );
+    assert_eq!(
+        run.view.completions().unwrap().0[0].1,
+        "Write changes to disk"
+    );
+    run.keys("<tab>");
+    assert_eq!(line(&run), "write");
+    assert_eq!(run.view.completions().unwrap().1, Some(0));
+    run.keys("<tab><tab>");
+    assert_eq!(line(&run), "write-quit");
+    run.keys("<S-tab>");
+    assert_eq!(line(&run), "write!");
+    // Typing narrows again.
+    run.keys("<C-u>bc");
+    assert_eq!(
+        rows(&run),
+        ["buffer-close", "buffer-close!", "buffer-close-others"]
+    );
+    run.keys("<C-u>estart");
+    assert_eq!(rows(&run), ["lsp-restart"]);
+    run.keys("<tab>");
+    assert_eq!(line(&run), "lsp-restart");
+    // A path: the folder's entries, a folder with its slash, dot files
+    // only once a dot is typed.
+    run.keys("<C-u>o ");
+    assert_eq!(rows(&run), ["Cargo.lock", "Cargo.toml", "src/"]);
+    run.keys("s<tab>");
+    assert_eq!(line(&run), "o src/");
+    assert_eq!(rows(&run), ["src/lib/", "src/main.rs"]);
+    run.keys("<tab><tab>");
+    assert_eq!(line(&run), "o src/main.rs");
+    run.keys("<C-u>vs .");
+    assert_eq!(rows(&run), [".git/"]);
+    // Themes and options.
+    run.keys("<C-u>theme d");
+    assert_eq!(rows(&run), ["dark", "dark_purple"]);
+    run.keys("<tab><tab><ret>");
+    assert_eq!(
+        run.effects,
+        vec![Effect::OptionSet {
+            name: "theme".into(),
+            value: "dark_purple".into()
+        }]
+    );
+    run.keys(":set s");
+    assert_eq!(
+        rows(&run),
+        ["scrolloff", "search.smart-case", "search.wrap-around"]
+    );
+    run.keys("<C-u>toggle wrap");
+    assert_eq!(rows(&run), ["search.wrap-around"]);
+    run.keys("<tab> ");
+    assert_eq!(line(&run), "toggle search.wrap-around ");
+    assert_eq!(run.view.completions(), None);
+    // A command with nothing to complete, and one WEEP has not.
+    run.keys("<C-u>sort x");
+    assert_eq!(run.view.completions(), None);
+    run.keys("<C-u>nope x<tab>");
+    assert_eq!(line(&run), "nope x");
+    // The caret off the end: no list.
+    run.keys("<C-u>wri<left>");
+    assert_eq!(run.view.completions(), None);
 }

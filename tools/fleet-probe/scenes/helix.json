@@ -1,6 +1,6 @@
 {
  "name": "helix",
- "about": "Helix mode (`weep.helix.enabled`, docs/helix.md) on a small Rust file given as the workspace: the NOR pill and block caret, a selection after `ww` with its head's cell, select mode (`vj`), insert mode (`iX`), `%s` with its prompt and the selections it makes, `CC`, the key hints of `g`, `m`, Space and Ctrl+W, the command line, a search as typed, `Alt-s` (an Alt chord reaching the engine), the recording tag and an error. WEEP only: Fleet has no Helix mode. For the tui skin add `\"weep.skin\": \"tui\"` to the step's settings.",
+ "about": "Helix mode (`weep.helix.enabled`, docs/helix.md) on the fixture's src/main.rs, which the scene opens itself through Goto (so it plays the same under `xprobe.py run` on the fixture folder and under `quiet.py`), the mode turned on by the scene's `weep-settings` step: the NOR pill and block caret, a selection after `ww` with its head's cell, select mode (`vj`), insert mode (`iX`), `%s` with its prompt and the selections it makes, `CC`, the key hints of `g`, `m`, Space and Ctrl+W, the command line, a search as typed, `Alt-s` (an Alt chord reaching the engine), the recording tag and an error; then `gw`'s jump labels, the second char's after the first and the jump, the prompt's completions (commands, Tab, themes, paths), Space `G`'s menu, a split swapped with Ctrl+W `H` and `Ctrl+W n s`. WEEP only: Fleet has no Helix mode. For the tui skin add `\"weep.skin\": \"tui\"` to the step's settings.",
  "size": [
   1280,
   800
@@ -14,7 +14,47 @@
   "weep": [
    [
     "wait",
-    1000
+    2000
+   ],
+   [
+    "key",
+    "escape"
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "key",
+    "ctrl+k"
+   ],
+   [
+    "wait",
+    800
+   ],
+   [
+    "type",
+    "main.rs"
+   ],
+   [
+    "wait",
+    1500
+   ],
+   [
+    "key",
+    "enter"
+   ],
+   [
+    "wait",
+    2000
+   ],
+   [
+    "key",
+    "ctrl+home"
+   ],
+   [
+    "wait",
+    500
    ],
    [
     "weep-settings",
@@ -85,7 +125,7 @@
    ],
    [
     "type",
-    "left"
+    "name"
    ],
    [
     "wait",
@@ -201,7 +241,7 @@
    ],
    [
     "type",
-    "/right"
+    "/score"
    ],
    [
     "wait",
@@ -262,6 +302,198 @@
    [
     "shot",
     "error"
+   ],
+   [
+    "type",
+    ",gggw"
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "shot",
+    "jump-labels"
+   ],
+   [
+    "type",
+    "a"
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "shot",
+    "jump-second"
+   ],
+   [
+    "type",
+    "c"
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "shot",
+    "jumped"
+   ],
+   [
+    "type",
+    ":wri"
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "shot",
+    "complete-command"
+   ],
+   [
+    "key",
+    "tab"
+   ],
+   [
+    "key",
+    "tab"
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "shot",
+    "complete-tab"
+   ],
+   [
+    "key",
+    "escape"
+   ],
+   [
+    "type",
+    ":theme "
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "shot",
+    "complete-theme"
+   ],
+   [
+    "key",
+    "escape"
+   ],
+   [
+    "type",
+    ":o "
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "key",
+    "tab"
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "shot",
+    "complete-path"
+   ],
+   [
+    "key",
+    "escape"
+   ],
+   [
+    "key",
+    "escape"
+   ],
+   [
+    "key",
+    "space"
+   ],
+   [
+    "type",
+    "G"
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "shot",
+    "hints-debug"
+   ],
+   [
+    "key",
+    "escape"
+   ],
+   [
+    "key",
+    "escape"
+   ],
+   [
+    "key",
+    "ctrl+w"
+   ],
+   [
+    "type",
+    "v"
+   ],
+   [
+    "wait",
+    800
+   ],
+   [
+    "type",
+    "ge"
+   ],
+   [
+    "wait",
+    500
+   ],
+   [
+    "shot",
+    "split"
+   ],
+   [
+    "key",
+    "ctrl+w"
+   ],
+   [
+    "type",
+    "H"
+   ],
+   [
+    "wait",
+    800
+   ],
+   [
+    "shot",
+    "swapped"
+   ],
+   [
+    "key",
+    "ctrl+w"
+   ],
+   [
+    "type",
+    "ns"
+   ],
+   [
+    "wait",
+    1200
+   ],
+   [
+    "shot",
+    "split-new"
    ]
   ]
  }

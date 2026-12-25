@@ -550,6 +550,18 @@ pub const SECTIONS: &[Section] = &[
                 ),
                 // Empty: WEEP's own `helix.toml`, else Helix's own config's keys.
                 item("Helix config file", "weep.helix.configFile", Kind::Text, "\"\""),
+                described(
+                    "Helix keys in lists",
+                    "weep.helix.lists",
+                    "true",
+                    "With Helix mode, j and k, gg and ge, Ctrl+D and Ctrl+U and / move in the tools' lists and the Files tree, and Ctrl+W moves between the panels and the editor",
+                ),
+                described(
+                    "Keep Helix state between runs",
+                    "weep.helix.persistState",
+                    "true",
+                    "With Helix mode, registers and the command and search histories are kept in helix-state in WEEP's config folder",
+                ),
             ],
         }],
     },

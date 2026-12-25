@@ -82,6 +82,119 @@ pub(crate) struct Prompt {
     register: Option<char>,
     wait_register: bool,
     extend: bool,
+    /// What Tab completes the text's last word to, the one Tab is on, and
+    /// where in the text that word begins.
+    pub items: Vec<Item>,
+    pub picked: Option<usize>,
+    stem: usize,
+}
+
+/// One completion of the prompt: what Tab puts in, and what it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Item {
+    pub text: String,
+    pub shown: String,
+    pub doc: String,
+}
+
+/// The options `:set`, `:get` and `:toggle` take.
+pub const OPTION_KEYS: &[&str] = &[
+    "auto-info",
+    "scrolloff",
+    "search.smart-case",
+    "search.wrap-around",
+    "text-width",
+    "line-number",
+    "cursor-shape.normal",
+    "cursor-shape.insert",
+    "cursor-shape.select",
+    "jump-label-alphabet",
+];
+
+/// What a `:` line completes to: the place its last word begins and the
+/// words it may become. A command's name first (those a name or alias of
+/// which begins with what is typed, else those that hold it), then by the
+/// command its argument: a path's entries from `entries`, a theme from
+/// `themes`, an option's key.
+pub fn complete(
+    line: &str,
+    entries: &dyn Fn(&str) -> Vec<(String, bool)>,
+    themes: &dyn Fn() -> Vec<String>,
+) -> (usize, Vec<(String, String)>) {
+    let Some(space) = line.find(char::is_whitespace) else {
+        let begins: Vec<(String, String)> = TYPABLE
+            .iter()
+            .filter(|(names, _)| names.iter().any(|n| n.starts_with(line)))
+            .map(|(names, doc)| (names[0].to_string(), doc.to_string()))
+            .collect();
+        if !begins.is_empty() || line.is_empty() {
+            return (0, begins);
+        }
+        let holds = TYPABLE
+            .iter()
+            .filter(|(names, _)| names[0].contains(line))
+            .map(|(names, doc)| (names[0].to_string(), doc.to_string()))
+            .collect();
+        return (0, holds);
+    };
+    let name = &line[..space];
+    let Some((names, _)) = TYPABLE.iter().find(|(names, _)| names.contains(&name)) else {
+        return (line.chars().count(), Vec::new());
+    };
+    // The last word: what is after the last blank.
+    let word_at = line
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let word = &line[word_at..];
+    let start = line[..word_at].chars().count();
+    let first_arg = line[space..].trim_start().len() == word.len();
+    let by_prefix = |all: Vec<String>| -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = all
+            .iter()
+            .filter(|t| t.starts_with(word))
+            .map(|t| (t.clone(), String::new()))
+            .collect();
+        if out.is_empty() {
+            out = all
+                .iter()
+                .filter(|t| t.contains(word))
+                .map(|t| (t.clone(), String::new()))
+                .collect();
+        }
+        out
+    };
+    let items = match names[0].trim_end_matches('!') {
+        "open" | "vsplit" | "hsplit" | "write" | "write-quit" | "update" => {
+            let (dir, stem) = match word.rfind('/') {
+                Some(i) => (&word[..i + 1], &word[i + 1..]),
+                None => ("", word),
+            };
+            let mut found: Vec<(String, bool)> = entries(dir)
+                .into_iter()
+                .filter(|(n, _)| {
+                    n.starts_with(stem) && (stem.starts_with('.') || !n.starts_with('.'))
+                })
+                .collect();
+            found.sort();
+            found
+                .into_iter()
+                .map(|(n, folder)| {
+                    (
+                        format!("{dir}{n}{}", if folder { "/" } else { "" }),
+                        String::new(),
+                    )
+                })
+                .collect()
+        }
+        "theme" if first_arg => by_prefix(themes()),
+        "set-option" | "get-option" | "toggle-option" if first_arg => {
+            by_prefix(OPTION_KEYS.iter().map(|k| k.to_string()).collect())
+        }
+        _ => Vec::new(),
+    };
+    (start, items)
 }
 
 /// The typable commands, for the key hints and the docs: names (the first
@@ -249,6 +362,18 @@ impl Helix {
             "cursor-shape.normal" => o.shape_normal = shape()?,
             "cursor-shape.insert" => o.shape_insert = shape()?,
             "cursor-shape.select" => o.shape_select = shape()?,
+            "jump-label-alphabet" => {
+                let mut chars: Vec<char> = Vec::new();
+                for c in value.chars().filter(|c| !c.is_whitespace() && *c != '"') {
+                    if !chars.contains(&c) {
+                        chars.push(c);
+                    }
+                }
+                if chars.is_empty() {
+                    return Err(format!("{key}: expected the labels' chars"));
+                }
+                o.jump_alphabet = chars.into_iter().collect();
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -277,6 +402,7 @@ impl Helix {
             "cursor-shape.normal" => shape(o.shape_normal).to_string(),
             "cursor-shape.insert" => shape(o.shape_insert).to_string(),
             "cursor-shape.select" => shape(o.shape_select).to_string(),
+            "jump-label-alphabet" => o.jump_alphabet.clone(),
             _ => return None,
         })
     }
@@ -293,7 +419,64 @@ impl Exec<'_> {
             register: self.view.register,
             wait_register: false,
             extend: self.view.mode == Mode::Select,
+            items: Vec::new(),
+            picked: None,
+            stem: 0,
         });
+        self.prompt_complete();
+    }
+
+    /// The completions of the `:` line as it stands, none picked.
+    fn prompt_complete(&mut self) {
+        let Some(p) = &mut self.view.prompt else {
+            return;
+        };
+        p.items.clear();
+        p.picked = None;
+        if p.kind != PromptKind::Command || p.caret != p.text.len() {
+            return;
+        }
+        let line: String = p.text.iter().collect();
+        let source = self.ctx.complete;
+        let entries = |dir: &str| source.map(|s| s.entries(dir)).unwrap_or_default();
+        let themes = || source.map(|s| s.themes()).unwrap_or_default();
+        let (stem, items) = complete(&line, &entries, &themes);
+        p.stem = stem;
+        p.items = items
+            .into_iter()
+            .map(|(text, doc)| Item {
+                shown: text.clone(),
+                text,
+                doc,
+            })
+            .collect();
+    }
+
+    /// Tab and Shift+Tab: the next or previous completion put in the line.
+    fn prompt_tab(&mut self, back: bool) {
+        let Some(p) = &mut self.view.prompt else {
+            return;
+        };
+        let n = p.items.len();
+        if n == 0 {
+            return;
+        }
+        let at = match (p.picked, back) {
+            (None, false) => 0,
+            (None, true) => n - 1,
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+        };
+        p.picked = Some(at);
+        let stem = p.stem.min(p.text.len());
+        p.text.truncate(stem);
+        p.text.extend(p.items[at].text.chars());
+        p.caret = p.text.len();
+        // The one completion there is: the next Tab completes what follows
+        // it (a folder's entries).
+        if n == 1 {
+            self.prompt_complete();
+        }
     }
 
     pub(crate) fn prompt_key(&mut self, key: Key) {
@@ -310,6 +493,7 @@ impl Exec<'_> {
                 }
             }
             self.view.prompt = Some(p);
+            self.prompt_complete();
             return self.prompt_changed();
         }
         let word_left = |p: &Prompt| {
@@ -332,7 +516,11 @@ impl Exec<'_> {
             }
             i
         };
-        let before = p.text.clone();
+        if key.code == KeyCode::Tab && !key.ctrl && !key.alt {
+            self.view.prompt = Some(p);
+            return self.prompt_tab(key.shift);
+        }
+        let before = (p.text.clone(), p.caret);
         let ctrl = |c: char| key.is_ctrl(c);
         let alt = |c: char| key.alt && !key.ctrl && key.code == KeyCode::Char(c);
         match key.code {
@@ -421,8 +609,12 @@ impl Exec<'_> {
             }
             _ => {}
         }
-        let changed = p.text != before;
+        let changed = p.text != before.0;
+        let moved = p.caret != before.1;
         self.view.prompt = Some(p);
+        if changed || moved {
+            self.prompt_complete();
+        }
         if changed {
             self.prompt_changed();
         }
@@ -883,9 +1075,9 @@ impl Exec<'_> {
                 force: true,
             }),
             "format" => self.out.push(Effect::Action("reformat-code".into())),
-            "lsp-restart" => {
-                self.err("lsp-restart: WEEP has no action that restarts a language server")
-            }
+            "lsp-restart" => self
+                .out
+                .push(Effect::Action("weep/smart/restart-servers".into())),
             "config-open" => self
                 .out
                 .push(Effect::Action("weep/helix/edit-config".into())),
