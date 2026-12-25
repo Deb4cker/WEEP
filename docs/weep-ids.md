@@ -139,6 +139,27 @@ that runs an action), no edit; Enter on a mapping opens the vimrc. The shortcut 
 chord vim takes "(taken by vim in the editor)", with the modes when not all, among its
 conflicts. The rows follow vim mode, `weep.vim.ctrlKeys`, the two settings and the vimrc live.
 
+## Helix mode
+
+WEEP's own (`docs/helix.md`): Fleet 1.48 has no Helix mode, and no action id, settings key or
+`documentation.yaml` of it names one (`tools/fleet-probe/inventory.py` on Fleet 1.48.261,
+2026-12-24). The keys go to the engine (`weep-helix`) before the keymap, as vim mode's do; one
+modal mode acts at a time, Helix mode when both are switched on
+(`weep_settings::helix::modal`), which a notification says once a run.
+
+| Id | Kind | Does |
+|---|---|---|
+| `weep.helix.enabled` | setting, bool, default `false` | Helix's modal, selection-first editing in the editors (Settings, General, "Helix mode", beside vim's rows). With `vimEmulationEnabled` on too, Helix mode is the one in use and vim mode's own keys (`weep.vim.*`) rest |
+| `weep.helix.keyHints` | setting, bool, default `true` | The popup of the keys that may follow a pending one (`g`, `m`, `z`, Space, Ctrl+W, `[`, `]`, `"`, `mi`), over the status bar's right end in both skins; Helix's `auto-info`, which `:set auto-info false` and a config's `[editor]` also turn off |
+| `weep.helix.configFile` | setting, string, default absent | The Helix `config.toml` Helix mode reads: a path, `~` the home folder, a relative one in WEEP's config folder. Absent (or empty), `helix.toml` in WEEP's config folder, else Helix's own `config.toml` (`$XDG_CONFIG_HOME/helix`, `~/.config/helix`, `%AppData%\helix`) for its `[keys]` tables alone. Read at the start and whenever Helix mode turns on or the file changes, never written: the `[keys.normal]`, `[keys.select]` and `[keys.insert]` tables over the default keymaps and the `[editor]` options the engine has (`docs/helix.md` lists them); a command or option WEEP lacks is passed over and said in one notification a load. Read only while Helix mode is on |
+| `weep.helix.ctrlKeys` | setting, string, default absent | The Ctrl chords Helix mode takes from the keymap, as their keys; absent, `"dufboiaxwr"` (Ctrl+D U F B O I A X W R: `weep_settings::helix::HELIX_CTRL_CHORDS`). Ctrl+C (Helix's comment toggle) and Ctrl+S (its jumplist save) stay WEEP's copy and save unless added. A chord is taken only where the engine binds it (Ctrl+A in insert mode stays Select All). Alt chords need no key: one goes to the engine where its keymap binds it, else to WEEP's keymap |
+| `weep/helix/edit-config` | action, no chord | "Edit Helix Config File": the file `weep.helix.configFile` names, else WEEP's own `helix.toml`, in a tab, made with a commented template when missing (never Helix's own file). A save reads it again. `:config-open` runs it |
+| `weep/helix/reload-config` | action, no chord | "Reload Helix Config File": reads the config again now over the default keymaps and options; a notification says what came of it. `:config-reload` runs it |
+
+Helix's own names are no ids of WEEP's: a config binds keys to Helix's command names
+(`move_char_left`, `:write`), which the engine reads; Space mode and the other keys that need
+the IDE run WEEP's actions by their Fleet ids (`docs/helix.md`, "Space mode").
+
 ## Rust (M9), and what M10 added
 
 | Id | Kind | Does |

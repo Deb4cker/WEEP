@@ -6425,6 +6425,19 @@ terminal and the Markdown preview under vim.
 | The yank flash (`highlightedyank`) | the yanked text in `search_result_bg` for 200 ms or until the next key | WEEP's own form, estimate (IdeaVim's default is 300 ms) |
 | `:{range}!`, `:r !` and `:!` | the command waits at most 10 s, then it and what it started are killed (`E485`) | estimate; the editor waits for it, as Vim does |
 
+### Helix mode in WEEP: nothing is Fleet's, what is estimated
+
+Fleet has no Helix mode (`docs/helix.md`), so nothing here was measured against it. The mode
+is drawn with vim mode's measured forms; what is new is an estimate.
+
+| | WEEP | status |
+| --- | --- | --- |
+| The pill | vim's pill (69 × 20) with `NOR`, `INS`, `SEL` in the `vim.mode.normal`, `.insert` and `.visual` colours | Helix's status line words in Fleet's vim colours; WEEP's own choice |
+| The key hints popup | vim's long-message box (`popup_bg`, `popup_border`, radius and padding the popups'; the mono face at 12) at the status bar's right end, the island margin from the window's edge; the title in bold, a key in `link`, two spaces, its words; at most 40 rows | WEEP's own form, estimate |
+| The carets by mode | block in normal, bar in insert, underline in select | the owner's ask; Helix's own default is a block in all three (`[editor.cursor-shape]` changes it) |
+| `scrolloff` | 5 rows, Helix's default | Helix's documentation |
+| `\|`, `!`, `$` and `:sh` | the command waits at most 10 s, as vim mode's | estimate |
+
 ## The keyboard milestone's closing pass (Linux, `xprobe.py`, 2026-12-09)
 
 The quiet test, vim off: `quiet.py` on 46 scenes (all but `web-markup`), 335 shots a build, 1eeb885

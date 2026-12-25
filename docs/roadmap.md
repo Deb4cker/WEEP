@@ -2514,7 +2514,7 @@ for C and C++; no IDE has jig, so nothing was probed.
 
 ### Later or never
 
-~~Vim mode~~ (built as `weep-vim`, beyond Fleet's plugin: mappings, a vimrc, IdeaVim's emulated plugins; `CLAUDE.md`'s layout), ~~Markdown preview and the
+~~Vim mode~~ (built as `weep-vim`, beyond Fleet's plugin: mappings, a vimrc, IdeaVim's emulated plugins; `CLAUDE.md`'s layout), ~~Helix mode~~ (built as `weep-helix` at the owner's ask, a deliberate departure: Fleet has none; `docs/helix.md`), ~~Markdown preview and the
 `markdown/*` actions~~ (ported after M10, `docs/fleet-probe.md`, "Ported
 leftovers: markdown-port"), ~~spellchecker~~ (ported with WEEP's own autocorrect at the owner's
 ask, `docs/fleet-probe.md`, "The spellchecker"), SSH and WSL
