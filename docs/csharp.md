@@ -618,8 +618,7 @@ not seen in Fleet (a probe of a `.razor` file would settle them); C#'s `#region`
 `#endregion` do not fold as a pair (each is a line of its own in the grammar); the symbol kinds
 and `complete-statement` unprobed in Fleet; F#'s grammar misreads some valid code (its errors
 are unsaid, but its colours there may be off until the grammar grows); the inheritance marks
-(`relations.rs`) are not built for C#, though both its servers answer the type hierarchy they
-need (tested 2026-12-24); test calls wait for rung 3. Rung 1 next:
+came on 2026-12-24 ("The inheritance marks" below); test calls wait for rung 3. Rung 1 next:
 roslyn-ls (else csharp-ls) and FsAutoComplete on a file of theirs with Smart Mode on.
 
 ### Rung 1: the shared .NET plumbing
@@ -1065,8 +1064,8 @@ click), no choice among several solutions but WEEP's plainest rule.
 
 **Left after C#'s rung 1**: the Restore offer on the notice (rung 5); workspace diagnostics
 into the Problems tool; code lens counts, call and type hierarchy reach the common tools as any
-server's and were not looked at one by one (the type hierarchy tested in `weep-lsp` against
-both servers on 2026-12-24, an interface and its class in both directions; not seen in the app); roslyn-ls' `_vs_onAutoInsert` (`///` doc stubs);
+server's and were not looked at one by one (the type hierarchy since tested against both servers and
+seen in the app, 2026-12-24, "The inheritance marks"); roslyn-ls' `_vs_onAutoInsert` (`///` doc stubs);
 Razor (decision 10); the install on a click not run
 against nuget.org by WEEP (rule 4; the package was installed by hand once).
 
@@ -2477,6 +2476,62 @@ beside each of the rest.
 - `globalPackagesFolder` and `packageSourceMapping` of a `NuGet.Config`.
 - The owner's: Razor (D.1) and C# Interactive (D.4). Not checked: Blazor WebAssembly (D.5) and
   an MSBuild server (D.6; it needs a fetch).
+
+### The inheritance marks (2026-12-24, `lane/csharp-marks`)
+
+The gutter's marks (implemented, overridden, implements, overrides) and Fleet's `go-to-sub` and
+`go-to-super` on a C# file, through the common code of M12; `weep_syntax`'s `dotnetrelations.rs`
+says which declarations are asked about. F# has none: FsAutoComplete answers no type hierarchy
+(decision 2).
+
+**What the servers answer** (asked first, one name at a time, then kept as the live test
+`csharp_servers_answer_the_marks` in `weep-lsp`; roslyn-ls 5.7.0, csharp-ls 0.24.0):
+
+| Asked | roslyn-ls | csharp-ls |
+|---|---|---|
+| Implementation on an interface | every class, struct and record that has it, through every level, a partial type once a part; not an interface that extends it | the same |
+| On an interface's method, property, indexer, event, `static abstract` method, a default body | what implements it, explicit implementations and a record's parameter among them, an abstract one left out for those below it | the same, but for the overrides below the first |
+| On a class, an abstract or virtual member | the classes below it, the overrides, each overload its own | nothing |
+| On a name with nothing below | the name itself (a partial type: all its parts) | nothing |
+| The hierarchy, from a type's name | supertypes and subtypes, one item a partial type (the part with the base list); no type of the runtime | the same, an item a part, and the runtime's types as `csharp:` documents |
+
+So under csharp-ls a class and its members get no mark downwards; upwards both give the same.
+
+**The rules**, where C# says more than a name (`Reach`): a member written `override` is looked
+for in the classes above only, `double IShape.Area()` in the interface it names only, any other
+only when public and in the interfaces only, and not past a base class that already has it (a
+record's parameter repeated from its base record is none); overloads by their count of
+parameters. A `sealed` or `static` member and a member of a `sealed` class or a struct has
+nothing below it; a `static` class and an enum take no part; a `new` member stands for no
+other. A part of a `partial` type without a base list is asked about as the one with it. A
+partial type's own other part is no subtype of it (`Declaration::parts`).
+
+**Tested**: the declarations and the rules (`weep-syntax`, `tests/dotnet.rs`: file-scoped and
+braced namespaces, nested, generic, partial, sealed, static, `#if`), the marks both ways
+against both servers.
+
+**Seen** (`xprobe.py`, a scratch project of two files): with roslyn-ls in both skins the marks
+both ways, the tooltips ("Has 5 implementations. Click to list them", "Overrides public virtual
+string Label => "base""), a click to one target and to five, an upward click, the marks coming
+by themselves once the project is loaded, the Hierarchy tool on an interface, a class and a
+struct, opened, switched, and a row opened. With csharp-ls in the fleet skin the marks, the list
+and the hierarchy with `IDisposable` in it. Mended by this look: a row of the Hierarchy tool,
+and `go-to-super` on a type, that is a document of the server's own (`csharp:`) did nothing; it
+opens as a declaration there does, and its tooltip gives the document's name in place of the
+whole address.
+
+**Left.** A member that implements the runtime's or a package's interface (`Dispose`) gets no
+mark, neither server giving a file. Under roslyn-ls a member of a class whose base is partial is
+not found when it stands in the part without the base list. Two overloads of one count of
+parameters: the upward mark goes to the first. A line with a mark each way shows the downward
+one, as every language's. Not looked at: C# in a `.razor` file (no marks), a large solution.
+
+**Found on the way, not mended: roslyn-ls watches the whole file system.** WEEP takes no
+registration for watched files from it, so it falls back to a watcher of its own ("We are unable
+to use LSP file watching"), which on Linux put some 3.5 million inotify watches on this machine,
+every folder from `/` down (counted in `/proc/<pid>/fdinfo`), at two to three cores for about
+two minutes; until then each file is a loose one, with no marks and no type of another file
+known. The cure should be (not tried) the watched files named under "Left after it" above.
 
 ## What makes the tools show
 

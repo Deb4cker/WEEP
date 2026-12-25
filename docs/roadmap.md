@@ -1622,7 +1622,8 @@ each lane took what both do and looked at Fleet first for a form. Ids are in
   | Eclipse JDT LS 1.58.0 | yes | all three | below and above |
   | clangd 21.1.8 | yes | all three | below and above |
   | gopls 0.22.0 | yes | all three (`null` for none; an error off a type's name) | below and above |
-  | roslyn-ls 5.7.0, csharp-ls 0.24.0 | yes | all three | no C# row in `relations` yet |
+  | roslyn-ls 5.7.0 | yes | all three | below and above |
+  | csharp-ls 0.24.0 | yes | all three | below for interfaces and their members alone, above |
   | kotlin-lsp 271.4960.0, no build file | yes | prepare and supertypes; subtypes `[]` | implementation `null`; none |
   | basedpyright 1.39.3 | no, refuses | none | below only |
   | vtsls 0.3.0 | no, refuses | none | below only |
@@ -1636,8 +1637,9 @@ each lane took what both do and looked at Fleet first for a form. Ids are in
   needed mending. Seen in the app in both skins with JDT LS, clangd and
   gopls: the marks and their tooltips, a mark opening its one target or
   listing its several, the tree opened, switched and left empty; an
-  upward mark and a tree row clicked with JDT LS alone. C#'s and Kotlin's
-  were not looked at in the app.
+  upward mark and a tree row clicked with JDT LS alone. C#'s came the
+  same day (`docs/csharp.md`, "The inheritance marks"), seen with both
+  its servers; Kotlin's was not looked at in the app.
 - **The author as code vision** (`weep_git::blame::code_author`,
   `code_author.rs`, `workspace/authors.rs`). An entry in the code vision
   row over a declaration the outline knows: the owner of most lines, `+N`,

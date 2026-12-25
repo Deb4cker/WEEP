@@ -5744,6 +5744,8 @@ WEEP's own:
   running for this file", "No type at the caret", "Nothing is implemented or overridden
   here", "No supertypes found".
 - `MAX_ANCESTORS` = 24 (`weep_lsp::impls`): supertypes walked per type at most.
+- 2026-12-24: the tooltip of a hierarchy row that is a document of the server's own gives the
+  document's name and line, not its address. C#'s marks brought no new constant or word.
 - The marks' pacing is M9's (400 ms, 4 requests out, 300 per file); a walk up one type's
   supertypes counts as one request out.
 
