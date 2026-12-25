@@ -147,7 +147,9 @@ what is out. Keep it current, in the form of `docs/go.md`.
   the HTTP client itself on**: the click on a request is the user's ask, as a click on a
   `command` row's `curl` is. Rule 4's "nothing goes to the network unless a `weep.` key turns
   it on" is read as being about what WEEP does by itself.
-- Decision 9: nothing is written. A cookie jar and a history would each be a file to design.
+- Decision 9: nothing is written by a run (since the second pass, "Open response" on a click
+  keeps its document in WEEP's cache while it is open). A cookie jar and a history would each
+  be a file to design.
 - Decision 14: one environment a workspace.
 - The row's field is `environmentName`, since `environment` is Fleet's field for a row's
   variables.
