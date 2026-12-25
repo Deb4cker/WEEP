@@ -18,6 +18,7 @@ use std::time::SystemTime;
 
 mod editorconfig;
 mod git;
+pub mod helix; // Helix mode: WEEP's `weep.helix.*`, and which modal mode acts
 pub mod reset; // the Settings tool's "Reset to default"
 mod snippets;
 mod sql; // the databases pack: WEEP's `weep.database.*`

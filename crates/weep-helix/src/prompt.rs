@@ -211,10 +211,6 @@ pub const TYPABLE: &[(&[&str], &str)] = &[
     (&["noop"], "Does nothing"),
 ];
 
-/// The options the app carries out (`Effect::OptionSet`): the engine only
-/// passes them on.
-pub const APP_OPTIONS: &[&str] = &["soft-wrap.enable", "auto-pairs", "auto-format", "theme"];
-
 impl Helix {
     /// Sets an editor option by Helix's key (`:set`, a config's
     /// `[editor]`): whether the engine has it (false: not an option the
@@ -887,9 +883,9 @@ impl Exec<'_> {
                 force: true,
             }),
             "format" => self.out.push(Effect::Action("reformat-code".into())),
-            "lsp-restart" => self
-                .out
-                .push(Effect::Action("weep/helix/lsp-restart".into())),
+            "lsp-restart" => {
+                self.err("lsp-restart: WEEP has no action that restarts a language server")
+            }
             "config-open" => self
                 .out
                 .push(Effect::Action("weep/helix/edit-config".into())),
@@ -1015,10 +1011,6 @@ impl Exec<'_> {
     fn set_option(&mut self, key: &str, value: &str) {
         match self.hx.set_option(key, value) {
             Ok(true) => self.out.push(Effect::OptionSet {
-                name: key.to_string(),
-                value: value.to_string(),
-            }),
-            Ok(false) if APP_OPTIONS.contains(&key) => self.out.push(Effect::OptionSet {
                 name: key.to_string(),
                 value: value.to_string(),
             }),

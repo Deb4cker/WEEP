@@ -286,7 +286,7 @@ impl SyntaxTree {
     /// expression -> statement -> block -> ... -> whole file. None once
     /// `range` is the root's range. Anonymous nodes (punctuation) do not count,
     /// and a node with the same range as `range` is skipped.
-    fn expand_in(tree: &Tree, range: Range<usize>) -> Option<Range<usize>> {
+    pub(crate) fn expand_in(tree: &Tree, range: Range<usize>) -> Option<Range<usize>> {
         let root = tree.root_node();
         let mut node = root.descendant_for_byte_range(range.start, range.end)?;
         loop {
@@ -303,7 +303,7 @@ impl SyntaxTree {
     /// largest named child of that node that contains `byte` (the caret) or,
     /// when none does, the first named child. None when `range` is not a
     /// node's range or the node has no named children.
-    fn shrink_in(tree: &Tree, range: Range<usize>, byte: usize) -> Option<Range<usize>> {
+    pub(crate) fn shrink_in(tree: &Tree, range: Range<usize>, byte: usize) -> Option<Range<usize>> {
         let root = tree.root_node();
         let mut node = root.descendant_for_byte_range(range.start, range.end)?;
         // The deepest node with exactly this range; if it is anonymous (a

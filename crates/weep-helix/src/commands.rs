@@ -2519,7 +2519,7 @@ impl Exec<'_> {
         self.action("debug/debug-in-context");
     }
     fn dap_restart(&mut self) {
-        self.action("debug/restart");
+        self.action("run/rerun");
     }
     fn dap_toggle_breakpoint(&mut self) {
         self.action("debug/toggle-breakpoint");

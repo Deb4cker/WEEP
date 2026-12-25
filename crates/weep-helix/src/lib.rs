@@ -28,39 +28,8 @@ pub mod text;
 pub use commands::{Command, COMMANDS};
 pub use engine::{Context, Helix, HelixView, Info, Mode, ObjectKind, Options, Syntax};
 pub use keymap::{key_name, keys_text, parse_key, parse_keys, Binding, Keymaps, Menu};
-pub use prompt::{reflow, APP_OPTIONS, TYPABLE};
+pub use prompt::{reflow, TYPABLE};
 pub use text::Range;
 pub use weep_vim::{
     CaretShape, CommandLineView, Effect, Focus, Key, KeyCode, Outcome, ScrollTo, Viewport,
 };
-
-/// Which of the two modal modes acts, by the two settings: one at a time,
-/// and with both on Helix mode, the one turned on by WEEP's own key (vim
-/// mode's is Fleet's, which a Fleet settings file may carry along).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Modal {
-    Off,
-    Vim,
-    Helix,
-}
-
-pub fn modal(vim_enabled: bool, helix_enabled: bool) -> Modal {
-    match (vim_enabled, helix_enabled) {
-        (_, true) => Modal::Helix,
-        (true, false) => Modal::Vim,
-        (false, false) => Modal::Off,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn one_mode_at_a_time_and_helix_wins() {
-        assert_eq!(modal(false, false), Modal::Off);
-        assert_eq!(modal(true, false), Modal::Vim);
-        assert_eq!(modal(false, true), Modal::Helix);
-        assert_eq!(modal(true, true), Modal::Helix);
-    }
-}

@@ -13,7 +13,10 @@ impl Helix {
     /// defaults and take its `[keys]` tables, the options start again from
     /// theirs and take what `[editor]` has of them. What was passed over,
     /// a line each; a text that is no TOML changes nothing and says why.
-    pub fn load_config(&mut self, text: &str) -> Vec<String> {
+    ///
+    /// With `editor` false only the `[keys]` tables are taken (Helix's own
+    /// file read for an editor that is not Helix: its options stay its).
+    pub fn load_config(&mut self, text: &str, editor: bool) -> Vec<String> {
         let table: Table = match text.parse() {
             Ok(t) => t,
             Err(e) => return vec![format!("config.toml: {}", e.message())],
@@ -34,6 +37,9 @@ impl Helix {
                     }
                 }
             }
+        }
+        if !editor {
+            return said;
         }
         if let Some(Value::Table(editor)) = table.get("editor") {
             let mut flat = Vec::new();

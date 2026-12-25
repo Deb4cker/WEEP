@@ -225,6 +225,7 @@ m = ":format"
 [keys.insert]
 j = { k = "normal_mode" }
 "#,
+        true,
     );
     assert_eq!(
         said,
@@ -256,11 +257,20 @@ j = { k = "normal_mode" }
     run.keys("+m");
     assert_eq!(run.effects, vec![Effect::Action("reformat-code".into())]);
     // A broken file changes nothing.
-    assert_eq!(run.hx.load_config("[keys").len(), 1);
+    assert_eq!(run.hx.load_config("[keys", true).len(), 1);
     run.keys("ga");
     assert_eq!(run.shown(), "tXjxwo thre^e|\n");
     run.hx.reset_config();
     assert!(run.hx.options.auto_info);
+    // Helix's own file: its keys alone.
+    let said = run.hx.load_config(
+        "[editor]\nscrolloff = 9\n[keys.normal]\nq = \"goto_line_end\"\n",
+        false,
+    );
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(run.hx.options.scrolloff, 5);
+    run.keys("ghq");
+    assert_eq!(run.shown(), "tXjxwo thre^e|\n");
 }
 
 /// A tree for the tests: nodes as nested ranges.

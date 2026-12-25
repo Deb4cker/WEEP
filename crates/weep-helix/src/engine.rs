@@ -453,16 +453,80 @@ impl Helix {
         ex.render();
     }
 
-    /// Whether the engine has a meaning for `key` now: bound where the
-    /// view's pending keys stand, or awaited by a command or a prompt. An
-    /// app asks before it routes a chord to the engine.
-    pub fn takes(&self, view: &HelixView, key: Key) -> bool {
-        if view.wait.is_some() || view.prompt.is_some() {
+    /// Whether `key` may read the system clipboard (a paste from it, a
+    /// register of it, a macro or a prompt's line that may): an app reads
+    /// the clipboard before such a key only.
+    pub fn wants_clipboard(&self, view: &HelixView, key: Key) -> bool {
+        if matches!(view.register, Some('+' | '*')) || view.wait.is_some() {
+            return true;
+        }
+        if view.prompt.is_some() {
+            return key.is_enter() || key.is_ctrl('r');
+        }
+        let mut path = view.path.clone();
+        path.push(key);
+        fn reads(b: &Binding) -> bool {
+            match b {
+                Binding::Command(ix) => {
+                    let name = crate::commands::COMMANDS[*ix].name;
+                    name.contains("clipboard")
+                        || matches!(
+                            name,
+                            "replay_macro" | "repeat_last_insert" | "insert_register"
+                        )
+                }
+                Binding::Typable(line) => line.contains("clipboard"),
+                Binding::Seq(_) | Binding::Macro(_) => true,
+                Binding::Menu(_) => false,
+            }
+        }
+        self.keymaps.lookup(view.mode, &path).is_some_and(reads)
+    }
+
+    /// Whether `key` may ask the tree ([`Context::syntax`]): an app builds
+    /// what answers only before such a key.
+    pub fn wants_syntax(&self, view: &HelixView, key: Key) -> bool {
+        if matches!(view.wait, Some(Wait::TextObject { .. })) {
             return true;
         }
         let mut path = view.path.clone();
         path.push(key);
-        self.keymaps.lookup(view.mode, &path).is_some()
+        fn asks(b: &Binding) -> bool {
+            match b {
+                Binding::Command(ix) => {
+                    let name = crate::commands::COMMANDS[*ix].name;
+                    [
+                        "_function",
+                        "_class",
+                        "_comment",
+                        "_sibling",
+                        "parent_node",
+                        "_selection",
+                    ]
+                    .iter()
+                    .any(|part| name.ends_with(part) || name.contains("parent_node"))
+                        || matches!(name, "repeat_last_motion" | "replay_macro")
+                }
+                Binding::Seq(_) | Binding::Macro(_) => true,
+                Binding::Typable(_) | Binding::Menu(_) => false,
+            }
+        }
+        self.keymaps.lookup(view.mode, &path).is_some_and(asks)
+    }
+
+    /// Whether the engine has a meaning for `key` now: bound where the
+    /// view's pending keys stand, or awaited by a command or a prompt. An
+    /// app asks before it routes a chord to the engine.
+    pub fn takes(&self, view: &HelixView, key: Key) -> bool {
+        // Escape always: it lets go of the keys pending.
+        if view.wait.is_some() || view.prompt.is_some() || key.code == KeyCode::Esc {
+            return true;
+        }
+        if !view.path.is_empty() {
+            // A key no menu has ends the menu: the engine's to drop.
+            return true;
+        }
+        self.keymaps.lookup(view.mode, &[key]).is_some()
     }
 }
 
