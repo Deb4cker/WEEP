@@ -22,6 +22,9 @@ base64.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-native-certs = "0.8"
 encoding_rs = "0.8"
+# Where a redirect leads, and whether it is another origin; in the tree
+# already.
+url = "2"
 
 [dev-dependencies]
 tempfile.workspace = true

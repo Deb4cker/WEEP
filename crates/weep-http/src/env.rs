@@ -8,6 +8,12 @@
 //! values are marked [`Value::secret`], never printed by `Debug`, and the
 //! resolver hands them on as what must be masked wherever a request is
 //! shown.
+//!
+//! What is read is bounded ([`EnvironmentFile`]): a regular file whose real
+//! path, links followed, lies under the root, [`MAX_FILE`] bytes at most
+//! and [`MAX_ALL`] for one request file's together; any other is a
+//! [`Environments::problems`] row in words. A public file that is really a
+//! private one (a link to it) keeps the private marking.
 
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
@@ -161,35 +167,155 @@ impl Environments {
         self.by_name.get(name)
     }
 
-    fn add(&mut self, path: &Path, secret: bool) {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return;
-        };
-        let map = match serde_json::from_str::<Json>(&text) {
-            Ok(Json::Object(map)) => map,
-            Ok(_) => {
-                self.problems
-                    .push((path.to_path_buf(), "not an object of environments".into()));
-                return;
-            }
-            // serde_json's message names a line and a column, never the text.
-            Err(e) => {
-                self.problems.push((path.to_path_buf(), e.to_string()));
-                return;
+    /// The environments of one file, in its order.
+    fn add(&mut self, file: EnvironmentFile) -> Vec<String> {
+        let map = match file.environments() {
+            Ok(map) => map,
+            Err(why) => {
+                self.problems.push((file.path, why));
+                return Vec::new();
             }
         };
+        let mut names = Vec::new();
         for (name, variables) in map {
             let Json::Object(variables) = variables else {
                 continue;
             };
-            if !self.names.contains(&name) {
-                self.names.push(name.clone());
-            }
+            names.push(name.clone());
             let into = self.by_name.entry(name).or_default();
             for (key, json) in variables {
+                let secret = file.private;
                 into.0.insert(key, Value { json, secret });
             }
         }
+        names
+    }
+}
+
+/// The largest environment file read.
+pub const MAX_FILE: u64 = 1024 * 1024;
+
+/// The most read of all the environment files of one request file: the
+/// environment's selector reads them on the main thread.
+pub const MAX_ALL: u64 = 4 * 1024 * 1024;
+
+/// An environment file that is there: its text, or why it is not read.
+struct EnvironmentFile {
+    path: PathBuf,
+    /// The private file by its name, or a file that is really one.
+    private: bool,
+    text: Result<String, String>,
+}
+
+impl EnvironmentFile {
+    /// The object of environments. serde_json's message names a line and
+    /// a column, never the text.
+    fn environments(&self) -> Result<serde_json::Map<String, Json>, String> {
+        let text = self.text.as_ref().map_err(String::clone)?;
+        match serde_json::from_str::<Json>(text) {
+            Ok(Json::Object(map)) => Ok(map),
+            Ok(_) => Err("not an object of environments".into()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// What tells one file on disk from another whatever path leads to it.
+#[cfg(unix)]
+type Identity = (u64, u64);
+#[cfg(not(unix))]
+type Identity = PathBuf;
+
+/// The identity of the file `path` leads to, links followed.
+fn identity(path: &Path) -> Option<Identity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    path.canonicalize().ok()
+}
+
+/// The reader of a request file's environment files: the one way to them.
+struct Files {
+    /// The farthest first.
+    folders: Vec<PathBuf>,
+    /// The folder every file must really lie in, links followed.
+    within: PathBuf,
+    /// What the private files' names lead to.
+    privates: Vec<Identity>,
+    /// Bytes still to be read.
+    left: u64,
+}
+
+impl Files {
+    fn of(file: &Path, root: &Path) -> Files {
+        let folders = folders(file, root);
+        // The root, or the file's own folder for one outside it.
+        let within = match folders.first() {
+            Some(first) if first.starts_with(root) => root,
+            Some(first) => first,
+            None => root,
+        };
+        Files {
+            within: within
+                .canonicalize()
+                .unwrap_or_else(|_| within.to_path_buf()),
+            privates: folders
+                .iter()
+                .filter_map(|folder| identity(&folder.join(PRIVATE)))
+                .collect(),
+            left: MAX_ALL,
+            folders,
+        }
+    }
+
+    /// The file `name` of `folder`; `None` where there is none.
+    fn read(&mut self, folder: &Path, name: &str) -> Option<EnvironmentFile> {
+        let path = folder.join(name);
+        // The name itself, not what it links to: a link to nothing is said.
+        std::fs::symlink_metadata(&path).ok()?;
+        let real = path.canonicalize();
+        let private = name == PRIVATE
+            || real.as_deref().is_ok_and(is_private)
+            || identity(&path).is_some_and(|id| self.privates.contains(&id));
+        let text = real
+            .map_err(|e| e.to_string())
+            .and_then(|real| self.text(&real));
+        Some(EnvironmentFile {
+            path,
+            private,
+            text,
+        })
+    }
+
+    /// The text of the file at the real path `real`, or why not.
+    fn text(&mut self, real: &Path) -> Result<String, String> {
+        use std::io::Read;
+        if !real.starts_with(&self.within) {
+            return Err("it is a link out of the workspace".into());
+        }
+        // Asked before the file is opened: opening a pipe waits.
+        let meta = std::fs::metadata(real).map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("it is not a regular file".into());
+        }
+        let limit = MAX_FILE.min(self.left);
+        let mut bytes = Vec::new();
+        // The size is counted as it is read: a file may say another.
+        std::fs::File::open(real)
+            .and_then(|file| file.take(limit + 1).read_to_end(&mut bytes))
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err("it is larger than 1 MiB".into());
+        }
+        if bytes.len() as u64 > limit {
+            return Err("the environment files together are larger than 4 MiB".into());
+        }
+        self.left -= bytes.len() as u64;
+        String::from_utf8(bytes).map_err(|_| "it is not UTF-8 text".into())
     }
 }
 
@@ -269,14 +395,17 @@ fn key_range(text: &str, environment: &str, name: &str) -> Option<std::ops::Rang
 /// first, a nearer folder's before a farther one's). A dotted name is
 /// found by its first part.
 pub fn declared(file: &Path, root: &Path, environment: &str, name: &str) -> Option<Declared> {
-    let folders = folders(file, root);
-    for (file_name, private) in [(PRIVATE, true), (PUBLIC, false)] {
+    let mut files = Files::of(file, root);
+    let folders = files.folders.clone();
+    for file_name in [PRIVATE, PUBLIC] {
         for folder in folders.iter().rev() {
-            let path = folder.join(file_name);
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Some(found) = files.read(folder, file_name) else {
                 continue;
             };
-            let Ok(json) = serde_json::from_str::<Json>(&text) else {
+            let Ok(text) = &found.text else {
+                continue;
+            };
+            let Ok(json) = serde_json::from_str::<Json>(text) else {
                 continue;
             };
             let Some(variables) = json.get(environment).and_then(Json::as_object) else {
@@ -291,11 +420,11 @@ pub fn declared(file: &Path, root: &Path, environment: &str, name: &str) -> Opti
                 continue;
             }
             return Some(Declared {
-                name: (!private)
-                    .then(|| key_range(&text, environment, key))
+                name: (!found.private)
+                    .then(|| key_range(text, environment, key))
                     .flatten(),
-                path,
-                private,
+                private: found.private,
+                path: found.path,
             });
         }
     }
@@ -303,35 +432,31 @@ pub fn declared(file: &Path, root: &Path, environment: &str, name: &str) -> Opti
 }
 
 /// Reads the environments of the request file at `file` in the workspace
-/// at `root`. Reads files only; a missing one is no problem.
+/// at `root`. Reads files only; a missing one is no problem, one that is
+/// not read (a link out of the workspace, no regular file, too large) is.
 pub fn read(file: &Path, root: &Path) -> Environments {
-    let folders = folders(file, root);
+    let mut files = Files::of(file, root);
+    let folders = files.folders.clone();
     let mut all = Environments::default();
     // Public files first, the farthest first, then the private ones over
-    // them; the names in the nearest folder's order.
-    for folder in &folders {
-        all.add(&folder.join(PUBLIC), false);
-    }
-    for folder in &folders {
-        all.add(&folder.join(PRIVATE), true);
-    }
-    // The names: the nearest folder's first.
-    let mut names = Vec::new();
-    for folder in folders.iter().rev() {
-        for (file_name, _) in [(PUBLIC, false), (PRIVATE, true)] {
-            let Ok(text) = std::fs::read_to_string(folder.join(file_name)) else {
-                continue;
-            };
-            if let Ok(Json::Object(map)) = serde_json::from_str::<Json>(&text) {
-                for (name, v) in map {
-                    if v.is_object() && !names.contains(&name) {
-                        names.push(name);
-                    }
-                }
+    // them.
+    let mut names: Vec<(usize, Vec<String>)> = Vec::new();
+    for file_name in [PUBLIC, PRIVATE] {
+        for (depth, folder) in folders.iter().enumerate() {
+            if let Some(found) = files.read(folder, file_name) {
+                names.push((depth, all.add(found)));
             }
         }
     }
-    all.names = names;
+    // The names: the nearest folder's first, its public file's before its
+    // private one's.
+    names.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
+    let mut seen = std::collections::HashSet::new();
+    all.names = names
+        .into_iter()
+        .flat_map(|(_, names)| names)
+        .filter(|name| seen.insert(name.clone()))
+        .collect();
     all
 }
 
@@ -501,5 +626,110 @@ mod tests {
         std::fs::write(other.path().join(PUBLIC), r#"{"x": {"a": 1}}"#).unwrap();
         let all = read(&other.path().join("a.http"), root.path());
         assert_eq!(all.names(), ["x"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_a_device_a_pipe_and_a_large_file_are_refused_in_words() {
+        use std::os::unix::fs::symlink;
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("w");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(outer.path().join("out.json"), r#"{"dev": {"a": "OUT"}}"#).unwrap();
+        let file = root.join("a.http");
+        let public = root.join(PUBLIC);
+        let refused = |words: &str| {
+            let all = read(&file, &root);
+            assert_eq!(all.names().len(), 0, "{words}");
+            assert_eq!(all.problems.len(), 1, "{words}");
+            assert_eq!(all.problems[0].0, public);
+            assert!(all.problems[0].1.contains(words), "{:?}", all.problems);
+            assert!(declared(&file, &root, "dev", "a").is_none());
+        };
+        symlink(outer.path().join("out.json"), &public).unwrap();
+        refused("a link out of the workspace");
+        std::fs::remove_file(&public).unwrap();
+        symlink("/dev/zero", &public).unwrap();
+        refused("a link out of the workspace");
+        std::fs::remove_file(&public).unwrap();
+        // A pipe nobody writes to: reading it would wait for ever.
+        let made = std::process::Command::new("mkfifo").arg(&public).status();
+        if made.is_ok_and(|s| s.success()) {
+            refused("not a regular file");
+            std::fs::remove_file(&public).unwrap();
+        }
+        let large = format!(r#"{{"dev": {{"a": "{}"}}}}"#, "x".repeat(MAX_FILE as usize));
+        std::fs::write(&public, large).unwrap();
+        refused("larger than 1 MiB");
+        std::fs::remove_file(&public).unwrap();
+        std::fs::create_dir(&public).unwrap();
+        refused("not a regular file");
+        std::fs::remove_dir(&public).unwrap();
+        // A link that stays inside is read.
+        std::fs::write(root.join("shared.json"), r#"{"dev": {"a": "in"}}"#).unwrap();
+        symlink(root.join("shared.json"), &public).unwrap();
+        let all = read(&file, &root);
+        assert!(all.problems.is_empty());
+        assert_eq!(all.get("dev").unwrap().get("a").unwrap().json, json!("in"));
+        // So is a workspace that is itself reached through a link.
+        let link = outer.path().join("link");
+        symlink(&root, &link).unwrap();
+        assert_eq!(read(&link.join("a.http"), &link).names(), ["dev"]);
+    }
+
+    #[test]
+    fn all_the_files_of_a_request_together_are_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut folder = dir.path().to_path_buf();
+        for n in 0..8 {
+            folder = folder.join(format!("d{n}"));
+            std::fs::create_dir(&folder).unwrap();
+            let text = format!(r#"{{"e{n}": {{"a": "{}"}}}}"#, "x".repeat(1_000_000));
+            std::fs::write(folder.join(PUBLIC), text).unwrap();
+        }
+        let all = read(&folder.join("a.http"), dir.path());
+        assert_eq!(all.names(), ["e3", "e2", "e1", "e0"]);
+        assert_eq!(all.problems.len(), 4);
+        assert!(all.problems[0].1.contains("together are larger than 4 MiB"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_public_file_that_is_really_a_private_one_stays_private() {
+        use std::os::unix::fs::symlink;
+        let secret = r#"{"dev": {"token": "s3cret"}}"#;
+        let check = |root: &Path| {
+            let file = root.join("a.http");
+            let all = read(&file, root);
+            let token = all.get("dev").unwrap().get("token").unwrap();
+            assert!(token.secret);
+            assert!(!format!("{all:?}").contains("s3cret"));
+            let place = declared(&file, root, "dev", "token").unwrap();
+            assert!(place.private && place.name.is_none());
+        };
+        // A link to a file of the private name, wherever in the workspace.
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join(PRIVATE), secret).unwrap();
+        symlink(other.join(PRIVATE), dir.path().join(PUBLIC)).unwrap();
+        check(dir.path());
+        // Both names lead to one file of another name; a hard link.
+        for hard in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let kept = dir.path().join("kept.json");
+            std::fs::write(&kept, secret).unwrap();
+            for name in [PUBLIC, PRIVATE] {
+                if hard {
+                    std::fs::hard_link(&kept, dir.path().join(name)).unwrap();
+                } else {
+                    symlink(&kept, dir.path().join(name)).unwrap();
+                }
+            }
+            // The public one's value alone, as a nearer one would give it.
+            let mut files = Files::of(&dir.path().join("a.http"), dir.path());
+            assert!(files.read(dir.path(), PUBLIC).unwrap().private);
+            check(dir.path());
+        }
     }
 }

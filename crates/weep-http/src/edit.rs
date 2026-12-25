@@ -9,6 +9,7 @@
 use crate::env::Variables;
 use crate::parse::{self, BodyPart};
 use crate::resolve;
+use std::collections::HashSet;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,9 +196,10 @@ pub fn complete(text: &str, caret: usize, environment: Option<&Variables>) -> Co
                 items.push(item(label, ItemKind::Environment, "environment"));
             }
             let file = parse::parse(text);
+            let mut seen: HashSet<String> = items.iter().map(|i| i.label.clone()).collect();
             for variable in &file.variables {
                 let label = variable.name.text.as_str();
-                if !items.iter().any(|i| i.label == label) {
+                if seen.insert(label.to_string()) {
                     items.push(item(label, ItemKind::InPlace, "in this file"));
                 }
             }
@@ -312,6 +314,9 @@ fn uses_in(chars: &[char], range: Range<usize>, out: &mut Vec<Use>) {
                 i = j + 2;
                 continue;
             }
+            // No end on this line: none of its braces before `j` has one.
+            i = j;
+            continue;
         }
         i += 1;
     }
@@ -387,6 +392,11 @@ pub struct Unresolved {
 /// chosen environment (`environment`: its name and variables).
 pub fn unresolved(text: &str, environment: Option<(&str, &Variables)>) -> Vec<Unresolved> {
     let file = parse::parse(text);
+    let in_place: HashSet<&str> = file
+        .variables
+        .iter()
+        .map(|v| v.name.text.as_str())
+        .collect();
     uses(text)
         .into_iter()
         .filter_map(|used| {
@@ -397,7 +407,7 @@ pub fn unresolved(text: &str, environment: Option<(&str, &Variables)>) -> Vec<Un
                 }
                 format!("{{{{{name}}}}} is no dynamic variable WEEP knows")
             } else {
-                if file.variable(name).is_some()
+                if in_place.contains(name)
                     || environment.is_some_and(|(_, variables)| variables.get(name).is_some())
                 {
                     return None;
@@ -554,6 +564,12 @@ mod tests {
         assert!(unresolved("GET http://h/{{$random.integer(1, 5)}}\n", None).is_empty());
         // Half-typed text is no finding.
         assert!(unresolved("GET http://h/{{\nX: {{a\n", None).is_empty());
+        assert_eq!(unresolved("GET http://h/{{a\nX: {{b}}\n", None).len(), 1);
+        // A long line of braces nothing closes is read once.
+        let started = std::time::Instant::now();
+        let braces = format!("GET http://h/{}\n", "{".repeat(400_000));
+        assert!(unresolved(&braces, None).is_empty());
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[test]

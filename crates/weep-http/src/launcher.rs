@@ -56,6 +56,9 @@ pub fn run(call: &Call, out: &mut dyn Write) -> i32 {
     };
     let file = parse::parse(&text);
     let environments = env::read(&call.file, &call.root);
+    for (path, why) in &environments.problems {
+        let _ = writeln!(out, "{} is not read: {why}", path.display());
+    }
     let environment = match &call.environment {
         Some(name) => match environments.get(name) {
             Some(variables) => Some(variables),
@@ -80,9 +83,6 @@ pub fn run(call: &Call, out: &mut dyn Write) -> i32 {
         },
         None => None,
     };
-    for (path, why) in &environments.problems {
-        let _ = writeln!(out, "{} is not read: {why}", path.display());
-    }
     let requests: Vec<&Request> = match &call.request {
         Some(pick) => match file.pick(pick) {
             Some(request) => vec![request],

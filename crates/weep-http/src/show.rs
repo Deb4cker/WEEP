@@ -5,11 +5,30 @@
 use crate::send::{Body, Response};
 use std::time::Duration;
 
-/// JSON text laid out two spaces a level, if it is JSON. Keys keep their
-/// order and numbers their digits: only the blanks between tokens change.
-pub fn pretty_json(text: &str) -> Option<String> {
-    serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
-    let mut out = String::with_capacity(text.len() * 2);
+/// The most text JSON is laid out to; a body that would be longer so is
+/// shown as it was received.
+const MAX_LAID: usize = 8 * 1024 * 1024;
+
+/// The most lines of a body shown: a run tab holds a row for each. Laid
+/// out JSON of more is shown as it was received, any other body cut.
+const MAX_LINES: usize = 200_000;
+
+/// Whether `text` is JSON.
+pub fn is_json(text: &str) -> bool {
+    serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
+}
+
+/// JSON text laid out two spaces a level, if it is JSON and no more than
+/// `limit` bytes and `lines` lines so (deep nesting makes the blanks many
+/// times the text).
+/// Keys keep their order and numbers their digits: only the blanks
+/// between tokens change.
+fn pretty_json(text: &str, limit: usize, lines: usize) -> Option<String> {
+    if !is_json(text) {
+        return None;
+    }
+    let mut breaks = 0;
+    let mut out = String::with_capacity(text.len().min(limit));
     let mut depth = 0usize;
     let mut chars = text.chars().peekable();
     let indent = |out: &mut String, depth: usize| {
@@ -19,6 +38,9 @@ pub fn pretty_json(text: &str) -> Option<String> {
         }
     };
     while let Some(c) = chars.next() {
+        if out.len() > limit || breaks >= lines {
+            return None;
+        }
         match c {
             '"' => {
                 out.push(c);
@@ -46,16 +68,19 @@ pub fn pretty_json(text: &str) -> Option<String> {
                 } else {
                     out.push(c);
                     depth += 1;
+                    breaks += 1;
                     indent(&mut out, depth);
                 }
             }
             '}' | ']' => {
                 depth = depth.saturating_sub(1);
+                breaks += 1;
                 indent(&mut out, depth);
                 out.push(c);
             }
             ',' => {
                 out.push(c);
+                breaks += 1;
                 indent(&mut out, depth);
             }
             ':' => out.push_str(": "),
@@ -63,7 +88,7 @@ pub fn pretty_json(text: &str) -> Option<String> {
             c => out.push(c),
         }
     }
-    Some(out)
+    (out.len() <= limit && breaks < lines).then_some(out)
 }
 
 /// `0 bytes`, `1 byte`, `1.5 KB`, `2.0 MB`.
@@ -104,13 +129,28 @@ pub fn shown(response: &Response) -> String {
     match &response.body {
         Body::Empty => {}
         Body::Text { text, json } => {
-            let laid = json.then(|| pretty_json(text)).flatten();
+            let laid = json
+                .then(|| pretty_json(text, MAX_LAID, MAX_LINES))
+                .flatten();
             let text = laid.as_deref().unwrap_or(text);
-            out.push_str(text);
-            if !text.ends_with('\n') {
+            // Where the last line shown ends, when more follow.
+            let cut = text
+                .match_indices('\n')
+                .nth(MAX_LINES - 1)
+                .map(|(at, _)| at + 1)
+                .filter(|at| *at < text.len());
+            let shown = &text[..cut.unwrap_or(text.len())];
+            out.push_str(shown);
+            if !shown.ends_with('\n') {
                 out.push('\n');
             }
             out.push('\n');
+            if cut.is_some() {
+                out.push_str(&format!(
+                    "(the body is cut after {MAX_LINES} of its {} lines)\n",
+                    text.lines().count()
+                ));
+            }
         }
         Body::Binary { len } => {
             out.push_str(&format!(
@@ -199,7 +239,7 @@ pub fn response_document(output: &str) -> Option<String> {
             break;
         };
         let mut last = end;
-        if last > i && lines[last - 1].starts_with("(the body is cut at ") {
+        while last > i && lines[last - 1].starts_with("(the body is cut a") {
             last -= 1;
         }
         while last > i + 1 && lines[last - 1].is_empty() {
@@ -266,14 +306,73 @@ mod tests {
     #[test]
     fn json_is_laid_out_without_changing_a_token() {
         assert_eq!(
-            pretty_json(r#"{"b":1,"a":[1.50,{"x":"a,b:{}\"]"}],"e":{},"l":[ ],"n":null,"big":123456789012345678901234567890}"#)
+            pretty_json(r#"{"b":1,"a":[1.50,{"x":"a,b:{}\"]"}],"e":{},"l":[ ],"n":null,"big":123456789012345678901234567890}"#, 1 << 20, 100)
                 .unwrap(),
             "{\n  \"b\": 1,\n  \"a\": [\n    1.50,\n    {\n      \"x\": \"a,b:{}\\\"]\"\n    }\n  ],\n  \"e\": {},\n  \"l\": [],\n  \"n\": null,\n  \"big\": 123456789012345678901234567890\n}"
         );
-        assert_eq!(pretty_json("  7 ").unwrap(), "7");
-        assert_eq!(pretty_json("{\n  \"a\": 1\n}").unwrap(), "{\n  \"a\": 1\n}");
-        assert!(pretty_json("{").is_none());
-        assert!(pretty_json("plain").is_none());
+        assert_eq!(pretty_json("  7 ", 1 << 20, 100).unwrap(), "7");
+        assert_eq!(
+            pretty_json("{\n  \"a\": 1\n}", 1 << 20, 100).unwrap(),
+            "{\n  \"a\": 1\n}"
+        );
+        assert!(pretty_json("{", 1 << 20, 100).is_none());
+        assert!(pretty_json("plain", 1 << 20, 100).is_none());
+    }
+
+    #[test]
+    fn a_layout_past_the_bound_is_the_body_as_received() {
+        // 3000 levels: the blanks alone would be 18 MB.
+        let nested = |depth: usize| format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+        assert!(pretty_json(&nested(100), 1 << 20, 1000).unwrap().len() > 10_000);
+        // The checker itself refuses the deepest; what it takes is bounded.
+        let wide = format!(
+            "{}{}1{}",
+            "[".repeat(100),
+            "1,".repeat(100_000),
+            "]".repeat(100)
+        );
+        assert!(is_json(&wide));
+        assert!(pretty_json(&wide, MAX_LAID, usize::MAX).is_none());
+        assert!(pretty_json("[1,2,3]", 1000, 4).is_none());
+        assert!(pretty_json("[1,2,3]", 1000, 5).is_some());
+        assert!(pretty_json("[1,2,3]", 10, 5).is_none());
+        let mut response = Response {
+            version: "HTTP/1.1".into(),
+            status: 200,
+            reason: "OK".into(),
+            headers: Vec::new(),
+            body: Body::Text {
+                text: wide.clone(),
+                json: true,
+            },
+            elapsed: Duration::from_millis(12),
+            size: wide.len() as u64,
+            truncated: false,
+            redirects: Vec::new(),
+        };
+        let text = shown(&response);
+        assert!(text.len() < wide.len() + 200 && text.contains(&wide));
+
+        // A body of too many lines is cut, and the tab says so; the
+        // document made of it holds the lines alone.
+        response.truncated = true;
+        response.body = Body::Text {
+            text: "x\n".repeat(MAX_LINES + 5),
+            json: false,
+        };
+        let text = shown(&response);
+        assert!(text.contains(&format!(
+            "\nx\n\n(the body is cut after 200000 of its 200005 lines)\n(the body is cut at {})\n12 ms, ",
+            size_words(response.size)
+        )));
+        let document = response_document(&format!("GET http://h/\n\n{text}")).unwrap();
+        assert_eq!(document.lines().filter(|l| *l == "x").count(), MAX_LINES);
+        assert!(document.ends_with("x\nx\n"));
+        response.body = Body::Text {
+            text: "x\n".repeat(MAX_LINES),
+            json: false,
+        };
+        assert!(!shown(&response).contains("of its"));
     }
 
     #[test]

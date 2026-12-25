@@ -77,8 +77,13 @@ what is out. Keep it current, in the form of `docs/go.md`.
    by the selector for its environments' names. Its values are never on a command line, in a
    tab's title, in a notification, in `layout.json` or in a log: what the run says of the
    request is the request line **as written** (`GET {{base}}/users?t={{token}}`), and a
-   failure's words go through a mask of every private value in its plain, percent-encoded and
-   Base64 forms. The **response** is shown as the server sent it; a server that echoes a
+   failure's words, a refusal's and the addresses a redirect passed through go through a mask
+   of every private value: plain, percent-encoded in any way (either case of the digits, `+`
+   for a blank, encoded again inside another address), in other letter case, in Base64. An
+   environment file is read only where its real path, links followed, lies in the workspace,
+   and only as a regular file of 1 MiB at most, 4 MiB for all of them together; any other is
+   said with the reason. A public file that is a link to a private one is a private one. The
+   **response** is shown as the server sent it; a server that echoes a
    header back shows it in the tab (for the owner). Since the second pass the editing help
    reads both files too, off the main thread, for the chosen environment's **names** alone
    (completion, the unresolved-name warning, Go to Declaration); no value is kept in the
@@ -86,7 +91,9 @@ what is out. Keep it current, in the form of `docs/go.md`.
    file gives opens that file and selects nothing.
 7. **A `< file` body only from inside the workspace** (after links are followed) unless the
    user's own `weep.http.filesOutsideWorkspace` is on; the private environment file is never a
-   body, whatever the settings say; 64 MiB at most.
+   body, whatever the settings say; 64 MiB at most, a body of several parts 256 MiB. A
+   request's variables may give 16 MiB of text together, and in-place variables may name one
+   another 8 deep: past either the request is refused in words.
 8. **`{{$env.NAME}}` is off** unless the user's own `weep.http.systemEnvironment` is on: a
    cloned repository's request file would otherwise send a token from this machine's
    environment on one click. With the key on, such a value is masked as a private one is.
@@ -96,12 +103,15 @@ what is out. Keep it current, in the form of `docs/go.md`.
    kept from the one before. One exception since the second pass, on a click alone: the run
    tab's "Open response" writes the responses the tab already shows to a file in WEEP's
    **cache** (`http-responses/<pid>-<n>/`, the folder 0700 and the file 0600 on Unix), never
-   inside the workspace, opens it read-only and deletes it when its tab or window closes or WEEP quits.
+   inside the workspace, opens it read-only and deletes it when its tab or window closes or
+   WEEP quits. Deleted is only a file this very process wrote, by the exact path it wrote,
+   and its folder only when empty: that a path runs through the cache folder decides nothing.
 10. **HTTP/1.1, `http` and `https` only.** A request that names `HTTP/2` is sent as HTTP/1.1
     and the run says so; `GRAPHQL`, `WEBSOCKET` and `GRPC` requests and any other scheme are
     refused in words. TLS is rustls with the bundled roots, as the workspace's other clients.
     Second pass: a refused certificate is said in words with what to do; the user's own
-    `weep.http.caFile` names a PEM file of authorities trusted **beside the system's own**
+    `weep.http.caFile` names a PEM file (`~/` or a whole path; a relative one is refused, since
+    a run stands in the workspace) of authorities trusted **beside the system's own**
     (`ureq` cannot join a file with its bundled roots, so with the key set the roots are the
     file's and the system store's through rustls-native-certs); and the check is turned off
     for a request only by `"SSLConfiguration": {"verifyHostCertificate": false}` in the chosen
@@ -111,16 +121,24 @@ what is out. Keep it current, in the form of `docs/go.md`.
     with it off a **redirect's** host goes unchecked too: a request to an `http` address that may
     be led to `https` says so before it is sent. Client certificates
     (`clientCertificate`, `clientCertificateKey`) are not sent; the run says so.
-11. **Redirects** are followed (10 at most, the `Authorization` header not carried to another
-    host: `ureq`'s default) unless the request says `@no-redirect` or the user's
-    `weep.http.followRedirects` is off; the addresses passed through are listed.
+11. **Redirects** are followed by WEEP itself (`send.rs`; `ureq` carries every header but
+    `Authorization` and `Cookie` to any host), 10 at most, to `http` and `https` addresses,
+    unless the request says `@no-redirect` or the user's `weep.http.followRedirects` is off;
+    the addresses passed through are listed, masked. On the same origin (scheme, host and
+    port) every header stays, `Authorization` too. To another, `Authorization`,
+    `Proxy-Authorization`, `Cookie`, a written `Host` and every header holding a value of the
+    private file are left out. After 301, 302 and 303 a request with a body goes on as a GET
+    without it; a 307 or 308 to a request with a body, or whose method is no question, asks for
+    the same again elsewhere and is shown as the answer, not followed.
 12. **Time limits** of 60 seconds for the connection and 60 for the answer (the help page's
     defaults), the user's `weep.http.timeout` for both, a request's `@timeout` and
-    `@connection-timeout` over them.
+    `@connection-timeout` over them; none longer than a day. A request's redirects share its
+    time: the two limits together are the most the whole takes.
 13. **The response as text**: the status line, the headers, the body (text by the content
     type's charset; JSON laid out two spaces a level by a formatter of WEEP's own that changes
     only the blanks between tokens, so keys keep their order and numbers their digits; a
-    binary body by its size alone; 16 MiB read at most, the cut said), then the time and the
+    binary body by its size alone; 16 MiB read at most, 200,000 lines of it shown, each cut
+    said; JSON that laid out would pass 8 MiB or those lines is shown as received), then the time and the
     size. The charset is any label `encoding_rs` knows (the WHATWG's: `iso-8859-1` is read
     as windows-1252, as browsers do), a byte order mark going over it; no or an unknown label
     is UTF-8.
@@ -199,7 +217,7 @@ Second pass (2026-12-24):
 
 ### Step 1: `crates/weep-http`
 
-Free of gpui; `serde`, `serde_json`, `ureq`, `base64`.
+Free of gpui; `serde`, `serde_json`, `ureq`, `base64`, `encoding_rs`, `url`.
 
 - `parse`: a file read line by line, nothing fails. `HttpFile` holds the in-place variables
   (`@name = value`) and the requests; a `Request` its place (from 1), its name (`### name`,
@@ -310,9 +328,14 @@ reStructuredText by it.
   name, else the file's name and the request's place (`users.http #3`): never the address.
 - **The start**: `weep_run::http` resolves the row to the launcher's call
   (`RunConfig::command`); `workspace/runs.rs`' `config_command` adds the chosen environment
-  and the user's keys (`weep_run::http::apply`, `workspace/http.rs`' `http_start`), and
-  `launch_config` first writes the request file's unsaved text (`http_before_start`), since
-  the launcher reads the file. `main.rs` answers `--weep-http` before anything else starts.
+  and the user's keys (`weep_run::http::apply`, `workspace/http.rs`' `http_start`), and the
+  unsaved text of every request file the start sends from, its `dependsOn` rows' too, is
+  written first (`http_save_request_files`), since the launcher reads the file; where a save
+  fails nothing is sent and a notification says so. **Rerun** goes the same way
+  (`runs.rs`' `prepare_run`), so it runs with the environment, the settings and the text as
+  they are then. A row that says `#2` keeps what its file's requests were
+  (`weep_http::rows::Started`): the rerun looks for the same request, moved or itself edited,
+  and says so and sends nothing where it is gone. `main.rs` answers `--weep-http` before anything else starts.
 - **`run/run-in-context`** (Ctrl+Shift+R) with the caret anywhere in a request runs that
   request (`http_request_at_caret`), not only on its first line.
 - **The environment**: `weep/http/select-environment` opens Fleet's selector ("HTTP
@@ -421,6 +444,39 @@ root, nearest first; `env.rs`' test). **The corpus' CRLF case**: `.gitattributes
 `tests/tls.rs` 2; `weep-syntax`'s `tests/http.rs` 13; the app's 1063. The Windows cross check
 (`tools/windows/cross.sh check --workspace --all-targets`) compiles; nothing ran there.
 
+### Step 6: the review's fixes (2026-12-24)
+
+What a review found, each with a test that fails without its fix (the rules are in the
+decisions above):
+
+- A user's own file opened by a path with `..` through `http-responses/` was deleted when its
+  tab closed; two windows' first responses had one folder (`workspace/http.rs`: `WRITTEN`,
+  `write_response`, `delete_response`).
+- A "Redirected from" line, a refused body file's path and a refused scheme printed a private
+  value; headers followed a redirect to another host (`resolve.rs`, `send.rs`).
+- Environment files were read through links out of the workspace, from devices and pipes,
+  without a limit (`env.rs`).
+- Steps that grew with the square of the text, or worse: the blank lines round a body, a
+  request's name counted for each request, braces nothing closes, JSON nested deep, in-place
+  variables that multiply. `parse.rs`' test reads nine shapes of file at two sizes.
+- A rerun ran the command of the first start; a failed save sent the old text; a
+  `dependsOn` row's file was not saved.
+- An enormous `@timeout` overflowed the clock.
+- **The run tab** made an element for every line of its output in every frame, whatever the
+  run (any type's, in the `fleet` skin): a 16 MiB body of 280,000 lines held the window up
+  for 17 s and 3 GB, and each later frame for over a second. Now only the lines in view are
+  elements and have their links looked for, in both skins, with each line's wrapping kept
+  (`run_tool.rs`' `Wraps`, `in_view`): 0.1 s of the main thread, 340 MB, and nothing worth
+  measuring for a page down. A line over 64 KiB has no links.
+
+Seen on Linux through `xprobe.py` in both skins: a rerun after a request was typed before
+`#2` (sent as `#3`), after another environment was chosen, with a file changed on disk under
+unsaved text (nothing sent, said), a `dependsOn` request's unsaved text sent, a 16 MiB body's
+end with the cut said, its document opened, 0600, and gone with its tab, a linked environment
+file refused in the selector; a rerun of a request deleted meanwhile (nothing sent, said) and
+a user's file opened through the cache folder left alone, where the build before sent another
+request and deleted the file.
+
 ## What makes the tool show
 
 | Thing | Shows or runs when |
@@ -442,7 +498,7 @@ No thread, timer or process is added to a WEEP in which no request was started.
 | What goes out | When | WEEP's guard |
 |---|---|---|
 | The request as written, to the host it names | The user's start of that request | Nothing before the start; an unresolved name, `$env` without its key, a body file outside the workspace or the private file as a body refuse it; `http` and `https` only |
-| Requests to the addresses a 3xx answer names | While following that request's redirects | 10 at most; `Authorization` not carried to another host; `@no-redirect` or `weep.http.followRedirects` |
+| Requests to the addresses a 3xx answer names | While following that request's redirects | 10 at most; to another origin no `Authorization`, `Proxy-Authorization`, `Cookie`, written `Host` or header with a private value (decision 11); `@no-redirect` or `weep.http.followRedirects` |
 | A DNS lookup of the request's host | With the request | None beyond the above |
 | A proxy | `ureq` reads the usual proxy variables of the process's environment | The user's own environment |
 | Cookies | Never: none kept, none sent but a `Cookie` header the request writes itself | No jar |
@@ -560,7 +616,11 @@ was not run again for the second pass.
 - The unresolved names' warnings are not looked at again when another program changes an
   environment file (only on an edit, a save in WEEP or a choice of environment).
 - A name taken from the popup between `{{` and `}}` leaves the caret before the `}}`.
-- `http-responses/` is not swept at start (a killed WEEP leaves its open documents' files).
+- `http-responses/` is not swept at start (a killed WEEP leaves its open documents' files), and
+  such a leftover is not deleted when it is opened and closed again: another process wrote it.
+- Unsaved text of an environment file is not written before a start; the disk's is read.
+- A request edited together with others around it, so that nothing tells which it was, counts as
+  gone for a rerun.
 - One environment for the workspace, not one per file.
 - A request file outside the workspace reads environment files from its own folder alone.
 - The Settings rows and the action in Goto come when the index is next read after a first

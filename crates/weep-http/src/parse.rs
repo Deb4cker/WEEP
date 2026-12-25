@@ -7,6 +7,7 @@
 //! response handler script, a response written to a file) is kept as a
 //! [`Skipped`] with its reason, for the run to say.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -131,6 +132,8 @@ pub struct Request {
     pub body: Vec<BodyPart>,
     pub tags: Tags,
     pub skipped: Vec<Skipped>,
+    /// Whether the first `Content-Type` names a `multipart/` body.
+    multipart: bool,
 }
 
 impl Request {
@@ -203,20 +206,25 @@ impl HttpFile {
     /// What names `request` among the file's: its name where it has one
     /// that no other request has, else its place.
     pub fn pick_of(&self, request: &Request) -> Pick {
-        match &request.name {
-            Some(name)
-                if !name.text.starts_with('#')
-                    && self
-                        .requests
-                        .iter()
-                        .filter(|r| r.name.as_ref().is_some_and(|n| n.text == name.text))
-                        .count()
-                        == 1 =>
-            {
-                Pick::Name(name.text.clone())
-            }
-            _ => Pick::Number(request.number),
+        let name = request.name.as_ref().map(|n| n.text.as_str());
+        let named = |r: &&Request| r.name.as_ref().map(|n| n.text.as_str()) == name;
+        pick(request, self.requests.iter().filter(named).count())
+    }
+
+    /// [`HttpFile::pick_of`] for every request, in order: the names are
+    /// counted once.
+    pub fn picks(&self) -> Vec<Pick> {
+        let mut named: HashMap<&str, usize> = HashMap::new();
+        for name in self.requests.iter().filter_map(|r| r.name.as_ref()) {
+            *named.entry(name.text.as_str()).or_default() += 1;
         }
+        self.requests
+            .iter()
+            .map(|r| {
+                let count = r.name.as_ref().and_then(|n| named.get(n.text.as_str()));
+                pick(r, count.copied().unwrap_or(0))
+            })
+            .collect()
     }
 
     /// The value of in-place variable `name`: the last one written.
@@ -226,6 +234,14 @@ impl HttpFile {
             .rev()
             .find(|v| v.name.text == name)
             .map(|v| v.value.text.as_str())
+    }
+}
+
+/// What names `request`, `named` requests of the file having its name.
+fn pick(request: &Request, named: usize) -> Pick {
+    match &request.name {
+        Some(name) if named == 1 && !name.text.starts_with('#') => Pick::Name(name.text.clone()),
+        _ => Pick::Number(request.number),
     }
 }
 
@@ -311,7 +327,12 @@ fn comment(text: &str) -> Option<&str> {
 fn duration(text: &str) -> Option<Duration> {
     let text = text.trim();
     let digits = text.chars().take_while(char::is_ascii_digit).count();
-    let n: u64 = text[..digits].parse().ok()?;
+    if digits == 0 {
+        return None;
+    }
+    // More than a number holds is a long time, not none; the sender caps
+    // it (`send::MAX_WAIT`).
+    let n: u64 = text[..digits].parse().unwrap_or(u64::MAX);
     match text[digits..].trim() {
         "" | "s" => Some(Duration::from_secs(n)),
         "ms" => Some(Duration::from_millis(n)),
@@ -375,22 +396,21 @@ pub fn parse(text: &str) -> HttpFile {
     let mut current: Option<Request> = None;
     // The body's text lines gathered so far, with the chars they cover.
     let mut body: Vec<(usize, usize, &str)> = Vec::new();
+    // Whether the current request's `Content-Type` was read.
+    let mut content_type = false;
     let mut i = 0;
 
+    // Every step here is linear in the text: the app reads a request file
+    // on the main thread as it opens and after each edit.
     fn flush_body(body: &mut Vec<(usize, usize, &str)>, request: &mut Request) {
         // Blank lines at both ends are not the body's.
-        while body.first().is_some_and(|l| l.2.trim().is_empty()) {
-            body.remove(0);
-        }
-        while body.last().is_some_and(|l| l.2.trim().is_empty()) {
-            body.pop();
-        }
-        if let (Some(first), Some(last)) = (body.first(), body.last()) {
-            let multipart = request
-                .header("Content-Type")
-                .is_some_and(|v| v.to_ascii_lowercase().starts_with("multipart/"));
-            let joint = if multipart { "\r\n" } else { "\n" };
-            let text = body.iter().map(|l| l.2).collect::<Vec<_>>().join(joint);
+        let blank = |l: &&(usize, usize, &str)| l.2.trim().is_empty();
+        let from = body.iter().take_while(blank).count();
+        let blank_after = body[from..].iter().rev().take_while(blank).count();
+        let lines = &body[from..body.len() - blank_after];
+        if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
+            let joint = if request.multipart { "\r\n" } else { "\n" };
+            let text = lines.iter().map(|l| l.2).collect::<Vec<_>>().join(joint);
             request.body.push(BodyPart::Text(Spanned {
                 text,
                 range: first.0..last.1,
@@ -568,7 +588,9 @@ pub fn parse(text: &str) -> HttpFile {
                     body: Vec::new(),
                     tags: taken.tags,
                     skipped: taken.skipped,
+                    multipart: false,
                 });
+                content_type = false;
                 state = State::Headers;
             }
             State::Headers | State::Body => {
@@ -648,9 +670,15 @@ pub fn parse(text: &str) -> HttpFile {
                     if let Some((name, _)) = text.split_once(':') {
                         if header_name(name.trim()) {
                             let n = name.chars().count();
+                            let value = trimmed(line, n + 1, usize::MAX);
+                            if !content_type && name.trim().eq_ignore_ascii_case("content-type") {
+                                content_type = true;
+                                let kind = value.text.to_ascii_lowercase();
+                                request.multipart = kind.starts_with("multipart/");
+                            }
                             request.headers.push(Header {
                                 name: trimmed(line, 0, n),
-                                value: trimmed(line, n + 1, usize::MAX),
+                                value,
                             });
                             request.range.end = line.end();
                             continue;
@@ -892,5 +920,71 @@ Host: h.test
         assert_eq!(file.pick(&Pick::parse("a")).unwrap().number, 1);
         assert!(file.pick(&Pick::parse("#9")).is_none());
         assert_eq!(Pick::parse("#2").text(), "#2");
+    }
+
+    /// The time `f` takes, the best of three.
+    fn time(f: &dyn Fn()) -> Duration {
+        (0..3)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                f();
+                started.elapsed()
+            })
+            .min()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_large_file_is_read_in_a_time_linear_in_its_size() {
+        // One line many times over, in each place a line can stand. Eight
+        // times the text: some 8 times the time where the reader is
+        // linear, 64 where it is not.
+        let head = "POST http://h\nContent-Type: a/b\n\n";
+        let shapes: [(&str, String, &str); 9] = [
+            ("blank lines of a body", head.into(), "\n"),
+            ("body lines", head.into(), "a: b\n"),
+            ("body files", format!("{head}x\n"), "< ./a\n"),
+            ("headers", "GET http://h\n".into(), "A: b\n"),
+            ("no headers", "GET http://h\n".into(), "nothing\n"),
+            ("an address", "GET http://h\n".into(), "  /a\n"),
+            ("named requests", String::new(), "### a b\nGET http://h\n"),
+            ("open scripts", String::new(), "GET h\n> {% x\n###\n"),
+            ("variables", String::new(), "@a = {{b}}\n"),
+        ];
+        for (what, start, line) in &shapes {
+            let text = |n: usize| format!("{start}{}", line.repeat(n));
+            let (small, large) = (text(20_000), text(160_000));
+            let read = |text: &str| {
+                let file = parse(text);
+                assert_eq!(file.picks().len(), file.requests.len());
+            };
+            read(&small);
+            let one = time(&|| read(&small));
+            let eight = time(&|| read(&large));
+            assert!(
+                eight < one * 30 + Duration::from_millis(200),
+                "{what}: {one:?}, then {eight:?} for 8 times the text"
+            );
+        }
+    }
+
+    #[test]
+    fn blank_lines_round_a_body_are_not_its_own() {
+        let file = parse("POST http://h\n\n\n \n\none\n\ntwo\n\n \n");
+        assert!(
+            matches!(&file.requests[0].body[..], [BodyPart::Text(s)] if s.text == "one\n\ntwo")
+        );
+        assert_eq!(file.picks(), [Pick::Number(1)]);
+        assert!(parse("POST http://h\n\n\n\n").requests[0].body.is_empty());
+    }
+
+    #[test]
+    fn a_time_past_any_number_is_a_long_one() {
+        let file = parse("# @timeout 99999999999999999999999999 m\n# @connection-timeout 18446744073709551615\nGET http://h\n# @timeout\n");
+        let tags = &file.requests[0].tags;
+        assert_eq!(tags.timeout, Some(Duration::from_secs(u64::MAX)));
+        assert_eq!(tags.connection_timeout, Some(Duration::from_secs(u64::MAX)));
+        assert_eq!(duration("soon"), None);
+        assert_eq!(duration(""), None);
     }
 }

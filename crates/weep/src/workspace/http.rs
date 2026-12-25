@@ -12,14 +12,15 @@
 //!   reads.
 //! - The user's own `weep.http.*` keys on each start.
 //! - `run/run-in-context` with the caret anywhere in a request.
-//! - The request file's unsaved text written before a start.
+//! - The request files' unsaved text written before a start, or nothing
+//!   started; a rerun's request looked for in its file as it is now.
 //! - The response as a document: the run tab's "Open response" row
 //!   (`pack::run_offer`) writes the run's responses, in the request
 //!   files' own form (`weep_http::show::response_document`), to a file in
 //!   WEEP's cache (`http-responses/`, the owner's alone), opened
 //!   read-only with its headers folded and its body painted by its
-//!   content type through the request files' own layers; the file goes
-//!   when its tab closes. Never inside the workspace.
+//!   content type through the request files' own layers; the file, if
+//!   this process wrote it, goes when its tab closes. Never inside the workspace.
 //! - Editing help (`weep_http::edit`), through the hooks a SQL file's
 //!   has (`workspace/sql_complete.rs`): completion of a `{{variable}}`'s
 //!   name (the chosen environment's, the file's own, the dynamic ones), a
@@ -41,7 +42,9 @@ use crate::editor::smart::Candidate;
 use crate::selector_popup::{Choice, Entry};
 use gpui::{Subscription, WeakEntity};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use weep_http::edit::{self, ItemKind};
+use weep_http::rows::Started;
 use weep_lsp::lsp_types::{
     self as lsp, CompletionItem, CompletionItemKind, CompletionItemLabelDetails,
 };
@@ -69,9 +72,38 @@ fn responses_dir() -> Option<PathBuf> {
     super::manifest::cache_dir(RESPONSES, |k| std::env::var_os(k))
 }
 
-/// Whether `path` is a response document WEEP wrote.
+/// The response documents this process wrote and has not deleted, by the
+/// very paths they were written to: the only files deleted here. Where a
+/// path merely lies in the cache folder decides nothing: one with a `..`
+/// in it names a file somewhere else.
+static WRITTEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// The next response folder's number, one for all of WEEP's windows.
+static RESPONSE: AtomicU64 = AtomicU64::new(1);
+
+fn written() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    WRITTEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether `path` is shown as a response document: read-only, with
+/// nothing in it to run, not among the recent files. One this process
+/// wrote, or one an earlier WEEP left in the folder; its real place
+/// counts.
 pub(super) fn is_response(path: &Path) -> bool {
-    responses_dir().is_some_and(|dir| path.starts_with(dir))
+    // Asked of every file: the disk only for a path that names the folder.
+    let named = path.components().any(|c| c.as_os_str() == RESPONSES);
+    named
+        && (written().iter().any(|p| p == path)
+            || responses_dir().is_some_and(|dir| really_in(path, &dir)))
+}
+
+/// Whether the file `path` names lies in `dir` once links and `..` are
+/// followed.
+fn really_in(path: &Path, dir: &Path) -> bool {
+    match (path.canonicalize(), dir.canonicalize()) {
+        (Ok(path), Ok(dir)) => path.starts_with(dir),
+        _ => false,
+    }
 }
 
 /// A response document's file name for the run named `run`: the name
@@ -101,41 +133,74 @@ fn response_file_name(run: &str) -> String {
 /// The rows of a response document's status lines: where its headers
 /// fold.
 fn status_rows(document: &str) -> Vec<usize> {
-    document
-        .lines()
-        .enumerate()
-        .filter(|(row, line)| {
-            weep_http::parse::is_status_line(line)
-                && (*row == 0
-                    || document
-                        .lines()
-                        .nth(row - 1)
-                        .is_some_and(|above| above.starts_with("###")))
-        })
-        .map(|(row, _)| row)
-        .collect()
+    let mut opens = true;
+    let mut rows = Vec::new();
+    for (row, line) in document.lines().enumerate() {
+        if opens && weep_http::parse::is_status_line(line) {
+            rows.push(row);
+        }
+        opens = line.starts_with("###");
+    }
+    rows
 }
 
-/// Writes a response document for the owner alone; the folder is made
-/// for it and is its alone.
-fn write_response(folder: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(folder)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
-    }
-    let path = folder.join(name);
+/// Writes a response document for the owner alone, in a folder made for
+/// it in `base`: never over a file or into a folder that is there already,
+/// whichever process or window made it.
+fn write_response(base: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    let mut folders = std::fs::DirBuilder::new();
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        folders.mode(0o700);
         options.mode(0o600);
     }
+    folders.recursive(true).create(base)?;
+    folders.recursive(false);
+    let folder = loop {
+        // An earlier process of the same id may have left its own.
+        let number = RESPONSE.fetch_add(1, Ordering::SeqCst);
+        let folder = base.join(format!("{}-{number}", std::process::id()));
+        match folders.create(&folder) {
+            Ok(()) => break folder,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    };
+    let path = folder.join(name);
     use std::io::Write;
-    options.open(&path)?.write_all(text.as_bytes())?;
+    let mut file = options.open(&path)?;
+    // From here on the file is WEEP's own, also when it is not whole.
+    written().push(path.clone());
+    if let Err(e) = file.write_all(text.as_bytes()) {
+        drop(file);
+        delete_response(&path);
+        return Err(e);
+    }
     Ok(path)
+}
+
+/// Deletes the response document at `path`, if this process wrote it, and
+/// the folder made for it, if nothing else is in it. Whether it was one.
+fn delete_response(path: &Path) -> bool {
+    let mut written = written();
+    let Some(ix) = written.iter().position(|p| p == path) else {
+        return false;
+    };
+    let path = written.swap_remove(ix);
+    drop(written);
+    let _ = std::fs::remove_file(&path);
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::remove_dir(folder);
+    }
+    true
+}
+
+/// Whether two paths name one file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 fn item_kind(kind: ItemKind) -> CompletionItemKind {
@@ -197,8 +262,6 @@ pub(super) struct State {
     /// The request files' documents watched for names nothing gives, and
     /// the environment files' for their saves.
     docs: Vec<(WeakEntity<Document>, Subscription)>,
-    /// The response documents opened, for the next one's folder.
-    responses: usize,
 }
 
 impl State {
@@ -206,7 +269,6 @@ impl State {
         State {
             environment: Layout::load_http_environment(root),
             docs: Vec::new(),
-            responses: 0,
         }
     }
 }
@@ -241,6 +303,19 @@ fn status_words(chosen: Option<&str>) -> (String, String) {
             "Requests run with no environment. Click to choose one".to_string(),
         ),
     }
+}
+
+/// The request files `steps` send from, their dependencies' among them.
+fn request_files(steps: &[crate::run_tool::RunStep]) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = steps
+        .iter()
+        .filter(|step| weep_run::http::is_row(&step.kind))
+        .filter_map(|step| weep_http::Call::parse(&step.command.args))
+        .map(|call| call.file)
+        .collect();
+    files.sort();
+    files.dedup();
+    files
 }
 
 /// The request the caret (a char offset) is in: the last that starts at
@@ -314,6 +389,16 @@ impl Workspace {
             return;
         };
         let environments = weep_http::env::read(&path, &self.root);
+        if let Some((file, why)) = environments.problems.first() {
+            let file = file.strip_prefix(&self.root).unwrap_or(file);
+            let message = format!("{}: {why}", file.display());
+            self.notify(
+                Level::Info,
+                "An environment file is not read",
+                Some(message),
+                cx,
+            );
+        }
         let current = self.http.environment.clone().unwrap_or_default();
         self.open_selector(
             Selects::HttpEnvironment,
@@ -350,23 +435,107 @@ impl Workspace {
         }
     }
 
-    /// Before a `weep.http` row starts: its request file's unsaved text is
-    /// written, since the launcher reads the file.
-    pub(super) fn http_before_start(&mut self, config: &RunConfig, cx: &mut Context<Self>) {
-        if !weep_run::http::is_row(&config.kind) {
-            return;
+    /// Before the steps of a start run: the unsaved text of every request
+    /// file they send from is written, since the launcher reads the file.
+    /// Where it could not be written nothing starts: what is on the disk
+    /// is not the request the user sees.
+    pub(super) fn http_save_request_files(
+        &mut self,
+        steps: &[crate::run_tool::RunStep],
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let files = request_files(steps);
+        if files.is_empty() {
+            return Ok(());
         }
-        let Some(file) = config.rest.get("file").and_then(|v| v.as_str()) else {
-            return;
+        let unsaved = |this: &Self, cx: &App| -> Vec<(EntityId, PathBuf)> {
+            this.documents
+                .iter()
+                .filter(|d| d.read(cx).is_dirty())
+                .filter_map(|d| Some((d.entity_id(), d.read(cx).path.clone()?)))
+                .filter(|(_, path)| files.iter().any(|file| same_file(file, path)))
+                .collect()
         };
+        let open: Vec<EntityId> = unsaved(self, cx).into_iter().map(|(id, _)| id).collect();
+        self.save_documents(&open, cx);
+        // A document whose save failed, or that no tab shows, is still so.
+        match unsaved(self, cx).first() {
+            Some((_, path)) => Err(format!(
+                "Nothing was sent: the changes in {} are not saved",
+                path.file_name().unwrap_or_default().display()
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// The text of the request file a row names, as a start sends it: the
+    /// open document's, which is written first, else the disk's.
+    fn http_row_file(&self, config: &RunConfig, cx: &App) -> Option<(PathBuf, String)> {
+        let file = config.rest.get("file").and_then(|v| v.as_str())?;
         let path = self.root.join(file);
-        let open: Vec<EntityId> = self
+        let open = self
             .documents
             .iter()
-            .filter(|d| d.read(cx).path.as_deref() == Some(path.as_path()))
-            .map(|d| d.entity_id())
-            .collect();
-        self.save_documents(&open, cx);
+            .map(|d| d.read(cx))
+            .find(|d| d.path.as_deref().is_some_and(|open| same_file(open, &path)));
+        let text = match open {
+            Some(document) => document.buffer.text(),
+            None => std::fs::read_to_string(&path).ok()?,
+        };
+        Some((path, text))
+    }
+
+    /// A request's row about to start, with what finds the request again
+    /// in its file by the next rerun; a row of run.json and any other
+    /// type's as it is.
+    pub(super) fn http_started(&self, mut config: RunConfig, cx: &App) -> RunConfig {
+        if weep_run::http::is_row(&config.kind) && config.line.is_none() {
+            let request = config.rest.get("request").and_then(|v| v.as_str());
+            let started = request.and_then(|request| {
+                let (_, text) = self.http_row_file(&config, cx)?;
+                Started::of(&text, request)
+            });
+            if let Some(started) = started {
+                started.keep(&mut config.rest);
+            }
+        }
+        config
+    }
+
+    /// The row that runs the request `config` was started for, as its file
+    /// is now: `#2` may be another's place by then. An error says it is
+    /// gone. A row of run.json as the file has it now; any other row as it
+    /// is.
+    pub(super) fn http_row_now(&self, config: &RunConfig, cx: &App) -> Result<RunConfig, String> {
+        if !weep_run::http::is_row(&config.kind) {
+            return Ok(config.clone());
+        }
+        if config.line.is_some() {
+            let configs = self.run_configurations(cx)?;
+            let now = configs
+                .iter()
+                .find(|c| *c == config)
+                .or_else(|| configs.iter().find(|c| c.name == config.name));
+            return now.cloned().ok_or_else(|| {
+                format!(
+                    "Nothing was sent: '{}' is no longer in run.json",
+                    config.name
+                )
+            });
+        }
+        let request = config.rest.get("request").and_then(|v| v.as_str());
+        let Some((started, request)) = Started::kept(&config.rest).zip(request) else {
+            return Ok(config.clone());
+        };
+        self.http_row_file(config, cx)
+            .and_then(|(path, text)| started.row_in(&path, &self.root, &text, request))
+            .and_then(|row| serde_json::from_value(row).ok())
+            .ok_or_else(|| {
+                format!(
+                    "Nothing was sent: the request '{}' is no longer in its file",
+                    config.name
+                )
+            })
     }
 
     /// In a request file, the row of the request the caret is in
@@ -406,9 +575,7 @@ impl Workspace {
             );
             return;
         };
-        self.http.responses += 1;
-        let folder = dir.join(format!("{}-{}", std::process::id(), self.http.responses));
-        let path = match write_response(&folder, &response_file_name(&name), &text) {
+        let path = match write_response(&dir, &response_file_name(&name), &text) {
             Ok(path) => path,
             Err(e) => {
                 self.notify_error(
@@ -440,13 +607,7 @@ impl Workspace {
     /// A document no tab shows any more: a response document's file goes
     /// with its tab, and its folder.
     pub(super) fn http_document_closed(&mut self, path: &Path) {
-        if !is_response(path) {
-            return;
-        }
-        let _ = std::fs::remove_file(path);
-        if let Some(folder) = path.parent() {
-            let _ = std::fs::remove_dir(folder);
-        }
+        delete_response(path);
     }
 
     /// The window closes or WEEP quits: its response documents' files go
@@ -830,5 +991,90 @@ mod tests {
         assert_eq!(at("GET http://h/2"), Some(2));
         assert_eq!(request_at(&file, text.len()).map(|r| r.number), Some(2));
         assert!(request_at(&weep_http::parse(""), 0).is_none());
+    }
+
+    #[test]
+    fn only_a_file_written_here_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join(RESPONSES);
+        let written = write_response(&base, "a response.http", "HTTP/1.1 200 OK\n").unwrap();
+        let folder = written.parent().unwrap().to_path_buf();
+        // The user's own file, opened by a path through the folder.
+        let own = dir.path().join("own.http");
+        std::fs::write(&own, "GET http://h\n").unwrap();
+        let through = folder.join("..").join("..").join("own.http");
+        assert!(through.starts_with(&base) && through.exists());
+        assert!(!really_in(&through, &base) && really_in(&written, &base));
+        assert!(!delete_response(&through) && own.exists());
+        // Another file in the folder, and the document by another path.
+        let other = folder.join("other.http");
+        std::fs::write(&other, "x").unwrap();
+        assert!(!delete_response(&other) && other.exists());
+        let again = folder.join("..").join(folder.file_name().unwrap());
+        assert!(!delete_response(&again.join("a response.http")) && written.exists());
+        // The document itself goes, its folder only once it is empty.
+        assert!(delete_response(&written) && !written.exists());
+        assert!(folder.exists() && other.exists());
+        // A second time there is nothing of WEEP's there.
+        std::fs::write(&written, "the user's").unwrap();
+        assert!(!delete_response(&written) && written.exists());
+    }
+
+    #[test]
+    fn each_response_has_a_folder_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        // What another process of this id left is not written into.
+        let next = RESPONSE.load(Ordering::SeqCst);
+        for number in next..next + 50 {
+            let left = dir.path().join(format!("{}-{number}", std::process::id()));
+            std::fs::create_dir(&left).unwrap();
+            std::fs::write(left.join("a.http"), "left").unwrap();
+        }
+        // Two windows at once.
+        let write = |text: &'static str| {
+            let base = dir.path().to_path_buf();
+            std::thread::spawn(move || {
+                (0..20)
+                    .map(|_| write_response(&base, "a.http", text).unwrap())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let (one, two) = (write("one"), write("two"));
+        let (one, two) = (one.join().unwrap(), two.join().unwrap());
+        for (paths, text) in [(&one, "one"), (&two, "two")] {
+            for path in paths {
+                assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = |p: &Path| p.metadata().unwrap().permissions().mode() & 0o777;
+                    assert_eq!((mode(path), mode(path.parent().unwrap())), (0o600, 0o700));
+                }
+                assert!(delete_response(path) && !path.parent().unwrap().exists());
+            }
+        }
+    }
+
+    #[test]
+    fn the_request_files_of_a_start_are_those_of_all_its_steps() {
+        let root = Path::new("/w");
+        let step = |value: serde_json::Value| {
+            let config: RunConfig = serde_json::from_value(value).unwrap();
+            crate::run_tool::RunStep {
+                name: config.name.clone(),
+                kind: config.kind.clone(),
+                command: config.command(root, None).unwrap(),
+            }
+        };
+        let http =
+            |file: &str| step(serde_json::json!({"type": "weep.http", "name": file, "file": file}));
+        let other = step(serde_json::json!({
+            "type": "command", "name": "x", "program": "echo", "args": ["--file", "c.http"],
+        }));
+        assert_eq!(
+            request_files(&[http("b.http"), other, http("a.http"), http("b.http")]),
+            [root.join("a.http"), root.join("b.http")]
+        );
+        assert!(request_files(&[]).is_empty());
     }
 }
