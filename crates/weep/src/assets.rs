@@ -167,6 +167,10 @@ bundle!(
     "icons/weep/file-java.svg",
     "icons/weep/file-kotlin.svg",
     "icons/weep/file-groovy.svg",
+    // The HTTP client: a request going out and its response coming back,
+    // two arrows, WEEP's own outline (no IDE's drawing; the expui set's
+    // own is not taken).
+    "icons/weep/file-http.svg",
     "icons/weep/file-text.svg",
     "icons/expui/general/menu.svg",
     "icons/expui/general/search.svg",
@@ -594,6 +598,8 @@ pub fn file_icon(name: &str) -> &'static str {
         Some("kotlin" | "kotlinscript") => "weep/file-kotlin",
         Some("groovy") => "weep/file-groovy",
         Some("java-properties") => "expui/fileTypes/properties",
+        // The HTTP client's request files: WEEP's own outline.
+        Some("http") => "weep/file-http",
         Some("sql") => "expui/fileTypes/sql",
         Some("csv" | "tsv") => "expui/fileTypes/csv",
         _ => match ext.as_str() {
@@ -696,6 +702,9 @@ mod tests {
             ("Index.razor", "weep/file-razor"),
             ("Home.cshtml", "weep/file-razor"),
             ("main.go", "weep/file-go"),
+            ("users.http", "weep/file-http"),
+            ("api.REST", "weep/file-http"),
+            ("http-client.env.json", "expui/fileTypes/json"),
             ("go.mod", "expui/fileTypes/text"),
             ("go.work", "expui/fileTypes/text"),
             ("go.sum", "expui/fileTypes/text"),

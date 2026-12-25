@@ -6,7 +6,10 @@
 //!   the private one only ever read and its values marked.
 //! - [`resolve`]: a request as it goes out, or why it is not sent.
 //! - [`send`]: the sender, a worker thread answered through `poll`.
-//! - [`show`]: a response as the text a tab shows.
+//! - [`show`]: a response as the text a tab shows, and a run's output as
+//!   a document of its responses.
+//! - [`edit`]: editing help as plain functions: completion, the name at
+//!   a caret, the names nothing gives a value. Names only, never a value.
 //! - [`rows`]: WEEP's own run.json type `weep.http` and a file's run icons.
 //! - [`call`] and [`launcher`]: the process a `weep.http` row starts, WEEP
 //!   itself called with `--weep-http`, which prints the response into the
@@ -17,6 +20,7 @@
 //! cookie jar, no history and no response file is written.
 
 pub mod call;
+pub mod edit;
 pub mod env;
 pub mod launcher;
 pub mod parse;

@@ -160,6 +160,8 @@ pub fn language_id(path: &Path) -> Option<&'static str> {
         "sql" => "sql",
         "sh" | "bash" => "shellscript",
         "yaml" | "yml" => "yaml",
+        // The HTTP client's request files (`packs/http`): VS Code's id.
+        "http" | "rest" => "http",
         _ => return None,
     })
 }

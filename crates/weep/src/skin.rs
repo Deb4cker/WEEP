@@ -639,6 +639,9 @@ pub fn file_glyph(name: &str, theme: &Theme) -> (&'static str, Hsla) {
         Some("java") => ("J", theme.icon_blue),
         Some("kotlin" | "kotlinscript") => ("K", theme.icon_red),
         Some("groovy") => ("G", theme.icon_green),
+        // The HTTP client's request files: their letter, in green (an
+        // estimate).
+        Some("http") => ("H", theme.icon_green),
         _ => match crate::assets::extension(name).as_str() {
             "json5" => ("{", theme.icon_green),
             "lock" => ("■", theme.text_tertiary),

@@ -437,6 +437,17 @@ impl Settings {
         self.bool("weep.http.systemEnvironment").unwrap_or(false)
     }
 
+    /// `weep.http.caFile`: a PEM file of certificate authorities a request
+    /// trusts beside the system's own (a private or development
+    /// authority). None: the bundled roots.
+    pub fn weep_http_ca_file(&self) -> Option<std::path::PathBuf> {
+        self.get("weep.http.caFile")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(std::path::PathBuf::from)
+    }
+
     // Packs (`docs/plugins.md`, step 1). Read from the user's own settings
     // alone: `weep_pack::Selection::from_user` is handed `Settings::load`'s,
     // never one with a workspace's keys over it.
@@ -1820,6 +1831,19 @@ mod tests {
         assert_eq!(s.weep_http_timeout(), None);
         assert!(!s.weep_http_files_outside_workspace());
         assert!(!s.weep_http_system_environment());
+        assert_eq!(s.weep_http_ca_file(), None);
+        assert_eq!(
+            Settings::parse(r#"{"weep.http.caFile": " /home/u/ca.pem "}"#)
+                .unwrap()
+                .weep_http_ca_file(),
+            Some("/home/u/ca.pem".into())
+        );
+        assert_eq!(
+            Settings::parse(r#"{"weep.http.caFile": ""}"#)
+                .unwrap()
+                .weep_http_ca_file(),
+            None
+        );
         let http = Settings::parse(
             r#"{"weep.http.followRedirects": false, "weep.http.timeout": 5,
                 "weep.http.filesOutsideWorkspace": true, "weep.http.systemEnvironment": true}"#,

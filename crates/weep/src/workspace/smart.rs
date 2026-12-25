@@ -1833,6 +1833,11 @@ impl Workspace {
         if self.sql_editor_created(editor, cx) {
             return;
         }
+        // The HTTP client: a request file's view completes from its own
+        // text and its environment's names.
+        if self.http_editor_created(editor, cx) {
+            return;
+        }
         // The servers of the file's language, also before it is opened in
         // them: of several, the first that completes gives the triggers.
         let servers = match editor.read(cx).path(cx) {
@@ -2563,7 +2568,7 @@ impl Workspace {
             | EditorEvent::ProblemFixes(_)
             | EditorEvent::ApplyProblemFix { .. }
             | EditorEvent::QuickFixPreview { .. }
-                if self.sql_owns(editor, cx) =>
+                if self.sql_owns(editor, cx) || self.http_owns(editor, cx) =>
             {
                 self.sql_editor_event(editor, event, cx)
             }
@@ -2637,7 +2642,12 @@ impl Workspace {
     /// for by `completion` and `smart-completion`: the one way into every
     /// lane.
     fn complete(&mut self, editor: &Entity<EditorView>, explicit: bool, cx: &mut Context<Self>) {
-        let lane = completion_lane(self.manifest_owns(editor), self.sql_owns(editor, cx));
+        // A request file answers its own as a SQL file does.
+        let http = self.http_owns(editor, cx);
+        let lane = completion_lane(
+            self.manifest_owns(editor),
+            http || self.sql_owns(editor, cx),
+        );
         match lane {
             CompletionLane::Manifest => {
                 // Where the help has nothing to say (outside a `package.json`'s
@@ -2654,6 +2664,7 @@ impl Workspace {
                     self.request_completion(editor, explicit, cx);
                 }
             }
+            CompletionLane::Sql if http => self.http_completion(editor, explicit, cx),
             CompletionLane::Sql => self.sql_completion(editor, explicit, cx),
             CompletionLane::Server => self.request_completion(editor, explicit, cx),
         }
@@ -3034,6 +3045,11 @@ impl Workspace {
         } else {
             method::<GotoDefinition>()
         };
+        // The HTTP client: a `{{name}}` of a request file goes to where
+        // its value is written (`workspace/http.rs`); no server is asked.
+        if !type_def && self.http_declaration(editor, offset, cx) {
+            return;
+        }
         let Some(path) = editor.read(cx).path(cx) else {
             return;
         };

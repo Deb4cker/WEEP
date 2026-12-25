@@ -1009,7 +1009,7 @@ means built; "Rust" means built for Rust alone and to be made common.
 | Refactor This | The editor menu's Refactor rows, from the server's code actions | Have, as far as each server goes |
 | Database tools and the data grid | None | Missing (its own milestone) |
 | Services (running things, Docker, databases, servers in one tree) | Fleet's `docker/*` ids; nothing built | Missing |
-| The HTTP client | None; WEEP's own `weep.http` run type, a request file's run icons, the run tool's tab (`docs/http.md`) | Have (2026-12-24): requests, environments, the response as text; no scripts, cookies or history |
+| The HTTP client | None; WEEP's own `weep.http` run type, a request file's run icons, the run tool's tab (`docs/http.md`) | Have (2026-12-24): requests, environments, the response as text and as a coloured document, editing help; no scripts, cookies or history |
 | The IntelliJ keymap | Fleet's `intellij` preset | Have; WEEP's own actions take IntelliJ's default chords in that preset |
 
 Left out of the common layer for good: Settings Sync, remote development,

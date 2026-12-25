@@ -2,10 +2,10 @@
 //!
 //! `<weep> --weep-http --root <dir> --file <file> [--request <name|#n>]
 //! [--environment <name>] [--no-follow] [--timeout <seconds>]
-//! [--outside-files] [--system-environment]`
+//! [--outside-files] [--system-environment] [--ca-file <file>]`
 //!
 //! Nothing secret is ever on it: the launcher reads the environment files
-//! itself. The last four flags come from the user's own settings (the app
+//! itself. The last five flags come from the user's own settings (the app
 //! adds them at the start); a row cannot name them.
 
 use crate::parse::Pick;
@@ -26,6 +26,8 @@ pub struct Call {
     pub timeout: Option<u64>,
     pub outside_files: bool,
     pub system_environment: bool,
+    /// A PEM file of authorities trusted beside the system's own.
+    pub ca_file: Option<PathBuf>,
 }
 
 impl Default for Call {
@@ -39,6 +41,7 @@ impl Default for Call {
             timeout: None,
             outside_files: false,
             system_environment: false,
+            ca_file: None,
         }
     }
 }
@@ -73,6 +76,10 @@ impl Call {
         if self.system_environment {
             args.push("--system-environment".into());
         }
+        if let Some(file) = &self.ca_file {
+            args.push("--ca-file".into());
+            args.push(file.display().to_string());
+        }
         args
     }
 
@@ -100,6 +107,7 @@ impl Call {
                 "--timeout" => call.timeout = Some(args.next()?.parse().ok()?),
                 "--outside-files" => call.outside_files = true,
                 "--system-environment" => call.system_environment = true,
+                "--ca-file" => call.ca_file = Some(PathBuf::from(args.next()?)),
                 _ => return None,
             }
         }
@@ -154,6 +162,7 @@ mod tests {
             timeout: Some(5),
             outside_files: true,
             system_environment: true,
+            ca_file: Some("/home/u/ca.pem".into()),
         };
         assert_eq!(Call::parse(&call.to_args()), Some(call.clone()));
         assert_eq!(call.display(), "http api/a.http log in --environment dev");

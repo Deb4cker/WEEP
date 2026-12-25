@@ -79,7 +79,11 @@ what is out. Keep it current, in the form of `docs/go.md`.
    request is the request line **as written** (`GET {{base}}/users?t={{token}}`), and a
    failure's words go through a mask of every private value in its plain, percent-encoded and
    Base64 forms. The **response** is shown as the server sent it; a server that echoes a
-   header back shows it in the tab (for the owner).
+   header back shows it in the tab (for the owner). Since the second pass the editing help
+   reads both files too, off the main thread, for the chosen environment's **names** alone
+   (completion, the unresolved-name warning, Go to Declaration); no value is kept in the
+   workspace's state, shown in a popup or pointed at: Go to Declaration on a name the private
+   file gives opens that file and selects nothing.
 7. **A `< file` body only from inside the workspace** (after links are followed) unless the
    user's own `weep.http.filesOutsideWorkspace` is on; the private environment file is never a
    body, whatever the settings say; 64 MiB at most.
@@ -89,10 +93,24 @@ what is out. Keep it current, in the form of `docs/go.md`.
 9. **No cookie jar, no history, no response file.** WEEP writes nothing about a request:
    `>> file` and `>>! file` are read and passed over with a note, `@no-log` and
    `@no-cookie-jar` are read and change nothing. Each request is one connection with nothing
-   kept from the one before.
+   kept from the one before. One exception since the second pass, on a click alone: the run
+   tab's "Open response" writes the responses the tab already shows to a file in WEEP's
+   **cache** (`http-responses/<pid>-<n>/`, the folder 0700 and the file 0600 on Unix), never
+   inside the workspace, opens it read-only and deletes it when its tab or window closes or WEEP quits.
 10. **HTTP/1.1, `http` and `https` only.** A request that names `HTTP/2` is sent as HTTP/1.1
     and the run says so; `GRAPHQL`, `WEBSOCKET` and `GRPC` requests and any other scheme are
     refused in words. TLS is rustls with the bundled roots, as the workspace's other clients.
+    Second pass: a refused certificate is said in words with what to do; the user's own
+    `weep.http.caFile` names a PEM file of authorities trusted **beside the system's own**
+    (`ureq` cannot join a file with its bundled roots, so with the key set the roots are the
+    file's and the system store's through rustls-native-certs); and the check is turned off
+    for a request only by `"SSLConfiguration": {"verifyHostCertificate": false}` in the chosen
+    environment of **`http-client.private.env.json`**, said in that run's output every time.
+    The same block in the public `http-client.env.json` is not read and the run says so: a
+    cloned workspace's committed file must not turn the check off. The check is the agent's, so
+    with it off a **redirect's** host goes unchecked too: a request to an `http` address that may
+    be led to `https` says so before it is sent. Client certificates
+    (`clientCertificate`, `clientCertificateKey`) are not sent; the run says so.
 11. **Redirects** are followed (10 at most, the `Authorization` header not carried to another
     host: `ureq`'s default) unless the request says `@no-redirect` or the user's
     `weep.http.followRedirects` is off; the addresses passed through are listed.
@@ -103,7 +121,9 @@ what is out. Keep it current, in the form of `docs/go.md`.
     type's charset; JSON laid out two spaces a level by a formatter of WEEP's own that changes
     only the blanks between tokens, so keys keep their order and numbers their digits; a
     binary body by its size alone; 16 MiB read at most, the cut said), then the time and the
-    size.
+    size. The charset is any label `encoding_rs` knows (the WHATWG's: `iso-8859-1` is read
+    as windows-1252, as browsers do), a byte order mark going over it; no or an unknown label
+    is UTF-8.
 14. **One environment a workspace**, not one a file, kept by its name in `layout.json`
     (`httpEnvironment`); a row's own `environmentName` goes over it.
 15. **The grammar is WEEP's own** (`crates/tree-sitter-http-request`): see step 2 for why
@@ -118,9 +138,9 @@ what is out. Keep it current, in the form of `docs/go.md`.
 
 ### For the owner
 
-- Decision 2: the response in the run tool's tab as plain text (no colours in the body, no
-  folding of headers, no second tab per response). A read-only editor tab with JSON's colours
-  is the alternative; it would be a new surface.
+- Decision 2: the response in the run tool's tab as plain text, with "Open response" for the
+  coloured, foldable document (second pass) on a click. The alternative is the document at
+  once, for every run.
 - Decision 4: an unresolved variable refuses the request.
 - Decision 6, last sentence: the response is not masked.
 - Decisions 7 and 8: the two keys and their defaults; and that there is **no key that turns
@@ -134,6 +154,37 @@ what is out. Keep it current, in the form of `docs/go.md`.
 - The settings rows sit in Settings' "Run and Debug" group, shown only where a request file is.
 - The status bar's item takes the place a SQL file's connection has (the last item).
 
+Second pass (2026-12-24):
+
+- **Turning the certificate's check off** (decision 10): built, from the private environment
+  file alone, said in the run each time. The alternatives were not building it (a developer
+  with a self-signed server then needs `weep.http.caFile` and the certificate as a file) or a
+  user's-own settings key for all requests (wider than one environment). The public file's
+  block is ignored with a note. A workspace that ships a *private* file in its repository
+  (against the format's intent) can therefore turn the check off for an environment the user
+  chooses; the run says it in words, and nothing is sent without the user's click. The check
+  goes for the whole request, the hosts its redirects lead to with it (`ureq` has one setting
+  an agent); `@no-redirect` keeps a request to its own host.
+- **`weep.http.caFile`** is a new key, the user's own settings alone (a workspace's
+  `.weep/settings.json` cannot name it). With it set the roots are the file's and the system
+  store's, not the bundled ones.
+- **"Open response" writes a file** (decision 9's exception): in WEEP's cache, on the click,
+  gone with its tab, its window or WEEP's quit, and never among the recent files. If WEEP is
+  killed with such a tab open the file stays in the cache
+  (nothing sweeps `http-responses/` at start); say if a sweep is wanted. The response
+  document is a `.http` file (the grammar reads `HTTP/1.1 200 OK` and its headers as a
+  request's lines, the body layer by `Content-Type`), so no new view or language was added;
+  its status bar says "HTTP" and it has no run icons.
+- **The private file is read for names** by the editing help (decision 6).
+- **Presence** (rule 4): an *open* request file now has its run icons and status item whether
+  or not the index knows a request file (outside the workspace, git-ignored, made after the
+  index was read). The Settings rows and the action in Goto still wait for the index.
+- **A request file outside the workspace** runs with its own folder as the root: its
+  environment files are that folder's alone, its `< file` bodies that folder's or below.
+- **Cancel while connecting**: the crate's caller is answered at once and the worker thread
+  is abandoned (below, "Step 5"); `ureq` gives no handle on a connect in progress, and a
+  socket of WEEP's own would mean a custom transport with TLS laid over it by hand.
+
 ## Steps
 
 | Step | What | State |
@@ -142,6 +193,7 @@ what is out. Keep it current, in the form of `docs/go.md`.
 | 2 | The pack `http`, the grammar, highlighting, the JSON body as a layer, folds, symbols | Built, tested |
 | 3 | The app: run icons, the row's start, the environment's selector and status item, the settings rows, `run/run-in-context` in a request | Built; seen in both skins |
 | 4 | The quiet test | Run (below) |
+| 5 | The second pass: TLS tested and its refusals worded, the CA file and the private file's `verifyHostCertificate`, cancel while connecting, charsets, the response as a document, a file outside the workspace or made later, editing help, the file icon and snippets id | Built, tested; seen on Linux, what in which skin under "What was seen" |
 
 ### Step 1: `crates/weep-http`
 
@@ -170,9 +222,8 @@ Free of gpui; `serde`, `serde_json`, `ureq`, `base64`.
 - `send`: `send(resolved, settings) -> Call`; `Call::poll` gives the `Outcome` once
   (`Response`, `Failed` with masked words, `Cancelled`), `Call::cancel` answers at once. The
   worker thread (named `weep-http`) reads the body in pieces, so a cancel or the size limit
-  stops it there; a cancel while the connection or the headers are awaited ends the thread at
-  the time limit (ureq has no way to break a blocked call). The launcher does not need it:
-  its process is killed.
+  stops it there; a cancel before that: step 5. The launcher does not need it: its process is
+  killed.
 - `show`: `shown(response)`, `pretty_json`, the size's and the time's words.
 - `rows`, `call`, `launcher`: the run.json type, the launcher's command line (parsed back
   whole, tested), `launcher::main` (answers only to `--weep-http`) and `launcher::run`. Exit
@@ -181,7 +232,7 @@ Free of gpui; `serde`, `serde_json`, `ureq`, `base64`.
   of the file in order. `WEEP_HTTP_LAUNCHER` names another launcher (the tests' and probes'
   way; `src/bin/launcher.rs` builds one as `weep-http-launcher`).
 
-Tests: 21 in the crate (the parser's chars, half-typed text, CRLF, scripts and tags, picks;
+Tests as of the first pass (step 5 added to them): 21 in the crate (the parser's chars, half-typed text, CRLF, scripts and tags, picks;
 environments' order and that a secret is never printed; resolution, the address, the body
 file's guard with a link out of the workspace, `$env`, dynamic values; bodies by type and
 charset; JSON laid out; the call's arguments) and 9 in `tests/server.rs` against an HTTP
@@ -231,8 +282,8 @@ program itself). No outside host is asked.
 - **The pack** `packs/http` ("HTTP Client"): one row, id `http`, name "HTTP", extensions `http`
   and `rest`, the grammar `http`, `# ` comments, the run type `weep.http`; no server, toolchain,
   adapter or formatter. In `table.rs`' `PACKS` and `PARTS` (last), the order tests, the grammar
-  list of `weep-pack`'s tests and the Plugins tab's list. The file's icon is the text icon; no
-  snippet language id was added.
+  list of `weep-pack`'s tests and the Plugins tab's list. The file's icon and the
+  snippets' language id came with step 5.
 
 Tests: `crates/weep-syntax/tests/http.rs` (12: the row, a sample's tree, the key of each part,
 the JSON and JavaScript layers, a text body with none, the rule without a `Content-Type`, XML
@@ -257,7 +308,7 @@ reStructuredText by it.
   name, else the file's name and the request's place (`users.http #3`): never the address.
 - **The start**: `weep_run::http` resolves the row to the launcher's call
   (`RunConfig::command`); `workspace/runs.rs`' `config_command` adds the chosen environment
-  and the user's four keys (`weep_run::http::apply`, `workspace/http.rs`' `http_start`), and
+  and the user's keys (`weep_run::http::apply`, `workspace/http.rs`' `http_start`), and
   `launch_config` first writes the request file's unsaved text (`http_before_start`), since
   the launcher reads the file. `main.rs` answers `--weep-http` before anything else starts.
 - **`run/run-in-context`** (Ctrl+Shift+R) with the caret anywhere in a request runs that
@@ -267,7 +318,7 @@ reStructuredText by it.
   files); the status bar's last item shows the chosen name while a request file is the active
   editor and opens the selector on a click. The choice is the workspace's
   (`layout.json`, `httpEnvironment`).
-- **Settings**: four rows in "Run and Debug", shown where a request file is
+- **Settings**: five rows (four in the first pass) in "Run and Debug", shown where a request file is
   (`pack::HTTP_KEYS` through the lookups rows' rule).
 - **Goto**: the action is offered where a request file is (`pack::LANGUAGE_ACTIONS`).
 
@@ -294,14 +345,90 @@ which has no request file, under `strace`.
   scenes played again three at a time differed in five other shots, the same kinds, and the
   one large difference had changed sides: timing, not the build.
 
+### Step 5: the second pass (2026-12-24)
+
+**TLS** (`send.rs`, `env.rs`, `launcher.rs`; `tests/tls.rs`). The tests make an authority and
+a `localhost` certificate with `openssl` (3.6.5 from `nix-shell -p openssl`; skipped with a
+message without it) and serve HTTPS on 127.0.0.1 with rustls. Tested: the certificate trusted
+through `weep.http.caFile` (the launcher's `--ca-file`); refused without it in the words "The
+server's certificate is signed by no authority WEEP trusts (it is self-signed, or its
+authority is a private one)" followed by both ways out; a certificate for another host name,
+an unreadable CA file and one with no certificate each in their own words; the private file's
+`verifyHostCertificate: false` sends and says so, the public file's does not and says so,
+wherever the two files lie (a nearer public one over a farther private one included); only the
+JSON value `false` counts, in the block of the chosen environment; `HTTPS://` in capitals is
+said as `https://` is; an `http` address with the check off says, before it is sent, that a
+redirect to `https` would go unchecked, and says nothing where redirects are not followed. An
+expired and a not-yet-valid certificate have words but no test (rustls' error kinds mapped).
+
+**Cancel** (`send.rs`; `tests/server.rs`). `Call::cancel` shuts the agent down
+(`ureq::Agent::shutdown`), which breaks a handshake, a sent request's wait and a body's read
+at once: tested, the worker thread ends within 2 s of a cancel during a hung answer. A DNS
+lookup or TCP connect in progress cannot be interrupted through `ureq`: there the caller gets
+"Cancelled" at once (under 500 ms in the test) and the **worker is abandoned**, its result
+dropped; the agent refuses the connection when it does complete, so nothing of the request is
+sent (tested with a listener whose backlog is full and which then accepts: no byte arrives).
+The thread lives until the connect ends or its time limit. In the app Stop kills the
+launcher's process, as before.
+
+**Charsets** (`send.rs`): `encoding_rs`, already in the lock file. Tested with windows-1252,
+Shift_JIS, EUC-KR, UTF-16 with a mark, a mark over a wrong label, an unknown label, bad bytes.
+
+**The response as a document** (`show.rs`' `response_document`, `parse.rs`, `weep-syntax`'s
+`http.rs`, the grammar's `highlights.scm`; the app's `run_tool.rs`, `pack::run_offer`,
+`workspace/http.rs`). A request's run that was answered ends with a row "Open response" in
+the link colour (the run tab's fix row, reused: `OutLine::Offer`). The click reads the tab's
+own output back into status line, headers, blank line, body (a whole file's run: each
+response under `### <name>`), writes it as `<run's name> response.http` in the cache, opens
+it read-only and folds each response's headers. The grammar needed no change: the status line
+parses as a request's target (painted as a keyword by one more query line), the body is a
+layer by `Content-Type` (JSON, HTML, XML and the rest the request files already had), and the
+parser drops a "request" whose target is a status line. No file of the response cache gets
+run icons whatever a server wrote into its body (`places_of`), and the document's one symbol a
+response is its status line, which nothing runs. Its file goes with its tab, its window or
+WEEP's quit (`http_drop_responses`), and it is not among the recent files.
+
+**Outside and later files** (`pack::requests_file`, `rows::call`). The open file is itself
+the file of its language, so the icons need no index. `rows::call` gives a file outside the
+root its own folder as root.
+
+**Editing help** (`edit.rs`, `env.rs`' `declared` and `names`; `workspace/http.rs` through the
+SQL files' hooks in `workspace/smart.rs`). Completion in the editor's popup: inside `{{` the
+chosen environment's names, the file's own `@name`s and the dynamic variables (each row says
+which; never a value); a method at a request's first word; header names; values for
+`Content-Type`, `Accept`, `Authorization` and a few more. The popup comes by itself after
+`{{`, `$` or a name's char, and on `code-completion`. `go-to-declaration` and Ctrl+click on a
+`{{name}}`: the environment's value goes over the file's, so the environment file first (the
+public one with the name selected; the private one opened, nothing selected), else the `@name`
+line, else a notification. A `{{name}}` nothing gives is a warning (source
+`weep-http-inspections`), looked for 500 ms after an edit, again when the environment is
+chosen or an environment file saved; `{{$x}}` WEEP does not know is one too. With no
+environment chosen every name the file does not give itself is warned of, in words that say
+no environment is chosen.
+
+**Icon and snippets**: `weep/file-http` (WEEP's own outline: an arrow out over an arrow back;
+no IDE's drawing), the tui skin's `H`; a request file's snippets go by the id `http`
+(`weep_settings::language_id`; WEEP bundles none).
+
+**Several environment files**: already so since step 1 (the request file's folder up to the
+root, nearest first; `env.rs`' test). **The corpus' CRLF case**: `.gitattributes` holds
+`crates/tree-sitter-http-request/test/corpus/requests.txt -text` and the blob has its CRs
+(`tree-sitter test`: 16 of 16).
+
+**Run at the end** (Linux, 2026-12-24): `weep-http` 29 tests, `tests/server.rs` 10,
+`tests/tls.rs` 2; `weep-syntax`'s `tests/http.rs` 13; the app's 1063. The Windows cross check
+(`tools/windows/cross.sh check --workspace --all-targets`) compiles; nothing ran there.
+
 ## What makes the tool show
 
 | Thing | Shows or runs when |
 |---|---|
 | The colours, folds and symbols of a request file; the status bar's "HTTP" | A `.http` or `.rest` file opened |
-| The run icons on its requests | A `.http` or `.rest` file in the workspace and one opened; read from its text, nothing started |
+| The run icons on its requests | A `.http` or `.rest` file opened, wherever it lies; read from its text, nothing started |
+| Completion, the unresolved-name warnings, Go to Declaration | A request file opened; the environment files read for names when the popup is asked for, 500 ms after an edit, on the jump |
+| The run tab's "Open response" row | A request's run ended with a response; the file written only on the click |
 | The status bar's environment item | A request file is the active editor |
-| `weep/http/select-environment` in Goto; the four Settings rows | A `.http` or `.rest` file in the workspace |
+| `weep/http/select-environment` in Goto; the five Settings rows | A `.http` or `.rest` file in the workspace |
 | The environment files read | The selector opened (names only), or a request started (by the launcher) |
 | A request sent | Only on the user's start: the icon's menu or Shift+click, `run/run-in-context`, Rerun in its tab, a `weep.http` row started from the Run & Debug popup or as another row's `dependsOn` |
 | The launcher's process | From such a start to the response's end; one thread more inside it while the request is on its way |
@@ -317,18 +444,21 @@ No thread, timer or process is added to a WEEP in which no request was started.
 | A DNS lookup of the request's host | With the request | None beyond the above |
 | A proxy | `ureq` reads the usual proxy variables of the process's environment | The user's own environment |
 | Cookies | Never: none kept, none sent but a `Cookie` header the request writes itself | No jar |
+| A request without the certificate's check | Only with `"verifyHostCertificate": false` in the chosen environment of the private file | Said in the run; the public file's is not read; no settings key |
 | The private environment file's values | Only inside the request the user started, where the request file puts them | Never elsewhere (decision 6) |
 
-The keys `weep.http.filesOutsideWorkspace` and `weep.http.systemEnvironment` are read from the
-user's own settings (`AppSettings.settings`), never with a workspace's `.weep/settings.json`
+The keys `weep.http.filesOutsideWorkspace`, `weep.http.systemEnvironment` and
+`weep.http.caFile` are read from the user's own settings (`AppSettings.settings`), never with a workspace's `.weep/settings.json`
 over them. A workspace's run.json row of type `weep.http` runs, as every row, only on the
-user's start, and can name neither key: the launcher's flags for them come from the app.
+user's start, and can name none of them: the launcher's flags for them come from the app.
 
 ## Ids
 
 In `docs/weep-ids.md`, "The HTTP client". All WEEP's own: the action
 `weep/http/select-environment`; the settings `weep.http.followRedirects`, `weep.http.timeout`,
-`weep.http.filesOutsideWorkspace`, `weep.http.systemEnvironment`; the run.json type
+`weep.http.filesOutsideWorkspace`, `weep.http.systemEnvironment`, `weep.http.caFile`; the
+launcher's `--ca-file`; the icon `weep/file-http`; the diagnostics' source
+`weep-http-inspections`; the cache folder `http-responses/`; the run.json type
 `weep.http` with `file`, `request`, `environmentName`; the launcher's flag `--weep-http`; the
 variable `WEEP_HTTP_LAUNCHER`; `layout.json`'s `httpEnvironment`; the pack id `http`, the row
 id `http` (VS Code's for these files) and the grammar name `http`. The file names
@@ -364,7 +494,7 @@ the `fleet` skin and the `tui` skin:
 - The private file's token is in no tab title, no command line, no
   `layout.json`, no log: `grep -r` for it over the probe's whole scratch
   folder finds nothing.
-- Settings, searched for "HTTP": the four rows under Run and Debug. Plugins:
+- Settings, searched for "HTTP": the four rows of the first pass under Run and Debug. Plugins:
   the bundled "HTTP Client" row and its page.
 - A workspace with no request file (a `main.rs` and a README): no status
   item, and Settings searched for "HTTP" says "No settings found".
@@ -374,35 +504,76 @@ the index knew its language was here, so it had no icons until reopened
 (`places_indexed` gives such documents their places when the index is read);
 and the chosen environment was dropped by the layout's next save.
 
-Not seen: macOS and Windows (nothing here is written per system; neither was
-run). A request to a real server over TLS was not made (the lane's rule
-allows no network use); the TLS path is ureq's with rustls, as the pack
-index's is.
+The second pass, Linux, 2026-12-24, the same way, against `http.server` and the same behind
+TLS with a certificate of a made authority, both on 127.0.0.1.
+
+In the `fleet` skin and the `tui` skin:
+
+- The file's icon (`H` in `tui`) in the Files tool and on the tab; the unresolved names'
+  warnings, with an environment chosen and (`fleet` only) with none.
+- The popup after `{{`: names and where each comes from, no value.
+- "Open response" under the output, and its document: headers folded, the JSON body coloured
+  (`fleet`), an HTML body coloured (`tui`), the crumb `HTTP/1.0 200 OK`.
+- The environment whose private block has `verifyHostCertificate: false`: sent, with the line
+  that says the certificate is not checked.
+
+In `fleet` alone:
+
+- The same request with no such block: refused in words, though the workspace's own
+  `.weep/settings.json` named the right authority in `weep.http.caFile` (that key is not read
+  there). With the block in the **public** file: refused, and the run says it is not read.
+- An `http` address that leads to `https` with the check off: the note before the request.
+- A body with a `###` and a `GET` line in it: no run icon in its document.
+- Header names in the popup; Ctrl+click on a name of the private file (opened, nothing
+  selected) and on one of the public file (the name selected).
+- A request file outside the workspace: its icon, its run, its response. One made after the
+  workspace was opened: its icon.
+- The five Settings rows.
+- The response's file (0600, its folder 0700) gone when its tab closed, and when WEEP quit with
+  the tab open; `layout.json` does not name it.
+
+In `tui` alone: the authority named in the user's own `weep.http.caFile`: answered, with no
+line about the check.
+
+The private token was looked for in the probes' whole scratch profiles (`grep -r`) and found
+nowhere.
+
+Found by looking and fixed: an `http` request led to an unchecked `https` host with nothing
+said; a server's body could put run icons in its own document; the response's file outlived a
+quit and stood among the recent files; the crumb read `HTTP/1.0200OK`.
+
+Not seen: macOS and Windows (neither was run); an XML response's document; a second window
+closed while WEEP goes on (the same call as the quit's); a cancel's effect in the app. No
+request was made to an outside host (the lane's rule allows no network use), so the bundled
+roots and the system store's were not seen to accept a public server. The quiet test (step 4)
+was not run again for the second pass.
 
 ## Left
 
-- Stopping a request while it is still connecting ends only at the
-  connection's time limit: the sender's thread is blocking. In the app the
-  run tab's Stop kills the launcher's process, which ends at once; the limit
-  is the crate's own (`Call::cancel`).
-- The response is the run tab's plain text: no colours, no folding, no
-  "open in editor", no saving. A response view of its own is a later step.
+- A cancel while the name is looked up or the TCP connect is on its way leaves a thread
+  until that ends (step 5); nothing is sent.
+- The response document is made from the run tab's text: a body the tab cut at its limit is
+  cut in the document, a binary body is its size line, JSON is as the tab laid it out. No
+  saving of a response, no diff of two.
+- The unresolved names' warnings are not looked at again when another program changes an
+  environment file (only on an edit, a save in WEEP or a choice of environment).
+- A name taken from the popup between `{{` and `}}` leaves the caret before the `}}`.
+- `http-responses/` is not swept at start (a killed WEEP leaves its open documents' files).
 - One environment for the workspace, not one per file.
-- Environment files are found from the request file's folder up to the
-  workspace's root, the nearest winning; a request file outside the
-  workspace has no icons.
-- A request file made after the workspace was opened gets its icons, its
-  status item and its settings rows when the index is next read (as every
-  language's tools do).
-- No file icon of its own, no snippets, no completion of header names or
-  variables, no "Go to Declaration" on a variable.
-- Body charsets other than UTF-8 are read as UTF-8 with the bad bytes
-  replaced; a body that is not text is told by its length only.
+- A request file outside the workspace reads environment files from its own folder alone.
+- The Settings rows and the action in Goto come when the index is next read after a first
+  request file is made.
+- Completion knows no header's values beyond a short list, no URL's parts, nothing of the
+  environment file's own JSON; no rename of a variable, no usages.
+- An expired or not-yet-valid certificate's words are untested; client certificates are not
+  sent.
+- WEEP bundles no snippets for request files; the user's go by the id `http`.
 - `multipart/form-data` is sent as written (the file's own boundary lines);
   its `< file` parts are read as any body part is.
 - A Markdown fence named `http` or `rest` is highlighted by this grammar now.
 - The handler script's layer is JavaScript without the client's globals:
   nothing is said of them, and nothing is run.
+- macOS and Windows: not run (`docs/platform-checks.md`, "The HTTP client").
 - Docker and the other Services rows are not part of this.
 
 ## Out, and why
@@ -420,7 +591,8 @@ index's is.
 - **GraphQL, WebSocket and gRPC requests, HTTP/2 and HTTP/3**: other protocols or a client
   `ureq` is not.
 - **OAuth 2 and the other `Security` blocks of an environment file** (`$auth`), Digest and
-  NTLM authentication worked out, client certificates and the `SSLConfiguration` block.
+  NTLM authentication worked out, client certificates and the rest of the `SSLConfiguration`
+  block (`verifyHostCertificate` alone is read, from the private file: decision 10).
 - **Conversion** from and to cURL and Postman, the OpenAPI and endpoint tools, "Generate
   request", live templates.
 - **The command line client** (`ijhttp`): WEEP's launcher is not a tool for scripts.

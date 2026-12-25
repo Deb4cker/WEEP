@@ -353,6 +353,103 @@ fn a_server_that_never_answers_ends_at_the_time_limit_or_a_cancel() {
     assert_eq!(call.poll(), Some(Outcome::Cancelled));
     assert!(call.poll().is_none());
     assert!(started.elapsed() < Duration::from_secs(1));
+    // The wait for the answer is broken, not sat out: the thread is gone.
+    while !call.ended() {
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the thread waits on"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A request to `url` on its way.
+fn sent(url: &str) -> weep_http::send::Call {
+    let file = parse(&format!("POST {url}\n\nnever-sent\n"));
+    let root = Path::new("/nowhere");
+    let path = root.join("a.http");
+    let source = Source {
+        file: &file,
+        path: &path,
+        root,
+        environment: None,
+        options: Options::default(),
+    };
+    send(
+        resolve(&file.requests[0], &source).unwrap(),
+        Settings::default(),
+    )
+}
+
+#[test]
+fn a_cancel_while_connecting_answers_at_once_and_nothing_is_sent() {
+    use socket2::{Domain, Socket, Type};
+    // A listener that never accepts, its queue of one filled by
+    // connections of the test's own: the next connect gets no answer.
+    let listener = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    let any: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+    listener.bind(&any.into()).unwrap();
+    listener.listen(1).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let port = addr.as_socket().unwrap().port();
+    let held: Vec<Socket> = (0..16)
+        .map(|_| {
+            let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+            socket.set_nonblocking(true).unwrap();
+            let _ = socket.connect(&addr);
+            socket
+        })
+        .collect();
+    let probe = std::net::TcpStream::connect_timeout(
+        &addr.as_socket().unwrap(),
+        Duration::from_millis(300),
+    );
+    if !matches!(&probe, Err(e) if e.kind() == std::io::ErrorKind::TimedOut) {
+        // A system that answers a full queue (Windows refuses).
+        eprintln!("skipped: a full listen queue does not hold a connect here ({probe:?})");
+        return;
+    }
+    drop(probe);
+
+    let mut call = sent(&format!("http://127.0.0.1:{port}/never"));
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(call.poll().is_none(), "connected to a full queue");
+    let started = Instant::now();
+    call.cancel();
+    assert_eq!(call.poll(), Some(Outcome::Cancelled));
+    assert!(call.poll().is_none());
+    assert!(started.elapsed() < Duration::from_millis(500));
+
+    // The connect itself is ureq's and goes on. Now the listener takes
+    // what waits: the abandoned worker's connection is made, the agent,
+    // shut down by the cancel, refuses it, and the thread ends without a
+    // byte of the request having gone out.
+    listener.set_nonblocking(true).unwrap();
+    let mut seen = Vec::new();
+    let mut taken = Vec::new();
+    while !call.ended() || started.elapsed() < Duration::from_millis(1500) {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the abandoned thread is still there"
+        );
+        if let Ok((socket, _)) = listener.accept() {
+            socket.set_nonblocking(true).unwrap();
+            taken.push(std::net::TcpStream::from(socket));
+        }
+        for stream in &mut taken {
+            let mut piece = [0u8; 256];
+            if let Ok(n) = stream.read(&mut piece) {
+                seen.extend_from_slice(&piece[..n]);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        seen.is_empty(),
+        "sent after the cancel: {}",
+        String::from_utf8_lossy(&seen)
+    );
+    drop(held);
 }
 
 #[test]

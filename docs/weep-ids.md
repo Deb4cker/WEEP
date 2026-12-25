@@ -589,7 +589,7 @@ text-attribute key: `docs/http.md`, "Sources"), so every name is WEEP's own. The
 | `http` | bundled pack id | The pack, "HTTP Client" in the Plugins tab, `packs/http`; `weep.packs.disabled` takes it out whole |
 | `http` | language row id, grammar name | `.http` and `.rest` files (VS Code's id for them), named "HTTP"; the grammar is WEEP's own, `crates/tree-sitter-http-request` |
 | `weep.http` | run.json type | A request of a request file: `file` (relative to the root), `request` (a request's name, or `#3` for the third; without it every request of the file in order), `environmentName` (one of the file's environments; without it the workspace's chosen one; `environment` is Fleet's field for a row's variables). Run by WEEP itself as its launcher; never debugged |
-| `--weep-http` | WEEP's own command line flag | WEEP as the launcher a `weep.http` row starts (`weep_http::launcher`): `--root`, `--file`, `--request`, `--environment`, and from the user's settings alone `--no-follow`, `--timeout`, `--outside-files`, `--system-environment` |
+| `--weep-http` | WEEP's own command line flag | WEEP as the launcher a `weep.http` row starts (`weep_http::launcher`): `--root`, `--file`, `--request`, `--environment`, and from the user's settings alone `--no-follow`, `--timeout`, `--outside-files`, `--system-environment`, `--ca-file` |
 | `WEEP_HTTP_LAUNCHER` | environment variable | Another program as the launcher (the tests' and probes' way), as `WEEP_CMAKE_LAUNCHER` |
 | `weep/http/select-environment` | action, no chord; workspace | Fleet's selector with the active request file's environments, "No Environment" first; also a click on the status bar's environment item. Offered where a request file is |
 | `httpEnvironment` | key in `layout.json` | The workspace's chosen environment, its name alone |
@@ -597,6 +597,10 @@ text-attribute key: `docs/http.md`, "Sources"), so every name is WEEP's own. The
 | `weep.http.timeout` | setting, seconds, unset = 60 | The wait for the connection and for the answer; a request's `@timeout` and `@connection-timeout` go over it |
 | `weep.http.filesOutsideWorkspace` | setting, `false`; the user's own settings alone | Whether a request's `< file` body may be a file outside the workspace |
 | `weep.http.systemEnvironment` | setting, `false`; the user's own settings alone | Whether `{{$env.NAME}}` in a request reads this machine's environment variables |
+| `weep.http.caFile` | setting, a path, unset; the user's own settings alone | A PEM file of certificate authorities an HTTPS request trusts beside the system's own. The check itself is turned off only by `"SSLConfiguration": {"verifyHostCertificate": false}` in the chosen environment of `http-client.private.env.json` (the format's key), never by a setting |
+| `weep/file-http` | icon name | WEEP's own outline, an arrow out over an arrow back (`crates/weep/assets/icons/weep/`) |
+| `weep-http-inspections` | diagnostics source | A request file's `{{name}}` nothing gives a value, as a warning |
+| `http-responses/` | folder in WEEP's cache | The response documents "Open response" writes, each gone with its tab |
 
 ## The Java and Kotlin pack (`docs/java.md`)
 

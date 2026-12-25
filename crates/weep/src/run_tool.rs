@@ -87,6 +87,10 @@ pub enum RunViewEvent {
     /// knows (`pack::run_notice`: a .NET build for want of a restore); the
     /// workspace says it as a notification, once a run.
     Said(String),
+    /// The click on what a step that ended offers (`pack::run_offer`: a
+    /// request's response as a document): the workspace does it, reading
+    /// [`RunView::step_output`].
+    Offered,
 }
 
 /// What starts after a tab's steps, which are then only the
@@ -148,7 +152,14 @@ enum OutLine {
     /// not failed, what a step says before it runs
     /// (`pack::start_notice`).
     Note(SharedString, bool),
+    /// What a step that ended offers, in WEEP's words: a row in the link
+    /// colour a click takes ([`RunViewEvent::Offered`]).
+    Offer(SharedString),
 }
+
+/// A [`Row::fix`] that is no fix of the compiler's but the step's offer
+/// ([`OutLine::Offer`]): drawn and clicked as a fix's row is.
+const OFFER: usize = usize::MAX;
 
 /// The text of a fix's row.
 pub fn fix_row_text(message: &str, state: &FixState) -> String {
@@ -695,6 +706,13 @@ impl RunView {
                     note: None,
                 }
             }
+            OutLine::Offer(text) => Row {
+                kind: RunLineKind::Stdout,
+                text: text.clone(),
+                fix: Some(OFFER),
+                step,
+                note: None,
+            },
             OutLine::Note(text, failed) => Row {
                 kind: RunLineKind::Stdout,
                 text: text.clone(),
@@ -704,6 +722,23 @@ impl RunView {
             },
         }));
         rows
+    }
+
+    /// The standard output of the step last started, a line a row.
+    pub fn step_output(&self) -> String {
+        let from = self
+            .lines
+            .iter()
+            .rposition(|line| matches!(line, OutLine::Command(_)))
+            .map_or(0, |ix| ix + 1);
+        let mut out = String::new();
+        for line in &self.lines[from..] {
+            if let OutLine::Text(text, false) = line {
+                out.push_str(text);
+                out.push('\n');
+            }
+        }
+        out
     }
 
     fn clear_output(&mut self) {
@@ -782,6 +817,10 @@ impl RunView {
 
     /// M9: asks the workspace to apply fix `ix` (a click on its row).
     fn request_fix(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix == OFFER {
+            cx.emit(RunViewEvent::Offered);
+            return;
+        }
         let Some(f) = self.fixes.get_mut(ix) else {
             return;
         };
@@ -822,6 +861,9 @@ impl RunView {
 
     /// M9: a fix row's colour: the link while offered.
     fn fix_color(&self, ix: usize, theme: &Theme) -> Hsla {
+        if ix == OFFER {
+            return theme.link;
+        }
         match self.fixes.get(ix).map(|f| &f.state) {
             Some(FixState::Offered) => theme.link,
             Some(FixState::Applied) => theme.text_positive,
@@ -903,6 +945,15 @@ impl RunView {
         cx.emit(RunViewEvent::Exited(code));
         if self.debug.is_some() {
             return;
+        }
+        // What the step offers now that it has ended (a request's
+        // response as a document), under its output.
+        let offer = self
+            .steps
+            .get(self.at)
+            .and_then(|step| crate::pack::run_offer(&step.kind, &|| self.step_output()));
+        if let Some(offer) = offer {
+            self.lines.push(OutLine::Offer(offer.into()));
         }
         let end = StepEnd::of(self.stopped.get(), self.error.is_none(), code);
         if next_step(self.at, self.chain_len(), end).is_none() {
@@ -1364,10 +1415,16 @@ impl RunView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let offered = self
-            .fixes
-            .get(fix)
-            .is_some_and(|f| f.state == FixState::Offered);
+        let offered = fix == OFFER
+            || self
+                .fixes
+                .get(fix)
+                .is_some_and(|f| f.state == FixState::Offered);
+        let tooltip = if fix == OFFER {
+            "Open in an editor tab"
+        } else {
+            "Apply the compiler's suggestion"
+        };
         div()
             .id(ElementId::NamedInteger("run-fix".into(), fix as u64))
             .flex_shrink_0()
@@ -1378,7 +1435,7 @@ impl RunView {
             .when(offered, |d| {
                 d.cursor_pointer()
                     .hover(|s| s.bg(theme.ghost_hovered))
-                    .tooltip(Tooltip::text("Apply the compiler's suggestion"))
+                    .tooltip(Tooltip::text(tooltip))
                     .on_click(cx.listener(move |this, _, _, cx| this.request_fix(fix, cx)))
             })
     }

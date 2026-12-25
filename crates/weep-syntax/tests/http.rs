@@ -402,3 +402,47 @@ fn the_tree_follows_edits() {
     }
     assert_eq!(tree.layers().len(), 2);
 }
+
+/// A response as WEEP's response documents hold it
+/// (`weep_http::show::response_document`).
+const RESPONSE: &str = "HTTP/1.1 200 OK\ncontent-type: application/json; charset=utf-8\nx-served: yes\ncontent-length: 24\n\n{\n  \"ok\": true,\n  \"list\": [\n    1\n  ]\n}\n";
+
+#[test]
+fn a_response_paints_by_its_content_type_and_folds_its_headers() {
+    let tree = parse(RESPONSE);
+    assert!(!tree.tree().root_node().has_error());
+    // The status line is no address; the headers as a request's.
+    assert_eq!(paint_in(RESPONSE, "HTTP/1.1"), ["keyword"]);
+    assert_eq!(paint_in(RESPONSE, "200"), ["keyword"]);
+    assert_eq!(paint_in(RESPONSE, "content-type"), ["identifier.field"]);
+    assert_eq!(paint_in(RESPONSE, "application/json"), ["string"]);
+    // The body is JSON by the response's own content type.
+    assert_eq!(
+        layers(RESPONSE),
+        [("json", RESPONSE[at(RESPONSE, "{")..].to_string())]
+    );
+    assert_eq!(paint_in(RESPONSE, "\"ok\""), ["key.json"]);
+    assert_eq!(paint_in(RESPONSE, "true"), ["boolean"]);
+    // Its first fold is the headers alone: rows 0 to 3, the body in view.
+    let folds = tree.folds(RESPONSE);
+    let headers = folds.iter().find(|f| f.start_row == 0).unwrap();
+    assert_eq!(headers.end_row, 3);
+    assert_eq!(
+        &RESPONSE[headers.inner.clone()],
+        "\ncontent-type: application/json; charset=utf-8\nx-served: yes\ncontent-length: 24"
+    );
+    // Its symbol (the status bar's crumb) is the status line as written.
+    let symbols = tree.symbols(RESPONSE);
+    assert_eq!(symbols.len(), 1);
+    assert_eq!(symbols[0].name, "HTTP/1.1 200 OK");
+    // HTML and XML bodies through the HTML grammar; text through none.
+    let html = "HTTP/1.1 404 Not Found\ncontent-type: text/html\n\n<html><body>no</body></html>\n";
+    assert_eq!(layers(html)[0].0, "html");
+    let xml = "### a\nHTTP/1.1 200 OK\ncontent-type: application/xml\n\n<a b=\"c\"/>\n\n### b\nHTTP/1.1 200 OK\ncontent-type: text/plain\n\n{ plain }\n";
+    assert_eq!(
+        layers(xml).iter().map(|l| l.0).collect::<Vec<_>>(),
+        ["html"]
+    );
+    // A request's address stays one.
+    assert_eq!(paint("https://example.com/health"), ["link"]);
+}

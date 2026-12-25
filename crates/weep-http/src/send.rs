@@ -3,15 +3,26 @@
 //!
 //! One request, one connection, nothing kept: no cookie jar, no history,
 //! no connection pool across calls. HTTP/1.1 through `ureq`, TLS through
-//! rustls as the rest of the workspace. A cancelled call answers
-//! [`Outcome::Cancelled`] at once; its thread ends when the body's next
-//! piece comes or the time limit passes, whichever is first.
+//! rustls as the rest of the workspace: the bundled roots, or with
+//! [`Settings::ca_file`] that file's authorities and the system's own;
+//! [`Settings::verify_certificates`] off sends without the check (the
+//! launcher sets it only from the private environment file).
+//!
+//! A cancelled call answers [`Outcome::Cancelled`] at once and shuts its
+//! agent down (`ureq::Agent::shutdown`): a wait for the TLS handshake,
+//! the response's head or the body's next piece ends there, and so does
+//! the thread. A name being resolved and a TCP connect on its way cannot
+//! be broken (the socket is ureq's): that worker is abandoned, its result
+//! dropped, and it ends at the connection's time limit, or when the
+//! connection is made, which the shut agent then refuses, so nothing of
+//! the request is sent.
 
 use crate::resolve::Resolved;
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use ureq::http;
 use ureq::ResponseExt;
@@ -28,6 +39,11 @@ pub struct Settings {
     pub follow_redirects: bool,
     /// The most of a body that is read; the rest is left and said.
     pub max_body: u64,
+    /// A PEM file of certificate authorities trusted beside the system's
+    /// own (the user's `weep.http.caFile`); without one the bundled roots.
+    pub ca_file: Option<PathBuf>,
+    /// Off: the server's certificate is not checked at all.
+    pub verify_certificates: bool,
 }
 
 impl Default for Settings {
@@ -37,6 +53,8 @@ impl Default for Settings {
             connection_timeout: Duration::from_secs(60),
             follow_redirects: true,
             max_body: 16 * 1024 * 1024,
+            ca_file: None,
+            verify_certificates: true,
         }
     }
 }
@@ -90,6 +108,9 @@ pub enum Outcome {
 pub struct Call {
     answer: Receiver<Outcome>,
     cancelled: Arc<AtomicBool>,
+    /// The worker's agent once it has one, for a cancel to shut down.
+    agent: Arc<Mutex<Option<ureq::Agent>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
     done: bool,
 }
 
@@ -117,8 +138,20 @@ impl Call {
 
     /// Stops waiting: the next [`Call::poll`] answers
     /// [`Outcome::Cancelled`], and the response, if one comes, is dropped.
+    /// The agent is shut down, which ends a wait on its connection at
+    /// once and keeps a connection still being made from carrying the
+    /// request.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
+        let agent = self.agent.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(agent) = agent {
+            agent.shutdown();
+        }
+    }
+
+    /// Whether the worker's thread has ended.
+    pub fn ended(&self) -> bool {
+        self.worker.as_ref().is_none_or(|w| w.is_finished())
     }
 
     /// Waits for the outcome, asking `stop` meanwhile.
@@ -140,10 +173,12 @@ pub fn send(request: Resolved, settings: Settings) -> Call {
     let (tx, answer) = channel();
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = cancelled.clone();
+    let agent: Arc<Mutex<Option<ureq::Agent>>> = Arc::default();
+    let slot = agent.clone();
     let spawned = std::thread::Builder::new()
         .name("weep-http".into())
         .spawn(move || {
-            let outcome = match run(&request, &settings, &flag) {
+            let outcome = match run(&request, &settings, &flag, &slot) {
                 Ok(response) => Outcome::Response(Box::new(response)),
                 Err(why) => Outcome::Failed(request.mask(&why)),
             };
@@ -152,8 +187,67 @@ pub fn send(request: Resolved, settings: Settings) -> Call {
     Call {
         answer,
         cancelled,
+        agent,
         done: spawned.is_err(),
+        worker: spawned.ok(),
     }
+}
+
+/// How to get past a certificate WEEP refuses, said after why.
+const CERTIFICATE_WAYS: &str = "If the authority is your own, name its certificate (a PEM file) \
+     in weep.http.caFile in your settings. For a development host you trust, \
+     \"SSLConfiguration\": {\"verifyHostCertificate\": false} in the chosen environment of \
+     http-client.private.env.json sends the request without the check";
+
+/// Why rustls refused, in words a user can act on.
+fn tls_words(error: &rustls::Error) -> String {
+    use rustls::CertificateError as C;
+    let why = match error {
+        rustls::Error::InvalidCertificate(C::UnknownIssuer) => {
+            "The server's certificate is signed by no authority WEEP trusts \
+             (it is self-signed, or its authority is a private one)"
+                .to_string()
+        }
+        rustls::Error::InvalidCertificate(C::NotValidForName)
+        | rustls::Error::InvalidCertificate(C::NotValidForNameContext { .. }) => {
+            "The server's certificate is for another host name than the address's".to_string()
+        }
+        rustls::Error::InvalidCertificate(C::Expired)
+        | rustls::Error::InvalidCertificate(C::ExpiredContext { .. }) => {
+            "The server's certificate has expired".to_string()
+        }
+        rustls::Error::InvalidCertificate(C::NotValidYet)
+        | rustls::Error::InvalidCertificate(C::NotValidYetContext { .. }) => {
+            "The server's certificate is not valid yet (is this machine's clock right?)".to_string()
+        }
+        rustls::Error::InvalidCertificate(other) => {
+            format!("The server's certificate is refused: {other:?}")
+        }
+        other => return format!("No encrypted connection could be made: {other}"),
+    };
+    format!("{why}. {CERTIFICATE_WAYS}")
+}
+
+/// The authorities of a PEM file with the system's own roots, or why the
+/// file gives none.
+fn roots(file: &Path) -> Result<ureq::tls::RootCerts, String> {
+    let said = |why: String| format!("weep.http.caFile names {}, {why}", file.display());
+    let pem = std::fs::read(file).map_err(|e| said(format!("which could not be read: {e}")))?;
+    let mut certs: Vec<ureq::tls::Certificate<'static>> = ureq::tls::parse_pem(&pem)
+        .filter_map(|item| match item {
+            Ok(ureq::tls::PemItem::Certificate(cert)) => Some(cert),
+            _ => None,
+        })
+        .collect();
+    if certs.is_empty() {
+        return Err(said("which holds no certificate in PEM form".into()));
+    }
+    // The system's own beside them: ureq takes one list, and the bundled
+    // roots are no certificates to put in it.
+    for cert in rustls_native_certs::load_native_certs().certs {
+        certs.push(ureq::tls::Certificate::from_der(cert.as_ref()).to_owned());
+    }
+    Ok(ureq::tls::RootCerts::from(certs))
 }
 
 /// What WEEP names itself where the request names no `User-Agent`.
@@ -166,6 +260,18 @@ fn words(error: &ureq::Error) -> String {
         ureq::Error::Timeout(_) => "No answer within the time limit".into(),
         ureq::Error::HostNotFound => "The host was not found".into(),
         ureq::Error::ConnectionFailed => "The connection failed".into(),
+        ureq::Error::Rustls(e) => tls_words(e),
+        // The handshake's refusal comes inside an I/O error.
+        ureq::Error::Io(e) if e.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) => {
+            let inner = e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>());
+            inner.map_or_else(|| e.to_string(), tls_words)
+        }
+        ureq::Error::Io(e) => match e.kind() {
+            std::io::ErrorKind::ConnectionRefused => {
+                "The connection was refused: nothing listens at that address".into()
+            }
+            _ => format!("The connection failed: {e}"),
+        },
         ureq::Error::TooManyRedirects => {
             format!("More than {MAX_REDIRECTS} redirects")
         }
@@ -180,8 +286,15 @@ fn run(
     request: &Resolved,
     settings: &Settings,
     cancelled: &AtomicBool,
+    slot: &Mutex<Option<ureq::Agent>>,
 ) -> Result<Response, String> {
     let follow = settings.follow_redirects && !request.no_redirect;
+    let mut tls = ureq::tls::TlsConfig::builder();
+    if !settings.verify_certificates {
+        tls = tls.disable_verification(true);
+    } else if let Some(file) = &settings.ca_file {
+        tls = tls.root_certs(roots(file)?);
+    }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(if follow { MAX_REDIRECTS } else { 0 })
@@ -203,8 +316,17 @@ fn run(
         .timeout_per_read(Some(request.timeout.unwrap_or(settings.timeout)))
         .user_agent(user_agent())
         .max_idle_connections(0)
+        .tls_config(tls.build())
         .build()
         .into();
+    // Handed to the call, whose cancel shuts it down; a cancel that came
+    // before this sends nothing.
+    if let Ok(mut slot) = slot.lock() {
+        *slot = Some(agent.clone());
+    }
+    if cancelled.load(Ordering::SeqCst) {
+        return Err("Cancelled".into());
+    }
 
     let mut builder = http::Request::builder()
         .method(request.method.as_str())
@@ -344,9 +466,9 @@ fn is_text(essence: &str) -> bool {
 }
 
 /// A body's bytes as what is shown: text by the content type's charset
-/// (UTF-8 where it names none or one WEEP has no table for, with what is
-/// not UTF-8 replaced; Latin-1 and ASCII read as they are), a body of no
-/// type as text when it is UTF-8 without a NUL, anything else by its size.
+/// (UTF-8 where it names none or one the Encoding Standard does not know;
+/// what the charset cannot read replaced), a body of no type as text when
+/// it is UTF-8 without a NUL, anything else by its size.
 pub fn body_of(bytes: Vec<u8>, content_type_value: &str) -> Body {
     if bytes.is_empty() {
         return Body::Empty;
@@ -362,17 +484,14 @@ pub fn body_of(bytes: Vec<u8>, content_type_value: &str) -> Body {
             len: bytes.len() as u64,
         };
     }
-    let text = match charset.as_deref() {
-        Some("iso-8859-1" | "latin1" | "us-ascii" | "ascii") => {
-            bytes.iter().map(|b| *b as char).collect()
-        }
-        _ => {
-            let bytes = bytes
-                .strip_prefix(&[0xEF, 0xBB, 0xBF][..])
-                .unwrap_or(&bytes);
-            String::from_utf8_lossy(bytes).into_owned()
-        }
-    };
+    // The charset's own table (`encoding_rs`, the names and tables of
+    // the Encoding Standard, so `iso-8859-1` is windows-1252 as a browser
+    // reads it); a byte order mark goes over the header, as there.
+    let encoding = charset
+        .as_deref()
+        .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+        .unwrap_or(encoding_rs::UTF_8);
+    let text = encoding.decode(&bytes).0.into_owned();
     let json =
         is_json(&essence) || (essence.is_empty() && crate::show::pretty_json(&text).is_some());
     Body::Text { text, json }
@@ -406,6 +525,33 @@ mod tests {
                 json: true
             }
         );
+        // The other charsets by their own tables; a byte order mark first.
+        let text = |bytes: &[u8], kind: &str| match body_of(bytes.to_vec(), kind) {
+            Body::Text { text, .. } => text,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            text(b"\x93caf\xe9\x94 \x80", "text/plain; charset=windows-1252"),
+            "\u{201c}café\u{201d} €"
+        );
+        assert_eq!(
+            text(b"\x82\xb1\x82\xf1", "text/plain; charset=Shift_JIS"),
+            "こん"
+        );
+        assert_eq!(
+            text(b"\xc7\xd1\xb1\xdb", "text/html;charset=euc-kr"),
+            "한글"
+        );
+        assert_eq!(
+            text(b"\xff\xfeh\x00i\x00", "text/plain; charset=utf-16"),
+            "hi"
+        );
+        assert_eq!(
+            text(b"\xef\xbb\xbfhi", "text/plain; charset=iso-8859-1"),
+            "hi"
+        );
+        assert_eq!(text(b"\xd0\x9f", "text/plain; charset=no-such"), "П");
+        assert_eq!(text(b"a\xffb", "text/plain"), "a\u{fffd}b");
         // No type: JSON by its text, text by its bytes.
         assert!(matches!(
             body_of(b"[1]".to_vec(), ""),

@@ -1846,6 +1846,9 @@ impl Workspace {
         self.manifest_places_opened(&doc, cx);
         // The databases pack: a SQL file's inspections.
         self.sql_document_opened(&doc, cx);
+        // The HTTP client: a request file's unresolved names, a response
+        // document read-only.
+        self.http_document_opened(&doc, cx);
         // HTML's obsolete attributes, in HTML and Markdown files.
         self.markup_document_opened(&doc, cx);
         // M12: the TODO tool follows its edits.
@@ -1877,6 +1880,8 @@ impl Workspace {
         self.documents.retain(|d| kept(d));
         for path in gone {
             self.smart_document_closed(&path);
+            // The HTTP client: a response document's file goes with its tab.
+            self.http_document_closed(&path);
         }
     }
 

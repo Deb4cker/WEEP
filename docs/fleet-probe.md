@@ -8495,3 +8495,14 @@ rule: the focused row's selected tab has the focused fill.
 Looked for and not found here: Fleet's Processes list with one session ended and another
 running (with its one session it empties, "empty Debug tool" above, as WEEP's does), and
 Fleet's run tab while its debuggee is stopped. Both stay as they were.
+
+## The HTTP client's second pass (WEEP's own, 2026-12-24)
+
+Fleet has no HTTP client, so nothing was measured; every value is an estimate.
+
+| What | Value | From |
+|---|---|---|
+| A request file's icon | `weep/file-http`, an arrow out over an arrow back, outlines on the 16 grid with 1 px strokes; in the tui skin `H` in `icon_green` | estimate, WEEP's own drawing |
+| "Open response" under a run's output | the run tab's fix row (`OutLine::Offer`): `link`, `ghost_hovered` under the pointer | the fix row |
+| A request file looked at again for unresolved names | 500 ms after the last edit (`INSPECT_DELAY`) | estimate |
+| A response document's file name | cut after 60 characters | estimate |
