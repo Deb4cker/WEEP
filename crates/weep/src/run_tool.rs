@@ -554,7 +554,7 @@ impl RunView {
     /// The tab runs, or will start its next step.
     pub fn running(&self, cx: &App) -> bool {
         match &self.debug {
-            Some(session) => !session.read(cx).state.is_over(),
+            Some(session) => session.read(cx).running(),
             None => {
                 self.run.as_ref().is_some_and(|r| !r.exited())
                     || (self.pending && !self.stopped.get())
