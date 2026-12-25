@@ -1291,6 +1291,9 @@ pub struct Workspace {
     packs: packs::PackState,
     /// Files shown in this workspace, most recent first (`goto/recent-file`).
     recent: Vec<PathBuf>,
+    /// Which files the recent ones are, for one another program renames
+    /// (`Workspace::reindex`).
+    recent_ids: std::collections::HashMap<PathBuf, weep_search::watch::FileId>,
     /// M12: the places the caret has been (`workspace/recent_locations.rs`),
     /// and the editor that was active, whose caret is a place once left.
     locations: crate::recent_locations::RecentLocations,
@@ -1626,6 +1629,7 @@ impl Workspace {
             dotnet_views: Default::default(),
             packs: Default::default(),
             recent: layout.recent.clone(),
+            recent_ids: Default::default(),
             locations,
             locations_left: None,
             goto_preview_hidden: layout.goto_preview_hidden,
