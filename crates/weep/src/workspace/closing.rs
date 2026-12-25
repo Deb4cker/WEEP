@@ -947,6 +947,14 @@ fn window_closed(cx: &mut App, id: WindowId) {
         .iter()
         .position(|(w, _)| *w == id)
         .map(|ix| roots.remove(ix).1);
+    // M12: the bookmarks of a root no other window has open are let go.
+    let left = &cx.global::<OpenWindows>().roots;
+    let closed = root
+        .clone()
+        .filter(|root| !left.iter().any(|(_, r)| r == root));
+    if let (Some(root), Some(store)) = (closed, crate::bookmarks::BookmarkStore::try_global(cx)) {
+        store.update(cx, |store, cx| store.workspace_closed(&root, cx));
+    }
     // The closed window is gone from `cx.windows()` already.
     let quits = last && {
         use crate::start_page::{after_last, AfterLast, LAST_WINDOW_QUITS};

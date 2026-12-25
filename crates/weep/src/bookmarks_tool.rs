@@ -181,13 +181,9 @@ impl Groups {
         }
     }
 
-    /// The list a bookmark's list id stands for: that list, else the first.
-    fn resolve(&self, id: u64) -> u64 {
-        if self.lists.iter().any(|l| l.id == id) {
-            id
-        } else {
-            self.lists.first().map(|l| l.id).unwrap_or(0)
-        }
+    /// The list a bookmark in the lists `ids` is shown in.
+    fn resolve(&self, ids: &[u64]) -> u64 {
+        crate::bookmarks::resolve(&self.lists, ids)
     }
 }
 
@@ -211,13 +207,13 @@ pub fn rows(
     }];
     let lists: &[BookmarkList] = if groups.shown { &groups.lists } else { &one };
     for list in lists {
-        let within = |id: u64| !groups.shown || groups.resolve(id) == list.id;
+        let within = |ids: &[u64]| !groups.shown || groups.resolve(ids) == list.id;
         if groups.shown {
             let count: usize = files
                 .iter()
                 .map(|f| {
-                    f.valid.iter().filter(|b| within(b.list)).count()
-                        + f.invalid.iter().filter(|b| within(b.list)).count()
+                    f.valid.iter().filter(|b| within(&b.lists)).count()
+                        + f.invalid.iter().filter(|b| within(&b.lists)).count()
                 })
                 .sum();
             let is_folded = folded.contains(&RowKey::list(list.id));
@@ -235,7 +231,7 @@ pub fn rows(
         for f in files {
             let path = &f.path;
             let mut marks: Vec<Row> = Vec::new();
-            for b in f.valid.iter().filter(|b| within(b.list)) {
+            for b in f.valid.iter().filter(|b| within(&b.lists)) {
                 let line_text = text(path, b.line);
                 marks.push(Row::Mark {
                     list: list.id,
@@ -248,7 +244,7 @@ pub fn rows(
                     nested: groups.shown,
                 });
             }
-            for b in f.invalid.iter().filter(|b| within(b.list)) {
+            for b in f.invalid.iter().filter(|b| within(&b.lists)) {
                 marks.push(Row::Mark {
                     list: list.id,
                     path: path.clone(),
@@ -1365,7 +1361,7 @@ mod tests {
             line,
             description: description.map(Into::into),
             mnemonic: None,
-            list: 0,
+            lists: Vec::new(),
         }
     }
 
@@ -1380,7 +1376,7 @@ mod tests {
                     text: "    gone();".into(),
                     description: None,
                     mnemonic: None,
-                    list: 0,
+                    lists: Vec::new(),
                 }],
             },
             FileBookmarks {
@@ -1481,7 +1477,7 @@ mod tests {
         let mut files = files();
         files[0].valid[1].mnemonic = Some('3');
         // A bookmark of a list that is gone lies in the first.
-        files[1].valid[0].list = 77;
+        files[1].valid[0].lists = vec![77];
         let got = rows(
             &files,
             Path::new("/w"),
@@ -1507,8 +1503,8 @@ mod tests {
         let mut files = files();
         files[0].valid[1].mnemonic = Some('3');
         // The loop and the invalid one in "Parser"; the rest in the first.
-        files[0].valid[1].list = 8;
-        files[0].invalid[0].list = 8;
+        files[0].valid[1].lists = vec![8];
+        files[0].invalid[0].lists = vec![8];
         let groups = Groups {
             lists: vec![
                 BookmarkList {

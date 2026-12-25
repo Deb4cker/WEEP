@@ -1884,6 +1884,31 @@ typed (the same program, a new subcommand; not narrowed to its call).
     the main checkout's started the same programs, and 18 of 24 shots are
     equal to the pixel; the six others differ by a caret's blink, the
     check's status text and code vision arriving, none by a bookmark.
+  - **After a review** (2026-12-24). A focused terminal's program gets
+    Ctrl+2 to Ctrl+8 again, which the bundled keymap's jumps had taken; a
+    user's own binding of one still runs there (`terminal::bind_keys`).
+    Undo gives a deleted line's bookmark back as its invalid one was left:
+    in the list it was moved to, under its new description, without a
+    mnemonic another line took meanwhile in whichever file, and not at all
+    when it was deleted in the tool. A jump to a bookmark whose file does
+    not open moves nothing, and one whose tab is docked in a panel moves
+    that tab's editor. A workspace is forgotten with its last window: its
+    bookmarks and lists leave the store, being in `layout.json`.
+    One open workspace inside another: a bookmark under both lies in a
+    list of each, so each one's save keeps its own; and **a mnemonic
+    belongs to the innermost open workspace over its file**. Both may have
+    a 1; a window goes to its own first, else to the nested one's, and an
+    entry says a mnemonic once, its own before a nested one's, which is in
+    that one's own entry. Closing the inner one leaves its 1 to the outer
+    if that has one, and opening it again gives it back. What two entries
+    written at different times say of one file is matched mark by mark
+    (line, mnemonic, description, then order), a guess where lines without
+    either moved while only one was open.
+    Tested as plain functions of the store and with gpui's own keymap;
+    seen through `xprobe.py` (display 840, the fleet skin): a program in
+    the terminal printing 00, 1b, 1c, 1d, 1e, 1f and 7f for Ctrl+2 to 8,
+    the undo, the docked tab, the missing file, and two nested windows
+    with a 2 each, the inner one closed and opened again.
   - **Left.** Goto has no bookmarks group (M12 built none, so none was
     added). No overview mark on the scroll bar (the IDEs have one). Lists
     cannot be reordered, and a bookmark is moved by its menu, not dragged.

@@ -164,13 +164,9 @@ impl Workspace {
         let Some(store) = BookmarkStore::try_global(cx) else {
             return;
         };
-        let place = store
-            .read(cx)
-            .taken(Some(&self.root))
-            .into_iter()
-            .find(|t| t.mnemonic == mnemonic);
-        if let Some(place) = place {
-            self.go_to_bookmark(place.path, place.line, cx);
+        let place = store.read(cx).find_mnemonic(&self.root, mnemonic);
+        if let Some((path, line)) = place {
+            self.go_to_bookmark(path, line, cx);
         }
     }
 
@@ -245,13 +241,29 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Opens `path` at `line`, the editor taking the focus.
+    /// Opens `path` at `line`, the editor taking the focus. Nothing moves
+    /// when the file has no editor then: it cannot be read (`open_path`
+    /// said so), or it is shown as something else.
     fn go_to_bookmark(&mut self, path: PathBuf, line: usize, cx: &mut Context<Self>) {
-        self.open_path(path, false, cx);
-        if let Some(editor) = self.active_editor().cloned() {
-            editor.update(cx, |e, cx| e.goto(line, 0, cx));
-        }
-        self.focus_active_editor(cx);
+        self.open_path(path.clone(), false, cx);
+        let Some(editor) = self.editor_showing(&path, cx) else {
+            return;
+        };
+        editor.update(cx, |e, cx| e.goto(line, 0, cx));
+        let handle = editor.read(cx).focus_handle(cx);
+        self.focus_later(handle, cx);
+    }
+
+    /// The editor `open_path` shows `path` in: a tab dropped on a panel
+    /// before one of a split, as it looks for them.
+    fn editor_showing(&self, path: &Path, cx: &App) -> Option<Entity<EditorView>> {
+        let docked = self.docked.iter().map(|(_, tab)| tab).filter(|tab| {
+            tab.path(cx).as_deref() == Some(path) && self.docked_place(tab.id()).is_some()
+        });
+        let split = self
+            .find_tab(path, cx)
+            .map(|(p, ix)| &self.panes[p].tabs[ix]);
+        docked.chain(split).next()?.editor().cloned()
     }
 
     /// `weep/bookmarks/jump-to-tool`.
