@@ -1129,6 +1129,21 @@ Seen there, in both builds and left: a tab row that gets narrower (a panel
 opened by a drag) does not bring its selected tab back into view; what Fleet
 does then is not recorded. Nothing of it has run on macOS or Windows.
 
+Both rounds were then read by four reviewers (the HTTP client, the common app
+code, the language packs, Helix mode): 40 findings, fixed by the lanes
+`bookmark-fixes`, `pack-fixes`, `helix-fixes` (`docs/helix.md`) and
+`http-fixes` (`docs/http.md`), joined the same day with `csharp-marks`
+(`docs/csharp.md`, "The inheritance marks"). Found while joining: a jump that
+opened a file and then moved the caret of whichever editor was active, another
+file's when this one could not be read; they go through one helper now
+(`Workspace::open_at`). The joined tree: 3876 tests pass on Linux, clippy has
+no warning, it type-checks for Windows. Its quiet test against the second join:
+the same programs started, 438 of 469 shots equal. The seven largest
+differences were opened: the language server's and the shell's timing, a
+`Cargo.lock` made sooner or later, fixture names. One, a terminal's typed line
+seen half done, did not come back in four more runs. The other 24 were judged
+by their size and place alone.
+
 #### M10 Close the Fleet base (M; built and measured 2026-12-02 on Linux, macOS and Windows unseen)
 
 JetBrains stopped Fleet in December 2025, so 1.48 is the last version and a
