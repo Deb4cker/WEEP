@@ -385,6 +385,12 @@ pub(super) struct SmartMode {
     /// The C# and F# pack's rung 1: the log lines said (a row's id and its
     /// entry's start), once a session (`smart/projects.rs`).
     logged: std::collections::HashSet<(&'static str, &'static str)>,
+    /// The projects a server's own notification named as loaded and
+    /// lacking what they need (`Server::project_said`), each said once.
+    projects_said: std::collections::HashSet<PathBuf>,
+    /// The rows of the servers that said a project is not restored: a
+    /// restore's good end starts them again (`smart/projects.rs`).
+    unrestored: std::collections::HashSet<&'static str>,
     /// The files servers wrote or handed out for the user to read
     /// (`smart/documents.rs`): their documents are read-only.
     handed_out: std::collections::HashSet<PathBuf>,
@@ -422,6 +428,8 @@ impl SmartMode {
             format: Default::default(),
             frameworks: Default::default(),
             logged: Default::default(),
+            projects_said: Default::default(),
+            unrestored: Default::default(),
             handed_out: Default::default(),
         }
     }

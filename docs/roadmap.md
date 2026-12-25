@@ -2339,6 +2339,7 @@ Rust, databases and the web first, then C#, Python, Go and Java.
      and the IL view's not-restored words. Windows type-checked from Linux; the quiet test,
      what was seen in both skins, what is left and the choices for the owner are in "The
      join". macOS and Windows: `docs/platform-checks.md`.
+   - **What was left, taken up** 2026-12-24 on `lane/dotnet-left` (that section).
 5. **Python** (PyCharm; L). The first pack where the interpreter is a choice
    per workspace. The servers and the adapter are ones PyCharm runs too.
    - **Built to rung 4** on 2026-12-13 on `lane/python` (`docs/python.md`),

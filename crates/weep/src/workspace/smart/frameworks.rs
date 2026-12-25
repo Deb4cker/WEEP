@@ -714,6 +714,7 @@ impl Workspace {
         if self.smart.servers[ix].row.colours_again.contains(&method) {
             self.colours_again(ix, cx);
         }
+        self.server_project_said(ix, method, &params, cx);
     }
 
     /// The colours of every file open on the server at `ix` asked of it

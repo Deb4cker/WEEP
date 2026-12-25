@@ -29,6 +29,20 @@ fn write(path: &Path, text: &str) {
 }
 
 #[test]
+fn which_lines_restore() {
+    let does = |line: &str| {
+        let words: Vec<String> = line.split(' ').map(String::from).collect();
+        restores(&words[0], &words[1..])
+    };
+    assert!(does("dotnet restore /w/App.csproj --nologo"));
+    assert!(does("/opt/dotnet/dotnet build /w/App.sln"));
+    assert!(does("dotnet run -- --no-restore"));
+    assert!(!does("dotnet build /w/App.sln --no-restore"));
+    assert!(!does("dotnet test --no-build"));
+    assert!(!does("dotnet clean") && !does("dotnet") && !does("cargo build"));
+}
+
+#[test]
 fn rows_are_dotnet_command_lines_with_no_restore() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

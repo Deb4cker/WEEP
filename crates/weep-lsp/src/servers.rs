@@ -371,6 +371,50 @@ pub fn logged(
     })
 }
 
+/// A project `server` says it loaded that lacks what it needs
+/// ([`weep_lang::ProjectSaid`]: FsAutoComplete's loaded project that was
+/// never restored): the project's file and WEEP's words for it, when
+/// `method` and `params` are that notification, the project is under
+/// `root` and `lacks` says the file is not there. WEEP says each project
+/// once a session.
+pub fn project_said(
+    server: &weep_lang::Server,
+    method: &str,
+    params: &serde_json::Value,
+    root: &Path,
+    lacks: &dyn Fn(&Path) -> bool,
+) -> Option<(PathBuf, String)> {
+    let row = server
+        .project_said
+        .as_ref()
+        .filter(|r| r.method == method)?;
+    // The message: the parameters, or JSON in a string of theirs.
+    let inner;
+    let message = if row.content.is_empty() {
+        params
+    } else {
+        inner =
+            serde_json::from_str::<serde_json::Value>(params.get(row.content)?.as_str()?).ok()?;
+        &inner
+    };
+    let value = |path: &str| path.split('.').try_fold(message, |v, key| v.get(key));
+    if value(row.kind_at)?.as_str()? != row.kind {
+        return None;
+    }
+    if !row.empty_at.is_empty() && !value(row.empty_at)?.as_array()?.is_empty() {
+        return None;
+    }
+    let project = PathBuf::from(value(row.path_at)?.as_str()?);
+    if !project.is_absolute() || !project.starts_with(root) {
+        return None;
+    }
+    let needed = project.parent()?.join(row.lacks);
+    lacks(&needed).then(|| {
+        let says = row.says.replace("{}", &project.display().to_string());
+        (project, says)
+    })
+}
+
 /// The LSP language id of a file: its language's in the language table
 /// (`weep_lang`), `plaintext` for any other.
 pub fn language_id(path: &Path) -> &'static str {
@@ -2404,6 +2448,58 @@ mod tests {
         // At the workspace's root it is not there.
         let missing = find(row, &workspace, None).unwrap_err();
         assert_eq!(missing.places, [IN_PROJECT, ON_PATH]);
+    }
+
+    /// FsAutoComplete loads a project that was never restored and says
+    /// nothing of it: its `fsharp/notifyWorkspace` for the loaded project
+    /// is WEEP's cue, while the restore's assets file is missing.
+    #[test]
+    fn a_loaded_project_that_was_not_restored_is_said() {
+        let fsac = weep_lang::server("fsautocomplete").unwrap();
+        let root = Path::new("/w");
+        let note = |content: &str| serde_json::json!({ "content": content });
+        let loaded = note(
+            r#"{"Kind":"project","Data":{"Project":"/w/Lib/Lib.fsproj","PackageReferences":[]}}"#,
+        );
+        let missing = |p: &Path| {
+            assert_eq!(p, Path::new("/w/Lib/obj/project.assets.json"));
+            true
+        };
+        let (project, says) =
+            project_said(fsac, "fsharp/notifyWorkspace", &loaded, root, &missing).unwrap();
+        assert_eq!(project, Path::new("/w/Lib/Lib.fsproj"));
+        assert!(
+            says.starts_with("/w/Lib/Lib.fsproj is not restored"),
+            "{says}"
+        );
+        // Restored: nothing.
+        assert!(project_said(fsac, "fsharp/notifyWorkspace", &loaded, root, &|_| false).is_none());
+        // Restored into another folder (the artifacts output): it has its
+        // packages, though `obj/` is not beside it.
+        let elsewhere = note(
+            r#"{"Kind":"project","Data":{"Project":"/w/Lib/Lib.fsproj","PackageReferences":[{"Name":"FSharp.Core"}]}}"#,
+        );
+        assert!(
+            project_said(fsac, "fsharp/notifyWorkspace", &elsewhere, root, &|_| true).is_none()
+        );
+        // Another kind of the same notification, another notification,
+        // a project outside the workspace, words that are no JSON.
+        let loading = note(r#"{"Kind":"projectLoading","Data":{"Project":"/w/Lib/Lib.fsproj"}}"#);
+        assert!(project_said(fsac, "fsharp/notifyWorkspace", &loading, root, &|_| true).is_none());
+        assert!(project_said(fsac, "fsharp/fileParsed", &loaded, root, &|_| true).is_none());
+        let outside = note(
+            r#"{"Kind":"project","Data":{"Project":"/tmp/x/X.fsproj","PackageReferences":[]}}"#,
+        );
+        assert!(project_said(fsac, "fsharp/notifyWorkspace", &outside, root, &|_| true).is_none());
+        assert!(
+            project_said(fsac, "fsharp/notifyWorkspace", &note("oops"), root, &|_| {
+                true
+            })
+            .is_none()
+        );
+        // A server without the row's field says nothing.
+        let roslyn = weep_lang::server("roslyn").unwrap();
+        assert!(project_said(roslyn, "fsharp/notifyWorkspace", &loaded, root, &|_| true).is_none());
     }
 
     #[cfg(unix)]

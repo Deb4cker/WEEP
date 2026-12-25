@@ -3,7 +3,8 @@
 //! roslyn-ls' `solution/open` and `project/open`), once it is ready and
 //! again when the workspace's index shows other projects; and the lines of
 //! a server's log its row says to the user (`Server::logged`: roslyn-ls'
-//! word that a project is not restored), each once a session.
+//! word that a project is not restored), each once a session; and the
+//! servers that said so started again once a restore ended well.
 
 use super::*;
 
@@ -85,6 +86,7 @@ impl Workspace {
         let name = server.client.name().to_string();
         // Rung 5: a project not restored is said with the Restore offer.
         if self.offer_restore(Level::Warning, name.clone().into(), &says, cx) {
+            self.smart.unrestored.insert(row.id);
             return;
         }
         // WEEP's own words for a log line say what to do about it: shown
@@ -93,5 +95,67 @@ impl Workspace {
             let id = n.push(Level::Warning, name, Some(says), cx);
             n.show_whole(id);
         });
+    }
+
+    /// A notification of the server's own that names a project it loaded
+    /// which lacks what it needs (`Server::project_said`: FsAutoComplete's
+    /// project that was never restored), said once a session for each
+    /// project, with the Restore offer where its build tool is here.
+    pub(super) fn server_project_said(
+        &mut self,
+        ix: usize,
+        method: &str,
+        params: &serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let server = &self.smart.servers[ix];
+        if server.row.project_said.is_none() {
+            return;
+        }
+        let Some((project, says)) =
+            weep_lsp::servers::project_said(server.row, method, params, &server.root, &|p| {
+                !p.exists()
+            })
+        else {
+            return;
+        };
+        if !self.smart.projects_said.insert(project) {
+            return;
+        }
+        let (row, name) = (server.row.id, server.client.name().to_string());
+        if self.offer_restore(Level::Warning, name.clone().into(), &says, cx) {
+            self.smart.unrestored.insert(row);
+        } else {
+            self.notify(Level::Warning, name, Some(says), cx);
+        }
+    }
+
+    /// A restore WEEP ran ended well: the servers that had said a project
+    /// is not restored start again, and may say so of another. roslyn-ls
+    /// 5.7.0 kept a restored project's errors for the 90 seconds it was
+    /// watched, told of the project again or not; it follows
+    /// `project.assets.json` only for a client that watches every file for
+    /// it, which WEEP is not (a closed file another program changed is
+    /// told to no server).
+    pub(in crate::workspace) fn servers_after_restore(&mut self, cx: &mut Context<Self>) {
+        let rows = std::mem::take(&mut self.smart.unrestored);
+        if rows.is_empty() || !self.smart.enabled {
+            return;
+        }
+        self.smart.logged.retain(|(row, _)| !rows.contains(row));
+        self.smart.projects_said.clear();
+        let stale: Vec<usize> = (0..self.smart.servers.len())
+            .filter(|&ix| {
+                let server = &self.smart.servers[ix];
+                !server.exited && rows.contains(server.row.id)
+            })
+            .collect();
+        for ix in stale {
+            self.stop_server_because(ix, "a project was restored", cx);
+        }
+        for doc in self.documents.clone() {
+            self.smart_document_opened(&doc, cx);
+        }
+        cx.notify();
     }
 }

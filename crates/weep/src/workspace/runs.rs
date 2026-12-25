@@ -580,7 +580,7 @@ impl Workspace {
         cx.subscribe(
             &view,
             move |this, view, event: &RunViewEvent, cx| match event {
-                RunViewEvent::Exited(_) => {
+                RunViewEvent::Exited(code) => {
                     // M12: a build's messages for the Problems tool.
                     this.problems_from_run(&view, cx);
                     // C and C++: a CMake row's configure leaves the reply
@@ -595,6 +595,16 @@ impl Workspace {
                     // end is told to the server that imports the project.
                     if installed {
                         this.servers_import_again();
+                    }
+                    // The C# and F# pack: a server that loaded a project
+                    // without its packages does not see them come.
+                    let restored = *code == Some(0)
+                        && view
+                            .read(cx)
+                            .step_command()
+                            .is_some_and(|c| weep_run::dotnet::restores(&c.program, &c.args));
+                    if restored {
+                        this.servers_after_restore(cx);
                     }
                     cx.notify()
                 }
