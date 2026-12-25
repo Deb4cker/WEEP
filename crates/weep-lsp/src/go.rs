@@ -12,7 +12,7 @@
 //! downloaded (`GOPROXY=off`, and the module needs nothing outside it).
 
 use crate::client::{no_progress, text_position, Event};
-use crate::live::{targets_of, Harness};
+use crate::live::{targets_of, tell, Harness};
 use crate::servers;
 use lsp_types::notification::DidOpenTextDocument;
 use lsp_types::request::{
@@ -800,4 +800,88 @@ fn walk(dir: &std::path::Path) -> Vec<String> {
         }
     }
     out
+}
+
+/// The files gopls is told of (`docs/go.md`, "The files gopls is told
+/// of"): it registers its watchers, watches nothing itself, and takes what
+/// another program did to a source file, a `go.mod` and a `go.work` from
+/// the notification; no question about vulnerabilities comes with it.
+#[test]
+fn gopls_follows_the_files_it_is_told_of() {
+    const USES: &str = "package main
+
+import \"example.com/lib\"
+
+func main() {
+\tprintln(extra(2), lib.One())
+}
+";
+    const EXTRA: &str = "package main\n\nfunc extra(x int) int { return x * 2 }\n";
+    let fx = fixture_or_skip!(&[
+        ("go.mod", GO_MOD),
+        ("main.go", USES),
+        ("lib/go.mod", "module example.com/lib\n\ngo 1.22\n"),
+        ("lib/lib.go", "package lib\n\nfunc One() int { return 1 }\n"),
+    ]);
+    let mut h = started!(fx, json!({}));
+    let main = fx.uri("main.go");
+    open(&mut h, &main, USES);
+    let error = |d: &[Diagnostic], text: &str| d.iter().any(|d| d.message.contains(text));
+    let (extra, lib) = ("undefined: extra", "could not import example.com/lib");
+    assert!(!diagnostics(&mut h, &main, 60, |d| error(d, extra) && error(d, lib)).is_empty());
+    h.settle(1);
+    let watchers: Vec<String> = h
+        .client
+        .file_watchers()
+        .map(|w| serde_json::to_string(w).unwrap())
+        .collect();
+    assert!(
+        watchers
+            .iter()
+            .any(|w| w.contains("**/*.{go,mod,sum,work}")),
+        "{watchers:?}"
+    );
+    #[cfg(target_os = "linux")]
+    assert_eq!(crate::live::inotify_watches(h.client.pid()), 0);
+
+    let published = |h: &mut Harness, what: &str, has_extra: bool, has_lib: bool| {
+        let found = h.wait(30, |e| match e {
+            Event::Diagnostics(p) if same(&p.uri, &main) => {
+                (error(&p.diagnostics, extra) == has_extra && error(&p.diagnostics, lib) == has_lib)
+                    .then_some(())
+            }
+            _ => None,
+        });
+        assert!(found.is_some(), "{what}");
+        h.settle(1);
+    };
+    let at = |name: &str| fx.root.join(name);
+    let write = |name: &str, text: &str| std::fs::write(at(name), text).unwrap();
+    write("extra.go", EXTRA);
+    tell(&mut h, &[(&at("extra.go"), 1)]);
+    published(&mut h, "created", false, true);
+    write("extra.go", &EXTRA.replace("extra", "other"));
+    tell(&mut h, &[(&at("extra.go"), 2)]);
+    published(&mut h, "changed", true, true);
+    write("extra.go", EXTRA);
+    tell(&mut h, &[(&at("extra.go"), 2)]);
+    published(&mut h, "changed back", false, true);
+    let required =
+        format!("{GO_MOD}\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => ./lib\n");
+    write("go.mod", &required);
+    tell(&mut h, &[(&at("go.mod"), 2)]);
+    published(&mut h, "go.mod", false, false);
+    write("go.mod", GO_MOD);
+    tell(&mut h, &[(&at("go.mod"), 2)]);
+    published(&mut h, "go.mod back", false, true);
+    write("go.work", "go 1.22\n\nuse .\nuse ./lib\n");
+    tell(&mut h, &[(&at("go.work"), 1)]);
+    published(&mut h, "go.work", false, false);
+    std::fs::remove_file(at("extra.go")).unwrap();
+    tell(&mut h, &[(&at("extra.go"), 3)]);
+    published(&mut h, "deleted", true, false);
+    assert!(
+        !format!("{:?}", h.events).contains("govulncheck"),
+        "asked about vulnerabilities"
+    );
 }

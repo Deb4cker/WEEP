@@ -301,6 +301,52 @@ Not checked against a running WEEP: the code lenses' commands (`gopls.tidy`,
 `GOPROXY=off` the two that fetch fail with gopls' words. Rung 5 offers tidy and get as the
 build tool's own clicks.
 
+### The files gopls is told of (2026-12-24, `lane/jdt-go-watch`)
+
+**Why.** gopls 0.22.0 watches no file by itself (no inotify watch), and until this lane WEEP told
+it of none. A file, a `go.mod` or a `go.work` another program wrote (git, a generator,
+`go mod tidy`, WEEP's own row for it too) stayed as gopls had read it, through edits and saves of
+other files, until that file itself was opened.
+
+**Built.** `watched_files = true` on the row `gopls` (`docs/csharp.md`, "The files roslyn-ls
+watches", has the common way and its cost). It registers `**/*.{mod,work}` and, under each module,
+`**/*.{go,mod,sum,work}`, and registers again when a `go.work` changes which those are.
+
+**Measured** with a small client that sends WEEP's capabilities and settings, two small modules,
+no network, one run each; the time from the change to the open file's errors being right, the
+notification sent at once (in the app WEEP's look comes first, 0.1 to 1 s). gopls itself waits
+a second before it checks.
+
+| Another program | Before | After | Processor time |
+|---|---|---|---|
+| creates, changes or deletes a file | not in 15 s, nor after an edit or a save | 1.0 to 1.1 s | 0.2 to 0.5 s |
+| renames one | not tried | 1.1 s, a declaration leads to the new file | 0.5 s |
+| changes `go.mod` (a requirement and its `replace`) | not in 15 s, nor after an edit or a save | 1.1 s | 0.6 s |
+| breaks `go.mod` | not in 15 s | 1.0 s, the error on the file | 0.1 s |
+| creates, changes or deletes a `go.work` | not in 15 s, nor after an edit or a save | 1.1 to 1.4 s | 0.6 to 1.8 s |
+| creates, changes, deletes 600 files | not in 15 s | 1.4, 1.1, 1.4 s | 1.2, 0.5, 0.9 s |
+
+inotify watches: none, before and after.
+
+**Looked for as losses:** the errors came once a change, no flicker; a save, now told twice
+(`didSave` and the watched file), costs no more; an open file deleted and there again keeps its
+help. One found: gopls' `vulncheck` is "Prompt" by its own default, and at a change of the
+dependencies it asks "Run govulncheck to check for vulnerabilities?". WEEP shows the question and
+offers none of its answers. It came already for a `go.mod` open in an editor (six cards in
+one run of the build before the lane) and would have come for closed ones too: the row's
+defaults now say `"vulncheck": "Off"`; the user's own `weep.gopls.vulncheck` still decides.
+
+**Tested** against the real server: `gopls_follows_the_files_it_is_told_of` (`weep-lsp`).
+
+**Seen** in the app beside the build before the lane, `main.go` open: in the Fleet skin a file
+created, changed, deleted, renamed, `go.mod` and `go.work` changed, `main.go` deleted, back and
+typed in; in the tui skin `go.mod` saved in WEEP, `go mod tidy` in a shell, and `git checkout` of
+a branch with 400 more files and back (right 1.1 to 1.2 s after it was told).
+
+**Left.** What lies outside the workspace is not followed (`docs/csharp.md`): a `replace` that
+leads out of it, the module cache. Not checked: a large module, `go mod tidy` from the Go tool's
+own row on a screen, Windows and macOS.
+
 ### Rung 2: run
 
 Built 2026-12-22 on the branch `lane/go-run` (on rung 0 and 1's uncommitted base), checked
@@ -989,7 +1035,7 @@ What of Go reaches the network, and how WEEP keeps it from happening unasked (ru
 | A Go toolchain from the module proxy (`golang.org/toolchain@v0.0.1-go1.N.linux-amd64`) | Any `go` command in a module whose `go.mod` or `go.work` names a newer `go` or `toolchain` than the installed Go, under `GOTOOLCHAIN=auto` (the default) | `GOTOOLCHAIN=local` on every Go process WEEP starts (`weep_toolchain::go::environment`, the row's `environment = "go"`); the install too; rung 2: on a run's and a build tool's click (`weep_run::go::environment`), and on every process under a workspace whose Go toolchain is applied (the kind's own variables). Tested: `go 1.99` is said, nothing fetched; `go version` in such a module under it fetches nothing |
 | Modules (`go list`, `go build`, `go test`, `go run` fetch what `go.mod` requires and the cache lacks; `-mod=readonly`, the default, still fetches, it only refuses to edit `go.mod`) | gopls loading a module; any build or run | `GOPROXY=off` on gopls and on the toolchain's probe: a module not in the cache is said missing (tested). Runs, tests and builds are the user's acts: they keep the user's own `GOPROXY` and `GOFLAGS` (decision 12, the lead's; built for runs and the build tool's clicks at rungs 2 and 5). The build tool's tree reads `go.mod` and `go.work` as text and starts no `go` |
 | The checksum database (`sum.golang.org`) | With a module fetched | Nothing fetched, nothing checked; `GOSUMDB` is left alone |
-| The vulnerability database (`vuln.go.dev`) | gopls' `vulncheck` setting `Imports`, or a click on its `run_govulncheck` or `vulncheck` lens | The setting off by default (gopls'), the two lenses off by the row's defaults (tested: not among `go.mod`'s lenses); `weep.gopls.vulncheck` and `weep.gopls.codelenses` from the user's own settings only |
+| The vulnerability database (`vuln.go.dev`) | gopls' `vulncheck` setting `Imports`, a yes to the question its default `Prompt` asks, or a click on its `run_govulncheck` or `vulncheck` lens | The setting `Off` by the row's defaults (since 2026-12-24), the two lenses off by the row's defaults (tested: not among `go.mod`'s lenses); `weep.gopls.vulncheck` and `weep.gopls.codelenses` from the user's own settings only |
 | Go's telemetry | The `go` command and gopls count locally under the user's config folder; nothing is uploaded unless the user ran `gotelemetry on` | Nothing set: local counters only |
 | gopls' code lenses `tidy`, `upgrade_dependency` | The user's click on them | Under gopls' `GOPROXY=off` they fail with gopls' words; rung 5 offers `go mod tidy` and `go get <path>@latest` as the build tool's clicks, which may fetch (decision 12) |
 | `go install` of gopls | The user's click | The one fetch; into WEEP's folder |
