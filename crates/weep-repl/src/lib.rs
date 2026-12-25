@@ -75,14 +75,15 @@ pub fn dedent(text: &str) -> String {
 }
 
 /// The first line at or after `from` (0-based) of `text` that starts a
-/// statement by `statement_at` (the language's own rule): where the caret
-/// goes after the statement before it was sent to the console. `None` at
-/// the text's end.
+/// statement by `starts` (the language's own rule: for each line the first
+/// line of the statement at it, read in one pass): where the caret goes
+/// after the statement before it was sent to the console. `None` at the
+/// text's end.
 pub fn next_statement(
     text: &str,
     from: usize,
-    statement_at: fn(&str, usize) -> Option<std::ops::Range<usize>>,
+    starts: fn(&str) -> Vec<Option<usize>>,
 ) -> Option<usize> {
-    let lines = text.split('\n').count();
-    (from..lines).find(|line| statement_at(text, *line).is_some_and(|s| s.start >= from))
+    let starts = starts(text);
+    (from..starts.len()).find(|line| starts[*line].is_some_and(|start| start >= from))
 }
