@@ -30,6 +30,20 @@ pub trait Syntax {
     fn sibling(&self, range: Span<usize>, next: bool) -> Option<Span<usize>>;
     /// Every object of a kind in the text, in text order.
     fn objects(&self, kind: ObjectKind) -> Vec<Span<usize>>;
+    /// The named nodes beside the node `range` lies in, itself among
+    /// them, in text order (`Alt-a`).
+    fn siblings(&self, _range: Span<usize>) -> Vec<Span<usize>> {
+        Vec::new()
+    }
+    /// The named children of the node `range` is (`Alt-I`).
+    fn children(&self, _range: Span<usize>) -> Vec<Span<usize>> {
+        Vec::new()
+    }
+    /// What `mi` takes of the objects of a kind, in text order: a pair's
+    /// key and its value, an element's content, a test's body.
+    fn objects_inside(&self, _kind: ObjectKind) -> Vec<Span<usize>> {
+        Vec::new()
+    }
 }
 
 /// The objects a tree names (`mf`, `mt`, `mc`; `]f`, `]t`, `]c`).
@@ -38,6 +52,12 @@ pub enum ObjectKind {
     Function,
     Class,
     Comment,
+    /// A test (`mT`, `]T`).
+    Test,
+    /// A data structure's entry: a pair, a list's element (`me`, `]e`).
+    Entry,
+    /// An XML or HTML element (`mx`, `]x`).
+    Element,
 }
 
 /// What the app tells the engine with each key.
@@ -57,6 +77,29 @@ pub struct Context<'a> {
     #[allow(clippy::type_complexity)]
     pub shell: Option<&'a dyn Fn(&str, &str) -> Result<String, String>>,
     pub syntax: Option<&'a dyn Syntax>,
+    /// The runs of rows changed against the file's version control
+    /// (`mg`, `]g`, `[g`): each a span of rows, an empty one where rows
+    /// were deleted. None with no such status at hand.
+    pub changes: Option<&'a [Span<usize>]>,
+    /// With soft wrap on: the offset `rows` display rows from an offset in
+    /// a text (down when positive), keeping to the display column given
+    /// (None: the offset's own), and that column (`j`, `k`). None, or a
+    /// None answer (the text is not the one laid out, as when a macro
+    /// changed it): text lines.
+    #[allow(clippy::type_complexity)]
+    pub visual: Option<&'a dyn Fn(&Buffer, usize, isize, Option<usize>) -> Option<(usize, usize)>>,
+    /// What the prompt's Tab completes from: the files of a folder, the
+    /// themes.
+    pub complete: Option<&'a dyn Completions>,
+}
+
+/// What only the app knows of the prompt's completions.
+pub trait Completions {
+    /// The entries of the folder `dir` names (as typed: relative to the
+    /// workspace, `~`): each name, and whether it is a folder.
+    fn entries(&self, dir: &str) -> Vec<(String, bool)>;
+    /// The themes `:theme` takes.
+    fn themes(&self) -> Vec<String>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +126,8 @@ pub struct Options {
     pub shape_normal: CaretShape,
     pub shape_insert: CaretShape,
     pub shape_select: CaretShape,
+    /// `jump-label-alphabet`: the chars `gw`'s labels are made of.
+    pub jump_alphabet: String,
 }
 
 impl Default for Options {
@@ -97,6 +142,7 @@ impl Default for Options {
             shape_normal: CaretShape::Block,
             shape_insert: CaretShape::Bar,
             shape_select: CaretShape::Underline,
+            jump_alphabet: "abcdefghijklmnopqrstuvwxyz".to_string(),
         }
     }
 }
@@ -126,6 +172,11 @@ pub(crate) enum Wait {
     SurroundDelete,
     TextObject {
         around: bool,
+    },
+    /// `gw`: a label's first char, then (with it) its second.
+    Jump {
+        first: Option<char>,
+        extend: bool,
     },
 }
 
@@ -167,7 +218,12 @@ pub struct Helix {
     pub(crate) history: HashMap<char, Vec<String>>,
     /// The last insert: the command that began it and the keys typed.
     pub(crate) last_insert: Option<(Vec<Key>, Vec<Key>)>,
+    /// The two files last changed, the latest first (`gm`).
+    pub(crate) modified: [Option<String>; 2],
 }
+
+/// The prompt's completions: each with what it does, and the one Tab is on.
+pub type Listing = (Vec<(String, String)>, Option<usize>);
 
 /// One editor view's state.
 #[derive(Clone, Debug)]
@@ -200,6 +256,8 @@ pub struct HelixView {
     pub(crate) expanded: Vec<(Vec<Range>, usize, Vec<Range>)>,
     /// The search register's matches are lit (after `/`, `n`, `*`).
     pub(crate) preview: Vec<Span<usize>>,
+    /// `gw`'s labels while it waits: each word's range and its two chars.
+    pub(crate) labels: Vec<(Span<usize>, [char; 2])>,
 }
 
 impl Default for HelixView {
@@ -224,6 +282,7 @@ impl Default for HelixView {
             last_modification: None,
             expanded: Vec::new(),
             preview: Vec::new(),
+            labels: Vec::new(),
         }
     }
 }
@@ -313,6 +372,41 @@ impl HelixView {
     pub fn preview(&self) -> Vec<Span<usize>> {
         self.preview.clone()
     }
+
+    /// `gw`'s labels while it waits for one: the char offset each is drawn
+    /// at, over the text, and its chars (the two of a label, or the second
+    /// alone, a char on, once the first is typed).
+    pub fn jump_labels(&self) -> Vec<(usize, String)> {
+        match self.wait {
+            Some(Wait::Jump { first: None, .. }) => self
+                .labels
+                .iter()
+                .map(|(r, l)| (r.start, l.iter().collect()))
+                .collect(),
+            Some(Wait::Jump { first: Some(c), .. }) => self
+                .labels
+                .iter()
+                .filter(|(_, l)| l[0] == c)
+                .map(|(r, l)| (r.start + 1, l[1].to_string()))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The prompt's completions while it has some: the rows (what Tab
+    /// puts in, what it is) and the one Tab is on.
+    pub fn completions(&self) -> Option<Listing> {
+        let p = self.prompt.as_ref()?;
+        (!p.items.is_empty()).then(|| {
+            (
+                p.items
+                    .iter()
+                    .map(|i| (i.shown.clone(), i.doc.clone()))
+                    .collect(),
+                p.picked,
+            )
+        })
+    }
 }
 
 impl Helix {
@@ -399,12 +493,19 @@ impl Helix {
             keep_pending: false,
         };
         ex.observe();
+        let version = ex.buf.version();
         let consumed = ex.key(key);
         ex.render();
-        Outcome {
-            consumed,
-            effects: ex.out,
+        let effects = ex.out;
+        if buffer.version() != version {
+            if let Some(file) = ctx.file {
+                if self.modified[0].as_deref() != Some(file) {
+                    self.modified[1] = self.modified[0].take();
+                    self.modified[0] = Some(file.to_string());
+                }
+            }
         }
+        Outcome { consumed, effects }
     }
 
     /// [`Helix::feed`] on a [`TextEditor`].
@@ -491,20 +592,24 @@ impl Helix {
         }
         let mut path = view.path.clone();
         path.push(key);
+        const PARTS: [&str; 9] = [
+            "_function",
+            "_class",
+            "_comment",
+            "_test",
+            "_entry",
+            "_xml_element",
+            "_sibling",
+            "_siblings",
+            "_children",
+        ];
         fn asks(b: &Binding) -> bool {
             match b {
                 Binding::Command(ix) => {
                     let name = crate::commands::COMMANDS[*ix].name;
-                    [
-                        "_function",
-                        "_class",
-                        "_comment",
-                        "_sibling",
-                        "parent_node",
-                        "_selection",
-                    ]
-                    .iter()
-                    .any(|part| name.ends_with(part) || name.contains("parent_node"))
+                    PARTS.iter().any(|part| name.ends_with(part))
+                        || name.contains("parent_node")
+                        || matches!(name, "expand_selection" | "shrink_selection")
                         || matches!(name, "repeat_last_motion" | "replay_macro")
                 }
                 Binding::Seq(_) | Binding::Macro(_) => true,
@@ -527,6 +632,18 @@ impl Helix {
             return true;
         }
         self.keymaps.lookup(view.mode, &[key]).is_some()
+    }
+
+    /// Whether keys are pending and the menu they opened binds `key`
+    /// (`C-w C-s`, Space `G` `C-c`): such a chord is the engine's whatever
+    /// Ctrl chords the app leaves to its own keymap.
+    pub fn binds_pending(&self, view: &HelixView, key: Key) -> bool {
+        if view.path.is_empty() || view.wait.is_some() || view.prompt.is_some() {
+            return false;
+        }
+        let mut path = view.path.clone();
+        path.push(key);
+        self.keymaps.lookup(view.mode, &path).is_some()
     }
 }
 
@@ -739,6 +856,7 @@ impl Exec<'_> {
         self.view.count = None;
         self.view.register = None;
         self.view.wait = None;
+        self.view.labels.clear();
     }
 
     fn normal_key(&mut self, key: Key) -> bool {

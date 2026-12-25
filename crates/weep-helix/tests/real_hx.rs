@@ -58,12 +58,41 @@ fn bytes(keys: &str) -> Vec<Vec<u8>> {
 }
 
 fn real(hx: &std::path::Path, n: usize, text: &str, keys: &str) -> String {
+    real_in(hx, n, None, text, keys)
+}
+
+/// [`real`], the file first committed with the text `base` in a git
+/// repository of its own (the changes are against it).
+fn real_in(hx: &std::path::Path, n: usize, base: Option<&str>, text: &str, keys: &str) -> String {
     let dir = std::env::temp_dir().join(format!("weep-helix-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("home")).unwrap();
     std::fs::create_dir_all(dir.join("config")).unwrap();
     let file = dir.join("case.txt");
     let config = dir.join("config.toml");
+    if let Some(base) = base {
+        std::fs::write(&file, base).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["add", "case.txt"],
+            &["commit", "-q", "-m", "base"],
+        ] {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "git {args:?}");
+        }
+    }
     std::fs::write(&file, text).unwrap();
     // Spaces, as the engine's default indent, and no popups over the text.
     std::fs::write(&config, "[editor]\nauto-info = false\n").unwrap();
@@ -94,7 +123,12 @@ fn real(hx: &std::path::Path, n: usize, text: &str, keys: &str) -> String {
         let _ = stdin.flush();
         std::thread::sleep(Duration::from_millis(ms));
     };
-    std::thread::sleep(Duration::from_millis(1200));
+    // The diff against git comes a moment after the file.
+    std::thread::sleep(Duration::from_millis(if base.is_some() {
+        2500
+    } else {
+        1200
+    }));
     for b in bytes(keys) {
         // An Escape needs time to be told from an Alt chord's.
         let slow = b.first() == Some(&0x1b);
@@ -118,8 +152,118 @@ fn real(hx: &std::path::Path, n: usize, text: &str, keys: &str) -> String {
     out
 }
 
+/// The second pass (2026-12-24): the changes against git. The text
+/// committed, the text in the file, and the runs of rows that differ (as
+/// the app hands them to the engine: rows of the file, an empty run where
+/// rows were deleted).
+const GIT_BASE: &str = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n";
+const GIT_TEXT: &str = "l1\nX2\nl3\nl4\nn1\nn2\nl5\nl6\nl8\nl9\nend\n";
+const GIT_ROWS: &[std::ops::Range<usize>] = &[1..2, 4..6, 8..8, 10..11];
+const GIT_CASES: &[&str] = &[
+    "]gd",
+    "]g]gd",
+    "]g]g]gd",
+    "]g]g]g]gd",
+    "]g]g]g]g]gd",
+    "]Gd",
+    "[Gd",
+    "ge[gd",
+    "ge[g[gd",
+    "jmigd",
+    "jmagd",
+    "4jmigd",
+    "2jmigd",
+    "7jmigd",
+    "2]gd",
+    "v]gd",
+    "]g[gd",
+    "gemigd",
+    "5j[gd",
+];
+
+#[test]
+fn the_changes_keys_do_as_the_real_helix() {
+    let (Some(hx), Some(_), Some(_)) = (on_path("hx"), on_path("script"), on_path("git")) else {
+        eprintln!("skipped: `hx`, `script` and `git` are not all on PATH (nix-shell -p helix git)");
+        return;
+    };
+    let results: Vec<String> = std::thread::scope(|s| {
+        let handles: Vec<_> = GIT_CASES
+            .iter()
+            .enumerate()
+            .map(|(n, keys)| {
+                let hx = &hx;
+                s.spawn(move || real_in(hx, 9000 + n, Some(GIT_BASE), GIT_TEXT, keys))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut failed = Vec::new();
+    for (keys, theirs) in GIT_CASES.iter().zip(results) {
+        let mut run = Run::new(GIT_TEXT);
+        run.changes = Some(GIT_ROWS.to_vec());
+        run.keys(keys);
+        run.keys("<esc>");
+        let ours = run.text();
+        if ours != theirs {
+            failed.push(format!("{keys}\n     hx {theirs:?}\n   weep {ours:?}"));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
 /// A text (its first char under the cursor) and the keys.
 const CASES: &[(&str, &str)] = &[
+    // `gw`: the labels go on the words after and before the cursor in
+    // turn, nearest first, `aa`, `ab`...; the jump selects the word.
+    ("aa bb cc dd ee ff\n", "gwaad"),
+    ("aa bb cc dd ee ff\n", "gwabd"),
+    ("aa bb cc dd ee ff\n", "gwacd"),
+    ("aa bb cc dd ee ff\n", "wwgwaad"),
+    ("aa bb cc dd ee ff\n", "wwgwabd"),
+    ("aa bb cc dd ee ff\n", "wwgwacd"),
+    ("aa bb cc dd ee ff\n", "wwgwadd"),
+    ("aa bb cc dd ee ff\n", "wwgwaed"),
+    ("aa bb cc dd ee ff\n", "wwgwaavld"),
+    ("aa bb cc dd ee ff\n", "wwgwabvld"),
+    ("aa bb cc dd ee ff\n", "4lgwaad"),
+    ("aa bb cc dd ee ff\n", "4lgwabd"),
+    ("aa bb cc dd ee ff\n", "3lgwabd"),
+    ("aa bb cc dd ee ff\n", "wwvgwaad"),
+    ("aa bb cc dd ee ff\n", "wwvgwabd"),
+    ("aa bb cc dd ee ff\n", "4lvgwabd"),
+    ("aa bb cc dd ee ff\n", "wwgwa<esc>d"),
+    ("aa bb cc dd ee ff\n", "wwgwzd"),
+    ("aa bb cc dd ee ff\n", "wwgwazd"),
+    ("aa bb cc dd ee ff\n", "ww2gwaad"),
+    ("aa bb cc dd ee ff\n", "gwac<C-o>d"),
+    ("aa bb cc\ndd ee ff\n", "%s[a-z]+<ret>gwaad"),
+    ("aa bb cc\ndd ee ff\n", "jgwabd"),
+    ("aa bb cc\ndd ee ff\n", "jgwadd"),
+    ("a bb c.dd (ee) f_f x1\n", "gwaad"),
+    ("a bb c.dd (ee) f_f x1\n", "gwabd"),
+    ("a bb c.dd (ee) f_f x1\n", "gwacd"),
+    ("a bb c.dd (ee) f_f x1\n", "gwadd"),
+    ("a bb c.dd (ee) f_f x1\n", "gwaed"),
+    (
+        "w00 w01 w02 w03 w04 w05 w06 w07 w08 w09 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29\n",
+        "gwazd",
+    ),
+    (
+        "w00 w01 w02 w03 w04 w05 w06 w07 w08 w09 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29\n",
+        "gwbbd",
+    ),
+    // The search keys inside view mode, the sticky one too.
+    ("one two\nthree two\nfour two\n", "z/two<ret>d"),
+    ("one two\nthree two\nfour two\n", "Z/two<ret>nd"),
+    ("one two\nthree two\nfour two\n", "Z/two<ret>n<esc>d"),
+    ("one two\nthree two\nfour two\n", "/two<ret>ZNd"),
+    ("one two\nthree two\nfour two\n", "gez?two<ret>d"),
     // Word motions select what they pass.
     ("one two three\nfour five\n", "wd"),
     ("one two three\nfour five\n", "wwd"),

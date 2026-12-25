@@ -15,6 +15,31 @@ pub struct Run {
     pub consumed: bool,
     pub clipboard: Option<String>,
     pub indenter: bool,
+    /// The runs of changed rows the context hands in.
+    pub changes: Option<Vec<std::ops::Range<usize>>>,
+}
+
+/// The tests' folder and themes for the prompt's completions.
+pub struct Files;
+
+impl Completions for Files {
+    fn entries(&self, dir: &str) -> Vec<(String, bool)> {
+        let e = |n: &str, d: bool| (n.to_string(), d);
+        match dir {
+            "" => vec![
+                e("src", true),
+                e("Cargo.toml", false),
+                e(".git", true),
+                e("Cargo.lock", false),
+            ],
+            "src/" => vec![e("main.rs", false), e("lib", true)],
+            "src/lib/" => vec![e("mod.rs", false)],
+            _ => Vec::new(),
+        }
+    }
+    fn themes(&self) -> Vec<String> {
+        ["dark", "light", "dark_purple"].map(String::from).to_vec()
+    }
 }
 
 /// A marked text as its text, ranges and primary. A text with no mark has
@@ -101,6 +126,7 @@ impl Run {
             consumed: false,
             clipboard: None,
             indenter: false,
+            changes: None,
         }
     }
 
@@ -122,6 +148,9 @@ impl Run {
             indenter: self.indenter,
             shell: Some(&shell),
             syntax,
+            changes: self.changes.as_deref(),
+            visual: None,
+            complete: Some(&Files),
         };
         self.effects.clear();
         for key in parse_keys(keys) {

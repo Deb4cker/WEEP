@@ -383,6 +383,8 @@ n g p goto_previous_buffer
 n g k move_line_up
 n g j move_line_down
 n g . goto_last_modification
+n g w goto_word
+n g m goto_last_modified_file
 n : command_mode
 n i insert_mode
 n I insert_at_line_start
@@ -411,6 +413,8 @@ n A-p select_prev_sibling
 n A-left select_prev_sibling
 n A-n select_next_sibling
 n A-right select_next_sibling
+n A-a select_all_siblings
+n A-I select_all_children
 n A-e move_parent_node_end
 n A-b move_parent_node_start
 n % select_all
@@ -426,6 +430,12 @@ n m a select_textobject_around
 n m i select_textobject_inner
 n [ = Left bracket
 n [ d goto_prev_diag
+n [ D goto_first_diag
+n [ g goto_prev_change
+n [ G goto_first_change
+n [ T goto_prev_test
+n [ e goto_prev_entry
+n [ x goto_prev_xml_element
 n [ f goto_prev_function
 n [ t goto_prev_class
 n [ a goto_prev_parameter
@@ -434,6 +444,12 @@ n [ p goto_prev_paragraph
 n [ space add_newline_above
 n ] = Right bracket
 n ] d goto_next_diag
+n ] D goto_last_diag
+n ] g goto_next_change
+n ] G goto_last_change
+n ] T goto_next_test
+n ] e goto_next_entry
+n ] x goto_next_xml_element
 n ] f goto_next_function
 n ] t goto_next_class
 n ] a goto_next_parameter
@@ -501,6 +517,17 @@ n C-w up jump_view_up
 n C-w l jump_view_right
 n C-w C-l jump_view_right
 n C-w right jump_view_right
+n C-w f goto_file_hsplit
+n C-w F goto_file_vsplit
+n C-w H swap_view_left
+n C-w J swap_view_down
+n C-w K swap_view_up
+n C-w L swap_view_right
+n C-w n = New split scratch buffer
+n C-w n s hsplit_new
+n C-w n C-s hsplit_new
+n C-w n v vsplit_new
+n C-w n C-v vsplit_new
 n C-c toggle_comments
 n tab jump_forward
 n C-i jump_forward
@@ -510,6 +537,7 @@ n space = Space
 n space f file_picker
 n space F file_picker_in_current_directory
 n space e file_explorer
+n space E file_explorer_in_current_buffer_directory
 n space b buffer_picker
 n space j jumplist_picker
 n space s symbol_picker
@@ -518,7 +546,7 @@ n space d diagnostics_picker
 n space D workspace_diagnostics_picker
 n space g changed_file_picker
 n space a code_action
-n space G = Debug
+n space G = Debug!
 n space G l dap_launch
 n space G r dap_restart
 n space G b dap_toggle_breakpoint
@@ -529,6 +557,13 @@ n space G o dap_step_out
 n space G n dap_next
 n space G v dap_variables
 n space G t dap_terminate
+n space G C-c dap_edit_condition
+n space G C-l dap_edit_log
+n space G s = Switch
+n space G s t dap_switch_thread
+n space G s f dap_switch_stack_frame
+n space G e dap_enable_exceptions
+n space G E dap_disable_exceptions
 n space w = Window
 n space w w rotate_view
 n space w s hsplit
@@ -539,6 +574,17 @@ n space w h jump_view_left
 n space w j jump_view_down
 n space w k jump_view_up
 n space w l jump_view_right
+n space w f goto_file_hsplit
+n space w F goto_file_vsplit
+n space w H swap_view_left
+n space w J swap_view_down
+n space w K swap_view_up
+n space w L swap_view_right
+n space w n = New split scratch buffer
+n space w n s hsplit_new
+n space w n C-s hsplit_new
+n space w n v vsplit_new
+n space w n C-v vsplit_new
 n space y yank_to_clipboard
 n space Y yank_main_selection_to_clipboard
 n space p paste_clipboard_after
@@ -557,6 +603,7 @@ n z z align_view_center
 n z c align_view_center
 n z t align_view_top
 n z b align_view_bottom
+n z m align_view_middle
 n z k scroll_up
 n z up scroll_up
 n z j scroll_down
@@ -567,11 +614,16 @@ n z C-f page_down
 n z pagedown page_down
 n z C-u page_cursor_half_up
 n z C-d page_cursor_half_down
+n z / search
+n z ? rsearch
+n z n search_next
+n z N search_prev
 n Z = View!
 n Z z align_view_center
 n Z c align_view_center
 n Z t align_view_top
 n Z b align_view_bottom
+n Z m align_view_middle
 n Z k scroll_up
 n Z up scroll_up
 n Z j scroll_down
@@ -582,6 +634,10 @@ n Z C-f page_down
 n Z pagedown page_down
 n Z C-u page_cursor_half_up
 n Z C-d page_cursor_half_down
+n Z / search
+n Z ? rsearch
+n Z n search_next
+n Z N search_prev
 n \" select_register
 n | shell_pipe
 n A-| shell_pipe_to
@@ -625,6 +681,7 @@ s g j extend_line_down
 s g h extend_to_line_start
 s g l extend_to_line_end
 s g s extend_to_first_nonwhitespace
+s g w extend_to_word
 i esc normal_mode
 i C-s commit_undo_checkpoint
 i C-x completion

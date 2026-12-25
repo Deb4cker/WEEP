@@ -22,13 +22,18 @@ mod engine;
 mod insert;
 pub mod keymap;
 pub mod movement;
+mod persist;
 mod prompt;
 pub mod text;
 
 pub use commands::{Command, COMMANDS};
-pub use engine::{Context, Helix, HelixView, Info, Mode, ObjectKind, Options, Syntax};
+pub use config::Listed;
+pub use engine::{
+    Completions, Context, Helix, HelixView, Info, Listing, Mode, ObjectKind, Options, Syntax,
+};
 pub use keymap::{key_name, keys_text, parse_key, parse_keys, Binding, Keymaps, Menu};
-pub use prompt::{reflow, TYPABLE};
+pub use persist::REGISTER_LIMIT;
+pub use prompt::{complete, reflow, OPTION_KEYS, TYPABLE};
 pub use text::Range;
 pub use weep_vim::{
     CaretShape, CommandLineView, Effect, Focus, Key, KeyCode, Outcome, ScrollTo, Viewport,
