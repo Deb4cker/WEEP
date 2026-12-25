@@ -135,14 +135,20 @@ impl EmptyState {
         let button = self
             .button
             .map(|b| fleet_button(b, theme, m).mt(px(m.empty_tool_gap_text)));
+        // The auto margins centre the block where it fits; in a lower tool
+        // they are nothing, the block starts at the top and scrolls.
         div()
+            .id(ElementId::Name(format!("empty-{}", self.title).into()))
             .size_full()
             .pt(px(m.empty_tool_drop))
             .flex()
+            .flex_col()
             .items_center()
-            .justify_center()
+            .overflow_y_scroll()
             .child(
                 div()
+                    .my_auto()
+                    .flex_shrink_0()
                     .w(px(m.empty_tool_width))
                     .max_w(relative(1.))
                     .flex()
@@ -200,6 +206,7 @@ impl EmptyState {
         let more_rows = (!more.is_empty()).then(|| {
             div()
                 .mt(cell.rows(1))
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .children(more.into_iter().map(|b| {
@@ -232,7 +239,7 @@ impl EmptyState {
         let button = self.button.map(|b| {
             let on_click = b.on_click.clone();
             let n = tui_button_cols(b.label, b.chord.as_deref());
-            div().mt(cell.rows(1)).flex().child(
+            div().mt(cell.rows(1)).flex_shrink_0().flex().child(
                 div()
                     .id(ElementId::Name(b.id.into()))
                     .flex()
@@ -256,11 +263,13 @@ impl EmptyState {
             )
         });
         div()
+            .id(ElementId::Name(format!("empty-{}", self.title).into()))
             .size_full()
             .pl(cell.cols(left))
             .pt(cell.rows(top))
             .flex()
             .flex_col()
+            .overflow_y_scroll()
             .child(row(self.glyph.into(), theme.icon_primary))
             .child(div().h(px(cell.h)).flex_shrink_0())
             .child(row(self.title.into(), theme.text_primary))
