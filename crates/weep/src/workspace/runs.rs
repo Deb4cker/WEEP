@@ -933,11 +933,8 @@ impl Workspace {
             let Some(line) = self.write_offered_run(&config, cx) else {
                 return;
             };
-            self.open_path(self.run_file().write.clone(), false, cx);
-            if let Some(editor) = self.active_editor().cloned() {
-                editor.update(cx, |e, cx| e.goto(line, 0, cx));
-            }
-            self.focus_active_editor(cx);
+            let path = self.run_file().write.clone();
+            self.show_run_line(&path, Some(line), cx);
             return;
         }
         let file = self.run_file();
@@ -956,13 +953,19 @@ impl Workspace {
             self.files_changed(cx);
         }
         let line = ix.and_then(|ix| self.run_configurations(cx).ok()?.get(ix)?.line);
-        self.open_path(path, false, cx);
-        if let Some(line) = line {
-            if let Some(editor) = self.active_editor().cloned() {
-                editor.update(cx, |e, cx| e.goto(line, 0, cx));
+        self.show_run_line(&path, line, cx);
+    }
+
+    /// Opens the run file, its editor taking the focus, the caret on `line`.
+    fn show_run_line(&mut self, path: &Path, line: Option<usize>, cx: &mut Context<Self>) {
+        let place = |e: &mut EditorView, cx: &mut Context<EditorView>| {
+            if let Some(line) = line {
+                e.goto(line, 0, cx);
             }
+        };
+        if let Some(handle) = self.open_at(path, false, cx, place) {
+            self.focus_later(handle, cx);
         }
-        self.focus_active_editor(cx);
     }
 
     pub(super) fn run_edit_configurations(

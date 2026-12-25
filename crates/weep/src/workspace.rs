@@ -2850,12 +2850,11 @@ impl Workspace {
         match event {
             crate::debug_tool::DebugViewEvent::Open { path, line, focus } => {
                 let focused = window.focused(cx);
-                self.open_path(path.clone(), false, cx);
-                if let Some(editor) = self.active_editor().cloned() {
-                    editor.update(cx, |e, cx| e.goto(*line, 0, cx));
-                }
+                let shown = self.open_at(path, false, cx, |e, cx| e.goto(*line, 0, cx));
                 if *focus {
-                    self.focus_active_editor(cx);
+                    if let Some(handle) = shown {
+                        self.focus_later(handle, cx);
+                    }
                 } else if let Some(handle) = focused {
                     handle.focus(window, cx);
                 }

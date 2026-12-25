@@ -3003,11 +3003,9 @@ impl Workspace {
         range: Range<usize>,
         cx: &mut Context<Self>,
     ) {
-        self.open_path(path, false, cx);
-        if let Some(editor) = self.active_editor().cloned() {
-            editor.update(cx, |e, cx| e.select_range(range, cx));
+        if let Some(handle) = self.open_at(&path, false, cx, |e, cx| e.select_range(range, cx)) {
+            self.focus_later(handle, cx);
         }
-        self.focus_active_editor(cx);
     }
 
     pub(super) fn back(&mut self, _: &Back, _: &mut Window, cx: &mut Context<Self>) {

@@ -2669,24 +2669,24 @@ impl Workspace {
                 if split {
                     self.split_right(&SplitRight, window, cx);
                 }
-                self.open_path(path, false, cx);
-                if let Some(editor) = self.active_editor().cloned() {
-                    editor.update(cx, |e, cx| e.select_bytes(range, cx));
+                let shown = self.open_at(&path, false, cx, |e, cx| e.select_bytes(range, cx));
+                match shown {
+                    Some(handle) => handle.focus(window, cx),
+                    None => self.focus_editor_now(window, cx),
                 }
-                self.focus_editor_now(window, cx);
             }
             GotoTarget::TextMatch { path, row, range } => {
                 if split {
                     self.split_right(&SplitRight, window, cx);
                 }
-                self.open_path(path, false, cx);
-                if let Some(editor) = self.active_editor().cloned() {
-                    editor.update(cx, |e, cx| {
-                        let text = e.document.read(cx).buffer.text();
-                        e.select_range(match_chars(&text, row, &range), cx);
-                    });
+                let shown = self.open_at(&path, false, cx, |e, cx| {
+                    let text = e.document.read(cx).buffer.text();
+                    e.select_range(match_chars(&text, row, &range), cx);
+                });
+                match shown {
+                    Some(handle) => handle.focus(window, cx),
+                    None => self.focus_editor_now(window, cx),
                 }
-                self.focus_editor_now(window, cx);
             }
             GotoTarget::Action(id) if crate::pack_host::is_pack_action(&id) => {
                 // A pack's: on the document Goto was opened over.
@@ -3496,13 +3496,10 @@ impl Workspace {
                 preview: true,
             } => {
                 // In the preview tab; the results keep the focus.
-                self.open_path(path.clone(), true, cx);
-                if let Some(editor) = self.active_editor().cloned() {
-                    editor.update(cx, |e, cx| {
-                        let text = e.document.read(cx).buffer.text();
-                        e.select_range(match_chars(&text, *row, range), cx);
-                    });
-                }
+                self.open_at(path, true, cx, |e, cx| {
+                    let text = e.document.read(cx).buffer.text();
+                    e.select_range(match_chars(&text, *row, range), cx);
+                });
             }
             SearchToolEvent::OpenMatch {
                 path,

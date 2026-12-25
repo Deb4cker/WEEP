@@ -480,11 +480,12 @@ impl Workspace {
             .detach();
         cx.subscribe(&output, |this, _, event: &OutputEvent, cx| match event {
             OutputEvent::OpenAt { path, offset } => {
-                this.open_path(path.clone(), false, cx);
-                if let Some(editor) = this.active_editor().cloned() {
-                    editor.update(cx, |e, cx| e.select_range(*offset..*offset, cx));
+                let place = |e: &mut EditorView, cx: &mut Context<EditorView>| {
+                    e.select_range(*offset..*offset, cx)
+                };
+                if let Some(handle) = this.open_at(path, false, cx, place) {
+                    this.focus_later(handle, cx);
                 }
-                this.focus_active_editor(cx);
             }
             OutputEvent::Closed(grid) => {
                 // The tab's result is closed with it.
