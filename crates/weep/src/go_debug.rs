@@ -89,7 +89,7 @@ pub fn start(config: &RunConfig, cx: &Context) -> Result<Start, String> {
         .rest
         .get("goExecPath")
         .and_then(|v| v.as_str())
-        .map(&x)
+        .map(x)
         .filter(|p| !p.is_empty())
     {
         put_first_on_path(&mut env, Path::new(&go), &cwd);

@@ -254,7 +254,7 @@ fn ca_path(file: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
 /// file gives none.
 fn roots(file: &Path) -> Result<ureq::tls::RootCerts, String> {
     let said = |why: String| format!("weep.http.caFile names {}, {why}", file.display());
-    let path = ca_path(file, std::env::home_dir().as_deref()).map_err(&said)?;
+    let path = ca_path(file, std::env::home_dir().as_deref()).map_err(said)?;
     let pem = std::fs::read(path).map_err(|e| said(format!("which could not be read: {e}")))?;
     let mut certs: Vec<ureq::tls::Certificate<'static>> = ureq::tls::parse_pem(&pem)
         .filter_map(|item| match item {

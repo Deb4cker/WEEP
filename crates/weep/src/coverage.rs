@@ -63,7 +63,7 @@ pub struct TableRow {
 }
 
 pub fn percent(ran: usize, total: usize) -> Option<f64> {
-    (total > 0).then(|| ran as f64 * 100. / total as f64)
+    (total > 0).then_some(ran as f64 * 100. / total as f64)
 }
 
 /// `70%`, `100%`, `66.7%`, `-` with nothing to count.

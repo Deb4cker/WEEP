@@ -691,7 +691,7 @@ pub struct Count {
 impl Count {
     /// `None` when there is nothing to count.
     pub fn percent(&self) -> Option<f64> {
-        (self.found > 0).then(|| self.hit as f64 * 100.0 / self.found as f64)
+        (self.found > 0).then_some(self.hit as f64 * 100.0 / self.found as f64)
     }
 
     fn add(&mut self, other: Count) {

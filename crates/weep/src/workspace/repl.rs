@@ -204,7 +204,7 @@ impl Workspace {
             .map(|(id, _)| *id)
             .or(self
                 .last_repl
-                .filter(|id| self.repl_view(*id).is_some_and(&of)))
+                .filter(|id| self.repl_view(*id).is_some_and(of)))
             .or(self
                 .repls
                 .iter()
