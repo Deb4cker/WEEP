@@ -266,7 +266,7 @@ impl Workspace {
                 this.formatting_indexed();
                 // The web pack's step 7: the markers, the plugins, the
                 // watched files (`smart/frameworks.rs`).
-                this.frameworks_indexed(before.entries(), found.languages, cx);
+                this.frameworks_indexed(&before, found.languages, cx);
                 // The C# and F# pack's rung 1: a server told its projects
                 // hears of new ones (`smart/projects.rs`).
                 this.projects_indexed();
@@ -1667,6 +1667,7 @@ impl Workspace {
         }
         self.auto_fetch(cx);
         self.watch_folders(cx);
+        self.watch_files(cx); // the files the servers watch through WEEP
         self.check_manifests(cx); // the "ide" corner's Reload Projects
         self.refresh_authors(cx); // M12
         let mut changed = false;

@@ -895,21 +895,29 @@ pub fn restore_target(notice: &str) -> Option<PathBuf> {
     (known && named.is_file()).then_some(named)
 }
 
-/// What a restore of `project` (a project's file) leaves, as it is now: the
-/// time its `project.assets.json` was written, `None` where there is none.
-/// It lies in the `obj` beside the project, or with the SDK's artifacts
-/// layout (`UseArtifactsOutput`) in `artifacts/obj/<project>` beside a
-/// folder above. A project that moves it elsewhere
+/// Where a restore of `project` (a project's file) writes its
+/// `project.assets.json`: the `obj` beside the project, or with the SDK's
+/// artifacts layout (`UseArtifactsOutput`) `artifacts/obj/<project>` beside
+/// a folder above. A project that moves it elsewhere
 /// (`BaseIntermediateOutputPath`) has none here: [`restored_since`].
-pub fn restore_result(project: &Path) -> Option<std::time::SystemTime> {
+pub fn restore_files(project: &Path) -> Vec<PathBuf> {
     const ASSETS: &str = "project.assets.json";
-    let dir = project.parent()?;
-    let stem = project.file_stem()?;
+    let (Some(dir), Some(stem)) = (project.parent(), project.file_stem()) else {
+        return Vec::new();
+    };
     let artifacts = dir
         .ancestors()
         .map(|d| d.join("artifacts").join("obj").join(stem).join(ASSETS));
     std::iter::once(dir.join("obj").join(ASSETS))
         .chain(artifacts)
+        .collect()
+}
+
+/// What a restore of `project` leaves, as it is now: the time the newest
+/// of its [`restore_files`] was written, `None` where there is none.
+pub fn restore_result(project: &Path) -> Option<std::time::SystemTime> {
+    restore_files(project)
+        .into_iter()
         .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
         .max()
 }

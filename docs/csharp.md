@@ -2428,7 +2428,8 @@ FsAutoComplete 0.83.0, F# Interactive 15.2.404.0, xunit 2.9.3 under Microsoft.NE
   the command names that project, or its `project.assets.json` (in its `obj`, or in the SDK's
   `artifacts/obj`) is there now, new or written since it was said (`restored_since`). A restore of
   another project restarts nothing. A server that said nothing keeps running. A restore typed in
-  a terminal is not noticed.
+  a terminal is not noticed. (Since `lane/csharp-watch`, the same day, roslyn-ls is told and is not
+  started again: "The files roslyn-ls watches".)
 - **F#'s not-restored notice.** FsAutoComplete says nothing of an unrestored project; its
   `fsharp/notifyWorkspace` names the project and its package references, and
   its `RestoreSuccess` is `true` either way. The row's `project_said` reads the notification:
@@ -2475,8 +2476,8 @@ beside each of the rest.
 
 #### Left after it
 
-- A restore run in a terminal or by another program; roslyn-ls told of changed files instead of
-  started again (needs watched files in `weep-lsp`).
+- ~~A restore run in a terminal or by another program; roslyn-ls told of changed files instead of
+  started again.~~ Built: "The files roslyn-ls watches". Left for FsAutoComplete.
 - An offered F# row's icon is C#'s (rung 2's: the views get the run type alone).
 - `globalPackagesFolder` and `packageSourceMapping` of a `NuGet.Config`.
 - The owner's: Razor (D.1) and C# Interactive (D.4). Not checked: Blazor WebAssembly (D.5) and
@@ -2531,12 +2532,106 @@ not found when it stands in the part without the base list. Two overloads of one
 parameters: the upward mark goes to the first. A line with a mark each way shows the downward
 one, as every language's. Not looked at: C# in a `.razor` file (no marks), a large solution.
 
-**Found on the way, not mended: roslyn-ls watches the whole file system.** WEEP takes no
-registration for watched files from it, so it falls back to a watcher of its own ("We are unable
-to use LSP file watching"), which on Linux put some 3.5 million inotify watches on this machine,
-every folder from `/` down (counted in `/proc/<pid>/fdinfo`), at two to three cores for about
-two minutes; until then each file is a loose one, with no marks and no type of another file
-known. The cure should be (not tried) the watched files named under "Left after it" above.
+**Found on the way: roslyn-ls watches the whole file system.** Mended the same day: the next
+section.
+
+### The files roslyn-ls watches (2026-12-24, `lane/csharp-watch`)
+
+**Why.** For a client that does not declare `workspace/didChangeWatchedFiles`, roslyn-ls
+5.7.0 says "We are unable to use LSP file watching; falling back to our in-process watcher", and
+that watcher asks for the root of the disk with everything below it: its first
+`inotify_add_watch` is on `/` (seen under `strace`). The project load waits for it. What it
+wants is small. Offered the capability it registers, for each project, the sources under the
+project's folder (`**/*{.cs,.razor,.cshtml}`, twice), the project file,
+`obj/project.assets.json` and `obj/Debug/net10.0/<project>.GeneratedMSBuildEditorConfig.editorconfig`;
+and outside the workspace the SDK's `packs`, two `/usr` folders and `~/.nuget/packages`
+(`**/*.dll`), an SDK `.globalconfig`, analyzers and each package's assembly. All are patterns
+relative to a folder, whether or not the client says it reads those.
+
+**Measured** the same way before and after: a solution of two small projects, restored, a scratch
+`HOME`, no network, the machine otherwise at a load of 10 to 20 of its 128 threads; one run each.
+
+| | Before (its own watcher) | After (WEEP's) |
+|---|---|---|
+| inotify watches (`/proc/<pid>/fdinfo`) | 3,582,033 | 0 |
+| The projects loaded | 83.9 s | 2.8 s |
+| The first hover that knows the other project's type | 85.6 s | 4.3 s |
+| Processor time by that hover | 133 s | 7 s |
+
+The watches count against the user's one limit (4,194,304 here). A second roslyn-ls started
+beside the first got `ENOSPC` on its first watch, and so would any other program of the user's
+that watches files. In the app the solution was loaded 3.3 s after the server started, with no
+inotify watch in WEEP or any process below it.
+
+**Built.** `watched_files = true` on the row `roslyn`. What a server registers is compiled in
+`workspace/smart/watched.rs` (moved from `frameworks.rs`), and what WEEP tells comes from:
+
+- the index's difference: files created, deleted, renamed (now read off the main thread);
+- a save or a reload in WEEP, at once;
+- a look on the disk poll, off the main thread (`weep_search::followed`): a `stat` of every file
+  of the index a watcher names, so that a closed file another program wrote is told; and of each
+  file a server names exactly though the index leaves it out, there or not yet
+  (`obj/project.assets.json`). In that file's folder, where the index does not walk it (`obj`),
+  the files the watchers name are followed too: a source file a build generates there is
+  compiled and only a pattern names it. A folder of more than 2,000 entries
+  (`MAX_WALKED`) is not walked. The next look waits fifty times what the last took, a
+  second at least: 2,000 files take 4 ms, 20,000 take 44 ms (a look every 2.2 s), 100,000 take
+  0.23 s (every 11.5 s), measured in a release build.
+
+After a change is told, the open files' diagnostics are asked again of a server that answers for
+them, and what it had published by itself is dropped: csharp-ls publishes an open file again when
+another is deleted and not when it is back.
+
+**Restore.** roslyn-ls takes up a restore by itself now, one run in a terminal too: told of
+`project.assets.json` it loads that project again in 1.2 to 1.6 s. So a restore run from WEEP no
+longer starts it again; where it had named other projects that are still not restored, the next
+one is said with its Restore link (the start-again used to bring that). `servers_after_restore`
+still starts a server again where it does not hear of the restore: **FsAutoComplete**, which
+registers nothing, and roslyn-ls for a project whose `obj` lies outside the workspace or at a
+place set by `BaseIntermediateOutputPath`.
+
+**Not followed**, and dropped when a server asks: every folder and file outside the workspace.
+So an SDK or a package changed in place under a running server, and a `Directory.Build.props`
+above the workspace, are seen at the next start (a restore that brings another version of a
+package is seen: the assets file changes). Inside it: a git-ignored folder in which no file is
+named exactly (a source folder that git ignores), and what lies behind a link.
+
+**The other servers**, each run with and without the capability on a small project:
+
+| Server | Registers when offered | Watches by itself otherwise | WEEP |
+|---|---|---|---|
+| roslyn-ls 5.7.0 | as above | the whole file system | on |
+| csharp-ls 0.24.0 | `**/*.{cs,cshtml,csproj,sln,slnx}` | nothing: a file another program changed was not seen in 40 s | on (the same row): seen in under a second, a project file in 7 s |
+| basedpyright 1.39.3 | everything (`**`), the interpreter's library | nothing: a module created outside was not found in 12 s | on: 0.2 s (`docs/python.md`) |
+| Ruff 0.15.14 | `ruff.toml`, `.ruff.toml`, `pyproject.toml` | nothing: a changed line length was not read in 12 s | on: at once |
+| Tailwind's 0.14.29 | its globs | its own watcher | on before; hears of closed files changed too now |
+| FsAutoComplete 0.83.0 | nothing | 2 watches | off |
+| Svelte's 0.17.31 | sources, `json` | 7 watches, both changes tried seen | off: no gain |
+| jdtls 1.58.0 | 10 (sources, Gradle's and Maven's files, folders of its own) | nothing | off: not measured further, a candidate |
+| harper-ls 2.3.0 | deletions of any file, offered or not | nothing | off |
+| vtsls 0.3.0 | nothing | 8 watches | off |
+| clangd 21.1.8, the HTML, CSS, JSON and ESLint servers | nothing | nothing | off |
+
+A note only, both out of this lane: gopls 0.22.0 registers `**/*.{go,mod,sum,work}` and watches nothing by itself, so it
+is as basedpyright was; rust-analyzer registered nothing in this probe. Vue's and Astro's
+servers did not start in the probe, and kotlin-lsp and Jig's were not at hand: not known.
+
+**Tested.** `csharp_servers_follow_the_files_they_are_told_of` (`weep-lsp`, against roslyn-ls
+and csharp-ls): created, changed, deleted, no inotify watch, and for roslyn-ls a restore; by a
+script against both servers also a rename, a project file edited, a restore with a package from
+a local folder. Unit tests in `followed.rs` and `watched.rs`.
+
+**Seen** in the app, each change made by another program with only `Program.cs` open: with
+roslyn-ls (Fleet's skin) `Helper.cs` deleted, created, changed and renamed, `App.csproj` edited,
+a restore outside, a generated `obj/gen/Gen.cs` changed, and WEEP's own Restore for two projects
+in turn with the one server; with csharp-ls (tui skin) deleted, created and changed. The
+notification went out 0.1 to 1 s after the change.
+
+**Left.** csharp-ls takes some 7 s to load a changed project file again and says nothing when
+done, so an open file's errors follow at its next edit or save, and it names no
+`project.assets.json`: after a restore it needs the project file touched, or Smart Mode turned
+off and on. Not checked: Windows and macOS (roslyn-ls' own watcher there), a large solution, a
+gRPC project itself (the generated file above stood for one), roslyn-ls 5.8 and 5.13.
 
 ## What makes the tools show
 

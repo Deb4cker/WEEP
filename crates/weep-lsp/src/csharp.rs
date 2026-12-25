@@ -1047,6 +1047,136 @@ fn csharp_servers_answer_the_marks() {
     }
 }
 
+/// The files the servers watch through WEEP (`docs/csharp.md`, "The files
+/// roslyn-ls watches"): each registers its watchers and takes what another
+/// program did to a file from the notification alone. roslyn-ls names its
+/// project's `project.assets.json` by itself (a restore it then loads the
+/// project after) and watches nothing on its own; csharp-ls names sources
+/// and projects, not what a restore writes.
+#[test]
+fn csharp_servers_follow_the_files_they_are_told_of() {
+    use lsp_types::notification::{DidChangeWatchedFiles, Notification};
+    let Some(fx) = fixture() else {
+        eprintln!("skipped: no dotnet on PATH");
+        return;
+    };
+    let other = fx.root.join("Other.cs");
+    let assets = fx.root.join("obj").join("project.assets.json");
+    let mut seen = Vec::new();
+    for only in [None, Some("csharp-ls")] {
+        let _ = std::fs::remove_file(&other);
+        let (mut h, name) = match fx.start(only) {
+            Ok(started) => started,
+            Err(why) => {
+                eprintln!("skipped: {why}");
+                continue;
+            }
+        };
+        if seen.contains(&name) {
+            continue;
+        }
+        seen.push(name.clone());
+        let tell = |h: &mut Harness, path: &std::path::Path, kind: u32| {
+            let uri = crate::uri(path).unwrap();
+            h.client.notify_raw(
+                DidChangeWatchedFiles::METHOD,
+                serde_json::json!({"changes": [{"uri": uri, "type": kind}]}),
+            );
+        };
+        let missing = |codes: &[String]| codes.iter().any(|c| c == "CS0103");
+        // What it answers, not what it last published: csharp-ls publishes
+        // again only when a file is deleted (the app drops that then).
+        let answered = |h: &mut Harness, wanted: bool| {
+            h.settle(1);
+            h.events
+                .retain(|e| !matches!(e, Event::Diagnostics(p) if p.uri == fx.program));
+            pulled(h, &fx, 60, |codes| missing(codes) == wanted);
+        };
+        // The project loaded: the regular expression's generator ran.
+        pulled(&mut h, &fx, 180, |codes| {
+            missing(codes) && !codes.iter().any(|c| c == "CS8795")
+        });
+        let watchers: Vec<String> = h
+            .client
+            .file_watchers()
+            .map(|w| serde_json::to_string(w).unwrap())
+            .collect();
+        assert!(
+            watchers
+                .iter()
+                .any(|w| w.contains("cs,") || w.contains(".cs")),
+            "{watchers:?}"
+        );
+        let roslyn = name != "csharp-ls";
+        assert_eq!(
+            watchers
+                .iter()
+                .any(|w| w.contains(r#""pattern":"project.assets.json""#)),
+            roslyn,
+            "{name}: {watchers:?}"
+        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(inotify_watches(h.client.pid()), 0, "{name}");
+
+        // Created, changed and deleted by another program.
+        let text = "namespace Probe;\npublic static partial class Program { static int Missing() => 0; }\n";
+        std::fs::write(&other, text).unwrap();
+        tell(&mut h, &other, 1);
+        answered(&mut h, false);
+        std::fs::write(&other, text.replace("Missing", "Found")).unwrap();
+        tell(&mut h, &other, 2);
+        answered(&mut h, true);
+        std::fs::write(&other, text).unwrap();
+        tell(&mut h, &other, 2);
+        answered(&mut h, false);
+        std::fs::remove_file(&other).unwrap();
+        tell(&mut h, &other, 3);
+        answered(&mut h, true);
+
+        if roslyn {
+            // A restore (no package: nothing to fetch), then what it wrote
+            // told: the project is loaded again.
+            let mut restore = std::process::Command::new("dotnet");
+            restore.arg("restore").current_dir(&fx.root);
+            restore
+                .env("HOME", &fx.home)
+                .env("DOTNET_CLI_HOME", &fx.home)
+                .env("NUGET_PACKAGES", fx.home.join("nuget"))
+                .env("TMPDIR", &fx.temp)
+                .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
+            let out = restore.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert!(assets.exists());
+            h.settle(2);
+            let before = h.events.len();
+            tell(&mut h, &assets, 1);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while !h.events[before..].iter().any(
+                |e| matches!(e, Event::Log(l) if l.contains("completed load of") && l.contains("Probe.csproj")),
+            ) {
+                assert!(std::time::Instant::now() < deadline, "not loaded again");
+                h.settle(1);
+            }
+        }
+    }
+}
+
+/// The inotify watches of the process `pid`.
+#[cfg(target_os = "linux")]
+fn inotify_watches(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/fdinfo"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .flat_map(|t| {
+            t.lines()
+                .map(|l| l.starts_with("inotify"))
+                .collect::<Vec<_>>()
+        })
+        .filter(|is| *is)
+        .count()
+}
+
 /// A folder as the .NET tools name it: links resolved (macOS's temporary
 /// folder sits behind one), without the `\\?\` Windows resolves to, which
 /// MSBuild takes for a relative path (`MSB4019` on `\\%3f\C:\…`).
