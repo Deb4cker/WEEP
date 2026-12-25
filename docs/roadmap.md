@@ -1144,6 +1144,14 @@ differences were opened: the language server's and the shell's timing, a
 seen half done, did not come back in four more runs. The other 24 were judged
 by their size and place alone.
 
+Then `csharp-watch` (`docs/csharp.md`, "The files roslyn-ls watches"): the
+files a server watches, told by WEEP. The joined tree again: 3883 tests pass,
+it type-checks for Windows, the same programs started, 427 of 469 shots equal;
+the three largest differences were opened. One led to an old flaw, mended and
+seen in both builds with a server that answers late: a completion list opened
+in a split the caret had left, since losing the focus closed an open list but
+not one still on its way (`SmartState::away`; parameter info too).
+
 #### M10 Close the Fleet base (M; built and measured 2026-12-02 on Linux, macOS and Windows unseen)
 
 JetBrains stopped Fleet in December 2025, so 1.48 is the last version and a
