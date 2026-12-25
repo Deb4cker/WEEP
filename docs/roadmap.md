@@ -1089,6 +1089,21 @@ macOS and Windows (`docs/platform-checks.md`), then Services and the
 packs' rung 6 items. M13, the terminal's program status and safe
 closing, was built outside that order (2026-12-23).
 
+On 2026-12-24 seven lanes were built and joined (`int/2026-12-24`): M13
+looked at on Linux (its section), the HTTP client (`docs/http.md`), Helix
+mode (`docs/helix.md`, at the owner's ask), Bookmarks' mnemonics and lists
+(M12's section), and the leftovers of the Python, Go and Java and Kotlin
+packs (each pack's document, its dated section). The joined tree: every
+test of the workspace passes on Linux, it type-checks for Windows
+(`tools/windows/cross.sh check`, which on this machine needs MinGW's
+pthreads include for `aws-lc-sys`), and its quiet test against the base
+(61 scenes, both builds under `strace`) starts no program the base does
+not; of 458 shots 383 are equal, the others the new Settings rows, the
+Plugins tab's count, the bookmarks scene itself, fixture names, carets and
+timing. That run also showed, on both builds, a dropped tool tab's fill
+painted late (focused or plain from run to run; `tab-drag`): not looked
+into. Nothing of the day has run on macOS or Windows.
+
 #### M10 Close the Fleet base (M; built and measured 2026-12-02 on Linux, macOS and Windows unseen)
 
 JetBrains stopped Fleet in December 2025, so 1.48 is the last version and a
