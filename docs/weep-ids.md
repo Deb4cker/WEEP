@@ -605,7 +605,7 @@ text-attribute key: `docs/http.md`, "Sources"), so every name is WEEP's own. The
 | `weep.http.caFile` | setting, a path, unset; the user's own settings alone | A PEM file (`~/` or a whole path; a relative one is refused) of certificate authorities an HTTPS request trusts beside the system's own. The check itself is turned off only by `"SSLConfiguration": {"verifyHostCertificate": false}` in the chosen environment of `http-client.private.env.json` (the format's key), never by a setting |
 | `weep/file-http` | icon name | WEEP's own outline, an arrow out over an arrow back (`crates/weep/assets/icons/weep/`) |
 | `weep-http-inspections` | diagnostics source | A request file's `{{name}}` nothing gives a value, as a warning |
-| `http-responses/` | folder in WEEP's cache | The response documents "Open response" writes, each gone with its tab |
+| `http-responses/` | folder in WEEP's cache | The response documents "Open response" writes, each gone with its tab, or at WEEP's next start if it was killed; `.in-use` and `.making` in it are lock files |
 
 ## The Java and Kotlin pack (`docs/java.md`)
 

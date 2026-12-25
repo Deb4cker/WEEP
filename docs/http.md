@@ -191,7 +191,7 @@ Second pass (2026-12-24):
 - **"Open response" writes a file** (decision 9's exception): in WEEP's cache, on the click,
   gone with its tab, its window or WEEP's quit, and never among the recent files. If WEEP is
   killed with such a tab open the file stays in the cache
-  (nothing sweeps `http-responses/` at start); say if a sweep is wanted. The response
+  until WEEP's next start, which deletes it (the owner's choice, 2026-12-25). The response
   document is a `.http` file (the grammar reads `HTTP/1.1 200 OK` and its headers as a
   request's lines, the body layer by `Content-Type`), so no new view or language was added;
   its status bar says "HTTP" and it has no run icons.
@@ -639,8 +639,11 @@ private file with unsaved text (tested by its path only).
 - The response document is made from the run tab's text: a body the tab cut at its limit is
   cut in the document, a binary body is its size line, JSON is as the tab laid it out. No
   saving of a response, no diff of two.
-- `http-responses/` is not swept at start (a killed WEEP leaves its open documents' files), and
-  such a leftover is not deleted when it is opened and closed again: another process wrote it.
+- `http-responses/` is swept at WEEP's start, before a window opens (`sweep_responses`, the
+  owner's choice, 2026-12-25). Each document's folder holds a file `.in-use` its WEEP keeps
+  locked, so what another running WEEP shows stays and what a killed one left goes. A folder with
+  no such file (a WEEP from before) goes once it is a day old. Only WEEP's own files are deleted;
+  on a disk without file locks nothing is.
 - A request edited together with others around it, so that nothing tells which it was, counts as
   gone for a rerun.
 - One environment for the workspace, not one per file.

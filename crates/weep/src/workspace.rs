@@ -36,7 +36,7 @@ mod folders; // files other programs create, delete or rename: the tree and Goto
 mod git_forms; // M10: the git-forms lane (History chips, the main menu's Git rows)
 mod goto_kinds; // M12 (lane 8): run configurations, Git and snapshots in Goto
 mod grid_edits; // the databases pack, step 7: a result grid's edits submitted, the questions
-mod http; // the HTTP client: a request file's environment, its status item, the request at the caret
+pub mod http; // the HTTP client: a request file's environment, its status item, the request at the caret
 mod junctions; // WEEP's own: resizing at the junctions of two gaps
 mod main_icons; // C and C++: a run icon on a source's `main`
 mod manifest; // M9: the crates lane

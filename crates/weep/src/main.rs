@@ -643,6 +643,8 @@ fn main() {
                 })
             }),
     };
+    // The HTTP client: the response documents a killed WEEP left.
+    workspace::http::sweep_responses();
     let given = !args.paths.is_empty() || args.scratch;
     let (root, open) = workspace::resolve_args(&args.paths);
     let scratch = args.scratch;

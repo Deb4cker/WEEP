@@ -21,7 +21,9 @@
 //!   WEEP's cache (`http-responses/`, the owner's alone), opened
 //!   read-only with its headers folded and its body painted by its
 //!   content type through the request files' own layers; the file, if
-//!   this process wrote it, goes when its tab closes. Never inside the workspace.
+//!   this process wrote it, goes when its tab closes. Never inside the
+//!   workspace. What a killed WEEP left is deleted at the next start
+//!   ([`sweep_responses`]).
 //! - Editing help (`weep_http::edit`), through the hooks a SQL file's
 //!   has (`workspace/sql_complete.rs`): completion of a `{{variable}}`'s
 //!   name (the chosen environment's, the file's own, the dynamic ones), a
@@ -47,6 +49,7 @@ use crate::editor::smart::Candidate;
 use crate::selector_popup::{Choice, Entry};
 use gpui::{Subscription, WeakEntity};
 use std::collections::HashMap;
+use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use weep_http::edit::{self, ItemKind};
@@ -83,12 +86,23 @@ fn responses_dir() -> Option<PathBuf> {
 /// very paths they were written to: the only files deleted here. Where a
 /// path merely lies in the cache folder decides nothing: one with a `..`
 /// in it names a file somewhere else.
-static WRITTEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// Each with its folder's [`IN_USE`] file, locked while the document is
+/// open: the system lets go of the lock however this process ends.
+static WRITTEN: Mutex<Vec<(PathBuf, Option<File>)>> = Mutex::new(Vec::new());
+
+/// The file in a response document's folder its WEEP holds a lock on.
+const IN_USE: &str = ".in-use";
+/// The file in the documents' folder locked while a document's folder is
+/// made, and while the left ones are deleted.
+const MAKING: &str = ".making";
+/// How old a folder without [`IN_USE`] must be to count as left: a WEEP
+/// from before 2026-12-25, which locked nothing, may still show it.
+const UNMARKED: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The next response folder's number, one for all of WEEP's windows.
 static RESPONSE: AtomicU64 = AtomicU64::new(1);
 
-fn written() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+fn written() -> std::sync::MutexGuard<'static, Vec<(PathBuf, Option<File>)>> {
     WRITTEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -100,7 +114,7 @@ pub(super) fn is_response(path: &Path) -> bool {
     // Asked of every file: the disk only for a path that names the folder.
     let named = path.components().any(|c| c.as_os_str() == RESPONSES);
     named
-        && (written().iter().any(|p| p == path)
+        && (written().iter().any(|(p, _)| p == path)
             || responses_dir().is_some_and(|dir| really_in(path, &dir)))
 }
 
@@ -166,6 +180,13 @@ fn write_response(base: &Path, name: &str, text: &str) -> std::io::Result<PathBu
     }
     folders.recursive(true).create(base)?;
     folders.recursive(false);
+    // Held to the end of this function, so that no other WEEP's start
+    // takes the folder for a left one before it is marked. Where the disk
+    // knows no locks nothing is deleted at a start either.
+    let making = File::create(base.join(MAKING)).ok();
+    if let Some(making) = &making {
+        let _ = making.lock();
+    }
     let folder = loop {
         // An earlier process of the same id may have left its own.
         let number = RESPONSE.fetch_add(1, Ordering::SeqCst);
@@ -176,11 +197,14 @@ fn write_response(base: &Path, name: &str, text: &str) -> std::io::Result<PathBu
             Err(e) => return Err(e),
         }
     };
+    let in_use = File::create(folder.join(IN_USE))
+        .ok()
+        .filter(|f| f.try_lock().is_ok());
     let path = folder.join(name);
     use std::io::Write;
     let mut file = options.open(&path)?;
     // From here on the file is WEEP's own, also when it is not whole.
-    written().push(path.clone());
+    written().push((path.clone(), in_use));
     if let Err(e) = file.write_all(text.as_bytes()) {
         drop(file);
         delete_response(&path);
@@ -193,16 +217,86 @@ fn write_response(base: &Path, name: &str, text: &str) -> std::io::Result<PathBu
 /// the folder made for it, if nothing else is in it. Whether it was one.
 fn delete_response(path: &Path) -> bool {
     let mut written = written();
-    let Some(ix) = written.iter().position(|p| p == path) else {
+    let Some(ix) = written.iter().position(|(p, _)| p == path) else {
         return false;
     };
-    let path = written.swap_remove(ix);
+    let (path, in_use) = written.swap_remove(ix);
     drop(written);
     let _ = std::fs::remove_file(&path);
+    // Closed first: Windows deletes no open file.
+    drop(in_use);
     if let Some(folder) = path.parent() {
+        let _ = std::fs::remove_file(folder.join(IN_USE));
         let _ = std::fs::remove_dir(folder);
     }
     true
+}
+
+/// At WEEP's start, before a window opens: the response documents a WEEP
+/// that was killed left in the cache are deleted. One another running WEEP
+/// shows stays.
+pub fn sweep_responses() {
+    if let Some(dir) = responses_dir() {
+        sweep(&dir, UNMARKED);
+    }
+}
+
+/// Deletes the left response documents in `base`: of the folders named as
+/// [`write_response`] names them, those whose lock nobody holds, and those
+/// with none that are older than `unmarked`. In them only what WEEP writes
+/// goes; a folder with anything else in it stays, with that.
+fn sweep(base: &Path, unmarked: Duration) {
+    let Ok(folders) = std::fs::read_dir(base) else {
+        return;
+    };
+    // Another WEEP is writing or sweeping: the next start's turn.
+    let Ok(making) = File::create(base.join(MAKING)) else {
+        return;
+    };
+    if making.try_lock().is_err() {
+        return;
+    }
+    for folder in folders.flatten() {
+        // A link is no folder here: nothing is followed out of the cache.
+        let is_folder = folder.file_type().is_ok_and(|t| t.is_dir());
+        if !is_folder || !folder.file_name().to_str().is_some_and(is_folder_name) {
+            continue;
+        }
+        let folder = folder.path();
+        let mark = folder.join(IN_USE);
+        let left = match File::options().write(true).open(&mark) {
+            Ok(file) => file.try_lock().is_ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => folder
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= unmarked)),
+            Err(_) => false,
+        };
+        if !left {
+            continue;
+        }
+        for file in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let name = file.file_name();
+            if name.to_str().is_some_and(is_response_name) {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+        let _ = std::fs::remove_file(&mark);
+        let _ = std::fs::remove_dir(&folder);
+    }
+}
+
+/// Whether [`write_response`] names a folder so: a process's id and a
+/// number.
+fn is_folder_name(name: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    name.split_once('-')
+        .is_some_and(|(pid, n)| number(pid) && number(n))
+}
+
+/// Whether [`response_file_name`] gives such a name.
+fn is_response_name(name: &str) -> bool {
+    name == "response.http" || name.ends_with(" response.http")
 }
 
 /// Whether two paths name one file.
@@ -1186,6 +1280,52 @@ mod tests {
         // A second time there is nothing of WEEP's there.
         std::fs::write(&written, "the user's").unwrap();
         assert!(!delete_response(&written) && written.exists());
+    }
+
+    #[test]
+    fn a_start_deletes_what_a_killed_weep_left_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join(RESPONSES);
+        let day = Duration::from_secs(24 * 60 * 60);
+        // No folder yet: nothing is made either.
+        sweep(&base, day);
+        assert!(!base.exists());
+        let shown = write_response(&base, "a response.http", "x").unwrap();
+        // A killed WEEP's: marked, nobody holding the lock.
+        let folder = |name: &str, marked: bool| {
+            let folder = base.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("b response.http"), "x").unwrap();
+            if marked {
+                std::fs::write(folder.join(IN_USE), "").unwrap();
+            }
+            folder
+        };
+        let left = folder("1-1", true);
+        let mixed = folder("1-2", true);
+        std::fs::write(mixed.join("notes.txt"), "x").unwrap();
+        let older_weep = folder("1-3", false);
+        let foreign = folder("mine", true);
+        sweep(&base, day);
+        assert!(shown.exists());
+        assert!(!left.exists());
+        assert!(mixed.join("notes.txt").exists() && !mixed.join("b response.http").exists());
+        assert!(older_weep.exists() && foreign.join("b response.http").exists());
+        // Unmarked and old enough.
+        sweep(&base, Duration::ZERO);
+        assert!(!older_weep.exists() && shown.exists() && foreign.exists());
+        // A link in the cache is not followed out of it.
+        #[cfg(unix)]
+        {
+            let own = dir.path().join("own");
+            std::fs::create_dir(&own).unwrap();
+            std::fs::write(own.join("response.http"), "x").unwrap();
+            std::os::unix::fs::symlink(&own, base.join("2-1")).unwrap();
+            sweep(&base, Duration::ZERO);
+            assert!(own.join("response.http").exists());
+        }
+        // The tab closed: the document goes with its folder and mark.
+        assert!(delete_response(&shown) && !shown.parent().unwrap().exists());
     }
 
     #[test]
