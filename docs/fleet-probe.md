@@ -6294,6 +6294,7 @@ measures Fleet (`docs/web/frameworks.md`).
 | Volar's dead proxy | `http://127.0.0.1:9` | `weep-lang/src/table.rs`'s `HTTP_SECTION` (decision 3) |
 | A relaying server without vtsls, a server without a TypeScript | "Vue needs vtsls as the TypeScript server, which loads its plugin; it was not started", "Astro needs TypeScript 6 or older: …", information once a session | WEEP's words, `workspace/smart/frameworks.rs` |
 | A colour item's swatch in the completion popup (the Tailwind lane) | a square of `completion_icon` in the disc's place, `popup_row_radius` corners, a 1 px `text_tertiary` border, filled with the colour the item's documentation names; in the tui skin `■` in that colour | `editor/smart.rs`, `colour_of`; Fleet's popup not compared (its Tailwind plugin not run) |
+| The looks at the files servers watch through WEEP (`lane/csharp-watch`) | fifty times what the last look took, 1 s at least (`next_look`); no folder of more than 2,000 entries walked (`MAX_WALKED`) | `weep-search/src/followed.rs`; 20,000 files looked at in 44 ms (`docs/csharp.md`, "The files roslyn-ls watches") |
 | Colours asked again after a watched file's change (the Tailwind lane) | 1.5 s (`REBUILT_AFTER`) | `workspace/smart/frameworks.rs`; Tailwind's server rebuilt a version 4 project in about 0.5 s here and says nothing when done |
 | Tailwind's `editor` section | Fleet's `editor.*` keys, `tabSize` 4 (Fleet's default) where the server's own default is 2 | `weep-lang/src/table.rs` |
 
