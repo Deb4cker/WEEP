@@ -598,13 +598,14 @@ impl Workspace {
                     }
                     // The C# and F# pack: a server that loaded a project
                     // without its packages does not see them come.
-                    let restored = *code == Some(0)
-                        && view
-                            .read(cx)
-                            .step_command()
-                            .is_some_and(|c| weep_run::dotnet::restores(&c.program, &c.args));
-                    if restored {
-                        this.servers_after_restore(cx);
+                    let restoring = view
+                        .read(cx)
+                        .step_command()
+                        .filter(|c| weep_run::dotnet::restores(&c.program, &c.args))
+                        .filter(|_| *code == Some(0))
+                        .cloned();
+                    if let Some(command) = restoring {
+                        this.servers_after_restore(&command, cx);
                     }
                     cx.notify()
                 }

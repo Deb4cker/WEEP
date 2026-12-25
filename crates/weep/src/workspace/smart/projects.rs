@@ -80,13 +80,14 @@ impl Workspace {
         let Some((entry, says)) = weep_lsp::servers::logged(row, line, &root) else {
             return;
         };
+        let name = server.client.name().to_string();
+        // Each project it names is remembered, the first one is said.
+        self.not_restored(row.id, &says);
         if !self.smart.logged.insert((row.id, entry.starts)) {
             return;
         }
-        let name = server.client.name().to_string();
         // Rung 5: a project not restored is said with the Restore offer.
         if self.offer_restore(Level::Warning, name.clone().into(), &says, cx) {
-            self.smart.unrestored.insert(row.id);
             return;
         }
         // WEEP's own words for a log line say what to do about it: shown
@@ -123,25 +124,54 @@ impl Workspace {
             return;
         }
         let (row, name) = (server.row.id, server.client.name().to_string());
-        if self.offer_restore(Level::Warning, name.clone().into(), &says, cx) {
-            self.smart.unrestored.insert(row);
-        } else {
+        self.not_restored(row, &says);
+        if !self.offer_restore(Level::Warning, name.clone().into(), &says, cx) {
             self.notify(Level::Warning, name, Some(says), cx);
         }
     }
 
-    /// A restore WEEP ran ended well: the servers that had said a project
-    /// is not restored start again, and may say so of another. roslyn-ls
+    /// The server of `row` says (`says`, WEEP's words) that a project is
+    /// not restored: remembered with what a restore had left of it by then,
+    /// the first time it says so.
+    fn not_restored(&mut self, row: &'static str, says: &str) {
+        if let Some(project) = weep_run::dotnet::restore_target(says) {
+            self.smart
+                .unrestored
+                .entry((row, project))
+                .or_insert_with_key(|(_, project)| weep_run::dotnet::restore_result(project));
+        }
+    }
+
+    /// A command WEEP ran that restores ended well: the servers that had
+    /// said of a project that it is not restored start again where that
+    /// project is restored now, and may say so of another. One that
+    /// restored something else restarts nothing. roslyn-ls
     /// 5.7.0 kept a restored project's errors for the 90 seconds it was
     /// watched, told of the project again or not; it follows
     /// `project.assets.json` only for a client that watches every file for
     /// it, which WEEP is not (a closed file another program changed is
     /// told to no server).
-    pub(in crate::workspace) fn servers_after_restore(&mut self, cx: &mut Context<Self>) {
-        let rows = std::mem::take(&mut self.smart.unrestored);
+    pub(in crate::workspace) fn servers_after_restore(
+        &mut self,
+        command: &weep_run::Command,
+        cx: &mut Context<Self>,
+    ) {
+        let rows: std::collections::HashSet<&'static str> = self
+            .smart
+            .unrestored
+            .iter()
+            .filter(|((_, project), left)| {
+                weep_run::dotnet::restored_since(project, **left, &command.args, &command.cwd)
+            })
+            .map(|((row, _), _)| *row)
+            .collect();
         if rows.is_empty() || !self.smart.enabled {
             return;
         }
+        // A server that starts again names what it still lacks.
+        self.smart
+            .unrestored
+            .retain(|(row, _), _| !rows.contains(row));
         self.smart.logged.retain(|(row, _)| !rows.contains(row));
         self.smart.projects_said.clear();
         let stale: Vec<usize> = (0..self.smart.servers.len())

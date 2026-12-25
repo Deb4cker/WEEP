@@ -42,6 +42,70 @@ fn which_lines_restore() {
     assert!(!does("dotnet clean") && !does("dotnet") && !does("cargo build"));
 }
 
+/// A restore of one project is no restore of another; the one named is
+/// restored when its own result came or was written anew.
+#[test]
+fn a_project_is_restored_when_its_own_result_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = root.join("App/App.csproj");
+    let lib = root.join("Lib/Lib.csproj");
+    let line = |target: &Path| vec!["restore".to_string(), target.display().to_string()];
+    write(&app, EXE);
+    write(&lib, LIB);
+    assert_eq!(restore_result(&app), None);
+    // The other project's restore.
+    write(&root.join("Lib/obj/project.assets.json"), "{}");
+    assert!(restored_since(&lib, None, &line(&lib), root));
+    assert!(!restored_since(&app, None, &line(&lib), root));
+    // Its own, by whatever command brought it (a solution's build).
+    write(&root.join("App/obj/project.assets.json"), "{}");
+    assert!(restored_since(
+        &app,
+        None,
+        &line(&root.join("All.sln")),
+        root
+    ));
+    // Named with an old result there: only a new one counts.
+    let before = restore_result(&app);
+    assert!(before.is_some());
+    assert!(!restored_since(&app, before, &line(&lib), root));
+    let file = std::fs::File::options()
+        .write(true)
+        .open(root.join("App/obj/project.assets.json"))
+        .unwrap();
+    file.set_modified(before.unwrap() + Duration::from_secs(5))
+        .unwrap();
+    assert!(restored_since(
+        &app,
+        before,
+        &line(&root.join("All.sln")),
+        root
+    ));
+    // The command that names it is believed, nothing new to write.
+    assert!(restored_since(
+        &app,
+        restore_result(&app),
+        &line(&app),
+        root
+    ));
+    // The artifacts layout, and a place nobody here knows: the command that
+    // names the project is believed.
+    let far = root.join("src/Far/Far.csproj");
+    write(&far, LIB);
+    assert!(!restored_since(&far, None, &line(&app), root));
+    assert!(restored_since(&far, None, &line(&far), root));
+    let relative = vec!["build".to_string(), "Far.csproj".to_string()];
+    assert!(restored_since(&far, None, &relative, far.parent().unwrap()));
+    write(&root.join("artifacts/obj/Far/project.assets.json"), "{}");
+    assert!(restored_since(
+        &far,
+        None,
+        &line(&root.join("All.sln")),
+        root
+    ));
+}
+
 #[test]
 fn rows_are_dotnet_command_lines_with_no_restore() {
     let dir = tempfile::tempdir().unwrap();

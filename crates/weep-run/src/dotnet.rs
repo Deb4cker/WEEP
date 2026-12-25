@@ -895,6 +895,44 @@ pub fn restore_target(notice: &str) -> Option<PathBuf> {
     (known && named.is_file()).then_some(named)
 }
 
+/// What a restore of `project` (a project's file) leaves, as it is now: the
+/// time its `project.assets.json` was written, `None` where there is none.
+/// It lies in the `obj` beside the project, or with the SDK's artifacts
+/// layout (`UseArtifactsOutput`) in `artifacts/obj/<project>` beside a
+/// folder above. A project that moves it elsewhere
+/// (`BaseIntermediateOutputPath`) has none here: [`restored_since`].
+pub fn restore_result(project: &Path) -> Option<std::time::SystemTime> {
+    const ASSETS: &str = "project.assets.json";
+    let dir = project.parent()?;
+    let stem = project.file_stem()?;
+    let artifacts = dir
+        .ancestors()
+        .map(|d| d.join("artifacts").join("obj").join(stem).join(ASSETS));
+    std::iter::once(dir.join("obj").join(ASSETS))
+        .chain(artifacts)
+        .filter_map(|file| std::fs::metadata(file).ok()?.modified().ok())
+        .max()
+}
+
+/// Whether `project`, which had `before` as its [`restore_result`] when it
+/// was said not to be restored, is restored now that the command `args`
+/// (run in `cwd`) ended well. A command that restored another project says
+/// nothing of this one; one that names this project itself is believed,
+/// also where it had nothing to write or its result lies in no place known
+/// here.
+pub fn restored_since(
+    project: &Path,
+    before: Option<std::time::SystemTime>,
+    args: &[String],
+    cwd: &Path,
+) -> bool {
+    let named = args
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| cwd.join(a) == project);
+    named || restore_result(project).is_some_and(|now| before != Some(now))
+}
+
 /// Whether a command that ended well restored what it was given: `dotnet
 /// restore`, or a verb that restores first and was not told to leave it
 /// (`--no-restore`, or `--no-build`, which implies it).
