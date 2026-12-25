@@ -867,6 +867,20 @@ F# Interactive on a `.fsx` file: Tab indents, two sends moved the caret from `le
 Not seen: the coverage words (a test's), the history off by the setting (a test's), the
 tui skin's history and Restart (the same code as the Fleet skin's).
 
+## 2026-12-24: files other programs change (`lane/csharp-watch`)
+
+Neither Pyright nor Ruff's server watches files by itself, so a module another program wrote (a
+terminal, a code generator, git) was not known until the server started again. Both register
+watchers when offered `workspace/didChangeWatchedFiles`, and their rows now have
+`watched_files`: WEEP tells them of what they name in the workspace (`docs/csharp.md`, "The files
+roslyn-ls watches", has the way it is done and its cost). Against basedpyright 1.39.3 a missing import was
+right 0.2 s after its module was created, a changed module's attribute at once; Ruff 0.15.14 read
+a `pyproject.toml` again at once; without it neither was seen in 12 s. Seen in the app (Fleet's
+skin) for all three. basedpyright kept a changed `[tool.basedpyright]` table of
+`pyproject.toml` unread in one try (a rule turned on): not looked into. Not
+followed: the interpreter's own library and an environment git ignores, so a package installed
+from a terminal is seen as before, at the server's next start.
+
 ## What makes the tools show
 
 Rule 4, as built. Nothing of Python shows, runs or is read until a `.py`, `.pyi` or `.pyw`
