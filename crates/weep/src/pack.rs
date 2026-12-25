@@ -810,9 +810,23 @@ pub fn root_files(root: &Path) -> Vec<String> {
 /// The manifest help for the file at `path`: of the build tool whose
 /// manifest it is.
 pub fn manifest_help(path: &Path) -> Option<Arc<weep_crates::Help>> {
-    weep_lang::of_manifest(path)?
-        .build_tool_of_manifest(path)
+    weep_lang::of_manifest(path)
+        .and_then(|row| row.build_tool_of_manifest(path))
+        .or_else(|| {
+            LANGUAGES
+                .iter()
+                .find(|row| is_beside(row, path))?
+                .build_tool
+        })
         .and_then(manifest_help_named)
+}
+
+/// Whether the file at `path` is one the build tool's help reads beside
+/// its manifests ([`weep_lang::Language::manifests_beside`]).
+fn is_beside(row: &weep_lang::Language, path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| row.manifests_beside.contains(&n))
 }
 
 /// The name of the adapter that debugs a configuration of this `"type"`:
@@ -1358,10 +1372,11 @@ impl Present {
     pub fn reads_manifest(&self, path: &Path) -> bool {
         // Every row that names it: Gradle's and Maven's files are Java's
         // and Kotlin's both.
-        LANGUAGES
-            .iter()
-            .filter(|row| row.is_manifest(path))
-            .any(|row| row.manifest_alone || self.0.iter().any(|here| here.id == row.id))
+        let here = |row: &weep_lang::Language| self.0.iter().any(|here| here.id == row.id);
+        LANGUAGES.iter().any(|row| {
+            row.is_manifest(path) && (row.manifest_alone || here(row))
+                || is_beside(row, path) && here(row)
+        })
     }
 
     /// The build tools of the languages present, each once, in the
@@ -1514,7 +1529,13 @@ mod tests {
         assert!(is_lookups_key("weep.nuget.registryLookups"));
         assert!(manifest_help(Path::new("/w/src/App/App.csproj")).is_some());
         assert!(manifest_help(Path::new("/w/App.sln")).is_some());
-        assert!(manifest_help(Path::new("/w/Directory.Build.props")).is_none());
+        // The files beside them are helped in here, and bring nothing.
+        for name in ["Directory.Packages.props", "Directory.Build.props"] {
+            let path = Path::new("/w").join(name);
+            assert!(manifest_help(&path).is_some() && quiet.reads_manifest(&path));
+            assert!(!present(&[name, "a.rs"]).reads_manifest(&path));
+        }
+        assert!(manifest_help(Path::new("/w/Other.props")).is_none());
         assert!(!quiet.hidden_language_actions().contains(&"dotnet/"));
         // The files beside them bring nothing.
         let beside = present(&[
@@ -3440,15 +3461,15 @@ mod tests {
         assert!(!hidden.contains(&"weep/dotnet/show-"), "{hidden:?}");
         assert!(hidden.contains(&"weep/dotnet/paste-json-as-"));
         assert!(!fs.hidden_actions().contains(&GOTO_TEST));
-        assert_eq!(fs.link_forms().len(), 1);
+        assert_eq!(fs.link_forms().len(), 2);
         let cs = present(&["App/Program.cs"]);
         // (Rung 5's restore waits for a project file.)
         assert!(cs
             .hidden_language_actions()
             .iter()
             .all(|h| !h.starts_with("weep/dotnet/") || *h == "weep/dotnet/restore"));
-        // C# and F# share one form.
-        assert_eq!(present(&["a.cs", "b.fs"]).link_forms().len(), 1);
+        // C# and F# share their forms (a stack frame's, MSBuild's).
+        assert_eq!(present(&["a.cs", "b.fs"]).link_forms().len(), 2);
         // The jump's rule: a C# file looks among C# and F# files.
         let (names, extensions) = test_naming(Path::new("/w/Circle.cs")).unwrap();
         assert_eq!(names, ["{}Tests", "{}Test"]);

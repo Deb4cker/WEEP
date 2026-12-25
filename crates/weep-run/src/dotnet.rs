@@ -895,6 +895,25 @@ pub fn restore_target(notice: &str) -> Option<PathBuf> {
     (known && named.is_file()).then_some(named)
 }
 
+/// Whether a command that ended well restored what it was given: `dotnet
+/// restore`, or a verb that restores first and was not told to leave it
+/// (`--no-restore`, or `--no-build`, which implies it).
+pub fn restores(program: &str, args: &[String]) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    if name.strip_suffix(".exe").unwrap_or(name) != PROGRAM {
+        return false;
+    }
+    // What follows a `--` is the program's own.
+    let own = args.split(|a| a == "--").next().unwrap_or_default();
+    match own.first().map(String::as_str) {
+        Some("restore") => true,
+        Some("build" | "run" | "test" | "watch" | "pack" | "publish") => {
+            !own.iter().any(|a| a == "--no-restore" || a == "--no-build")
+        }
+        _ => false,
+    }
+}
+
 // ---- tests (rung 3) --------------------------------------------------------------
 
 /// The packages whose reference makes a project a test project, read as

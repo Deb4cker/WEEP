@@ -741,6 +741,11 @@ impl RunView {
         self.steps.get(self.at).map(|s| s.kind.as_str())
     }
 
+    /// The command of the step that runs, or ran last.
+    pub fn step_command(&self) -> Option<&weep_run::Command> {
+        self.steps.get(self.at).map(|s| &s.command)
+    }
+
     /// M9: a line of stdout under cargo's JSON messages: a diagnostic's
     /// text and its fixes' rows, nothing for cargo's other messages, the
     /// line itself for a program's own output.
