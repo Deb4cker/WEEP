@@ -774,6 +774,8 @@ fn java_declared(body: Node<'_>, text: &str, out: &mut Vec<Declaration>, limit: 
             range: child.byte_range(),
             container: None,
             concrete: false,
+            reach: Default::default(),
+            parts: false,
         });
         let interface = kind == "interface_declaration";
         let sealed =
@@ -824,6 +826,8 @@ fn java_declared(body: Node<'_>, text: &str, out: &mut Vec<Declaration>, limit: 
                         range: member.byte_range(),
                         container: Some(name.byte_range()),
                         concrete: member.child_by_field_name("body").is_some(),
+                        reach: Default::default(),
+                        parts: false,
                     });
                 }
             }

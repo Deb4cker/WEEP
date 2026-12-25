@@ -69,6 +69,7 @@ pub(crate) fn targets_of(
                 selection: range(&d.name_range),
                 name: d.name,
                 concrete: d.concrete,
+                parts: d.parts,
             };
             (target, d.container.as_ref().map(range))
         })
@@ -1226,7 +1227,7 @@ pub(crate) mod types {
     use crate::hierarchy::{self as h, Item};
     use crate::impls::{self, Mark, Subject};
     use lsp_types::{Position, Uri};
-    use weep_syntax::relations::SuperVia;
+    use weep_syntax::relations::{Above, SuperVia};
 
     /// A file of a fixture, open in the server.
     pub(crate) struct File<'a> {
@@ -1343,20 +1344,31 @@ pub(crate) mod types {
         let enc = harness.client.encoding();
         let (targets, via) = super::targets_of(file.language, file.text, enc);
         assert_eq!(via, Some(SuperVia::Supertypes));
+        // The same declarations, for what each reaches for.
+        let tree = weep_syntax::SyntaxTree::parse(file.language, file.text).unwrap();
+        let declared = tree.declarations(file.text);
         let mut out = Vec::new();
-        for (target, container) in &targets {
+        for ((target, container), d) in targets.iter().zip(&declared) {
             if target.subject != Subject::Inheriting {
                 continue;
             }
             let container = container.expect("an inheriting member's type");
             let prepared = prepare(harness, &file.uri, container.start, 60);
             let ancestors = ancestors(harness, &prepared[0]);
+            let mut hidden = false;
             let found = impls::nearest(&ancestors, |a| {
+                if hidden {
+                    return None;
+                }
                 let home = files.iter().find(|f| same_document(&f.uri, &a.uri))?;
                 let tree = weep_syntax::SyntaxTree::parse(home.language, home.text)?;
                 let index = crate::edits::LineIndex::new(home.text);
                 let at = index.offset(a.selection.start, enc);
-                let member = tree.member_named(home.text, at, &target.name)?;
+                let above = tree.member_above(home.text, at, &target.name, &d.reach);
+                hidden = above == Above::Hidden;
+                let Above::Member(member) = above else {
+                    return None;
+                };
                 Some(impls::Super {
                     location: lsp_types::Location {
                         uri: a.uri.clone(),

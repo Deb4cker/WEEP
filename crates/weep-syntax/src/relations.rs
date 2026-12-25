@@ -11,9 +11,10 @@
 //! classes and their members, a class with an `extends` or `implements`
 //! clause), and Python's (every class, its methods and class attributes,
 //! a class with a base; `crate::python`), and Go's (interfaces and their
-//! methods, every method with a receiver; `crate::go`), Java's (`crate::jvm`) and
+//! methods, every method with a receiver; `crate::go`), Java's (`crate::jvm`),
 //! C++'s (classes and structs, their virtual member functions, the member
-//! functions of one with a base; `crate::cc`). A grammar without a row here
+//! functions of one with a base; `crate::cc`) and C#'s
+//! (`crate::dotnetrelations`). A grammar without a row here
 //! ([`super_via`] is `None`) has no such declarations.
 
 use crate::structure::SyntaxTree;
@@ -45,7 +46,7 @@ pub enum SuperVia {
     Declaration,
     /// The type hierarchy's supertypes of the member's type, then the
     /// member of the same name in the nearest of them
-    /// ([`SyntaxTree::member_named`]).
+    /// ([`SyntaxTree::member_above`]).
     Supertypes,
 }
 
@@ -60,7 +61,8 @@ pub fn super_via(language: Language) -> Option<SuperVia> {
         | Language::Python
         | Language::Go
         | Language::Java
-        | Language::Cpp => Some(SuperVia::Supertypes),
+        | Language::Cpp
+        | Language::CSharp => Some(SuperVia::Supertypes),
         Language::GoMod | Language::GoSum | Language::GoWork | Language::Http => None,
         // Kotlin's server answers supertypes, but no subtypes and no
         // implementations without a build file (`docs/java.md`, "Rung 1").
@@ -78,7 +80,6 @@ pub fn super_via(language: Language) -> Option<SuperVia> {
         | Language::Svelte
         | Language::Astro
         | Language::Jig
-        | Language::CSharp
         | Language::FSharp
         | Language::FSharpSignature
         | Language::Razor
@@ -103,6 +104,46 @@ pub struct Declaration {
     /// one is overridden where another is implemented. Never set for
     /// Rust, whose words are "implemented" throughout.
     pub concrete: bool,
+    /// For an inheriting member, which member of a supertype it may stand
+    /// for, where its language says more than the name.
+    pub reach: Reach,
+    /// Whether it may be declared in several places (C#'s `partial`): a
+    /// server may answer them all where it is asked for what is below.
+    pub parts: bool,
+}
+
+/// Which member of a supertype an [`Role::Inheriting`] one may stand for,
+/// beside its name. The default is a language whose names say it all.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reach {
+    pub holder: Holder,
+    /// How many parameters it takes, where overloads are told apart.
+    pub parameters: Option<usize>,
+}
+
+/// The supertypes a member may be another's in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Holder {
+    #[default]
+    Any,
+    /// A class (C#'s `override`).
+    Class,
+    /// An interface.
+    Interface,
+    /// The interface of this name (C#'s `double IShape.Area()`).
+    Named(String),
+}
+
+/// What one supertype holds for a member ([`SyntaxTree::member_above`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Above {
+    /// Nothing: the next supertype is looked in.
+    Nothing,
+    /// A member that ends the search: no further one is the subtype's to
+    /// implement.
+    Hidden,
+    /// The member it implements or overrides.
+    Member(Declaration),
 }
 
 impl SyntaxTree {
@@ -120,6 +161,7 @@ impl SyntaxTree {
             Language::Go => crate::go::declarations(root, text, &mut out),
             Language::Java => crate::jvm::java_declarations(root, text, &mut out),
             Language::Cpp => crate::cc::declarations(root, text, &mut out),
+            Language::CSharp => crate::dotnetrelations::declarations(root, text, &mut out),
             Language::Kotlin | Language::Groovy | Language::Properties => {}
             Language::GoMod | Language::GoSum | Language::GoWork | Language::Http => {}
             Language::C
@@ -135,7 +177,6 @@ impl SyntaxTree {
             | Language::Svelte
             | Language::Astro
             | Language::Jig
-            | Language::CSharp
             | Language::FSharp
             | Language::FSharpSignature
             | Language::Razor
@@ -160,6 +201,20 @@ impl SyntaxTree {
             })
             .min_by_key(|(len, _)| *len)
             .map(|(_, d)| d)
+    }
+
+    /// What the type declared at byte `at` holds for a subtype's member
+    /// `name` that reaches for `reach`: [`SyntaxTree::member_named`]'s, or
+    /// by the language's own rule where it has one.
+    pub fn member_above(&self, text: &str, at: usize, name: &str, reach: &Reach) -> Above {
+        match self.language() {
+            Language::CSharp => {
+                crate::dotnetrelations::member_above(self.tree().root_node(), text, at, name, reach)
+            }
+            _ => self
+                .member_named(text, at, name)
+                .map_or(Above::Nothing, Above::Member),
+        }
     }
 
     /// The whole declaration of the type holding the member `d`.
@@ -208,6 +263,7 @@ fn is_type_kind(language: Language, kind: &str) -> bool {
         // Go: a named type's spec holds an interface's methods.
         Language::Go => kind == "type_spec",
         Language::Cpp => matches!(kind, "class_specifier" | "struct_specifier"),
+        Language::CSharp => crate::dotnetrelations::is_type(kind),
         _ => matches!(
             kind,
             "interface_declaration"
@@ -243,6 +299,8 @@ fn push(
             range: node.byte_range(),
             container,
             concrete,
+            reach: Default::default(),
+            parts: false,
         });
     }
 }
@@ -363,6 +421,8 @@ fn walk_script(node: Node<'_>, text: &str, out: &mut Vec<Declaration>) {
                             range: item.byte_range(),
                             container: container.clone(),
                             concrete,
+                            reach: Default::default(),
+                            parts: false,
                         });
                     }
                 }

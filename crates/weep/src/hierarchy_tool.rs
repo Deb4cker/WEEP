@@ -43,7 +43,7 @@ use gpui::{
 };
 use std::path::{Path, PathBuf};
 use weep_lsp::hierarchy::{Call, Item};
-use weep_lsp::lsp_types::Range as LspRange;
+use weep_lsp::lsp_types::{Range as LspRange, Uri};
 
 /// Which calls, or which types, the tree lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,19 +261,19 @@ impl HierarchyTree {
 
     /// Where a row's click goes: the first call site (a caller's in its own
     /// file, a callee's in its parent's), else the function's name.
-    pub fn jump(&self, ix: usize) -> Option<(PathBuf, LspRange)> {
+    pub fn jump(&self, ix: usize) -> Option<(Uri, LspRange)> {
         let node = self.nodes.get(ix)?;
-        let own = || Some((node.item.path.clone()?, node.item.selection));
+        let own = || Some((node.item.uri.clone(), node.item.selection));
         let Some(site) = node.sites.first() else {
             return own();
         };
         match self.direction {
             Direction::Callees => {
                 let parent = &self.nodes[node.parent?];
-                Some((parent.item.path.clone()?, *site))
+                Some((parent.item.uri.clone(), *site))
             }
             // A type has no sites.
-            _ => Some((node.item.path.clone()?, *site)),
+            _ => Some((node.item.uri.clone(), *site)),
         }
     }
 
@@ -334,8 +334,9 @@ pub enum HierarchyEvent {
         item: Box<Item>,
         direction: Direction,
     },
-    /// Open `path` at the server's `range`.
-    Open(PathBuf, LspRange),
+    /// Open the server's document at its `range`: a file, or a document
+    /// of the server's own scheme (a library's type).
+    Open(Uri, LspRange),
 }
 
 /// The tree's indent per level in the tui skin, in cells (the Debug tool's).
@@ -471,8 +472,8 @@ impl HierarchyTool {
     }
 
     fn open(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some((path, range)) = self.tree.as_ref().and_then(|t| t.jump(ix)) {
-            cx.emit(HierarchyEvent::Open(path, range));
+        if let Some((uri, range)) = self.tree.as_ref().and_then(|t| t.jump(ix)) {
+            cx.emit(HierarchyEvent::Open(uri, range));
         }
     }
 
@@ -577,20 +578,19 @@ impl Render for HierarchyTool {
 impl HierarchyTool {
     /// A row's tooltip: the signature, then the file under the root.
     fn tooltip(&self, item: &Item) -> String {
-        let file = item
-            .path
-            .as_deref()
-            .map(|p| {
-                p.strip_prefix(&self.root)
-                    .unwrap_or(p)
-                    .display()
-                    .to_string()
-            })
-            .unwrap_or_else(|| item.uri.to_string());
+        let line = item.selection.start.line + 1;
+        let place = match item.path.as_deref() {
+            Some(p) => format!(
+                "{}:{line}",
+                p.strip_prefix(&self.root).unwrap_or(p).display()
+            ),
+            // A server's own document: its address says nothing more.
+            None => place(item),
+        };
         // A server may send an empty detail.
         match item.detail.as_deref().filter(|d| !d.trim().is_empty()) {
-            Some(d) => format!("{d}\n{file}:{}", item.selection.start.line + 1),
-            None => format!("{file}:{}", item.selection.start.line + 1),
+            Some(d) => format!("{d}\n{place}"),
+            None => place,
         }
     }
 
@@ -947,6 +947,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn uri(file: &str) -> Uri {
+        weep_lsp::uri(&src(file)).unwrap()
+    }
+
     /// The fixtures' folder as this platform spells an absolute path: a
     /// file URI has no path on Windows without a drive.
     const SRC: &str = if cfg!(windows) { "C:/w/src" } else { "/w/src" };
@@ -1017,7 +1021,7 @@ mod tests {
         assert!(!tree.toggle(helper));
         assert_eq!(tree.rows().len(), 4);
         // A caller's site is in its own file.
-        assert_eq!(tree.jump(helper), Some((src("lib.rs"), site(23))));
+        assert_eq!(tree.jump(helper), Some((uri("lib.rs"), site(23))));
         // The root jumps to its name.
         assert_eq!(tree.jump(0).unwrap().1.start.line, 15);
     }
@@ -1033,7 +1037,7 @@ mod tests {
                 sites: vec![site(31)],
             }],
         );
-        assert_eq!(tree.jump(1), Some((src("main.rs"), site(31))));
+        assert_eq!(tree.jump(1), Some((uri("main.rs"), site(31))));
         // A failed level shows as empty, without a chevron.
         tree.expand(1);
         tree.failed(1);
@@ -1072,8 +1076,8 @@ mod tests {
         assert_eq!(rows[2].depth, 2);
         assert_eq!(rows[3].chevron, None);
         // A type's row opens the type's name, in its own file.
-        let (path, range) = tree.jump(2).unwrap();
-        assert_eq!(path, src("shapes.ts"));
+        let (uri, range) = tree.jump(2).unwrap();
+        assert_eq!(weep_lsp::path(&uri).unwrap(), src("shapes.ts"));
         assert_eq!(range.start.line, 0);
         // An interface with nothing above: no chevron once asked.
         tree.expand(2);

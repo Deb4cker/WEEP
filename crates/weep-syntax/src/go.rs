@@ -626,6 +626,8 @@ pub(crate) fn declarations(root: Node<'_>, text: &str, out: &mut Vec<Declaration
                     range: child.byte_range(),
                     container: Some(receiver.byte_range()),
                     concrete: false,
+                    reach: Default::default(),
+                    parts: false,
                 });
             }
             _ => {}
@@ -663,6 +665,8 @@ fn interface_declarations(
         range,
         container: None,
         concrete: false,
+        reach: Default::default(),
+        parts: false,
     });
     let mut cursor = body.walk();
     for element in body.named_children(&mut cursor) {
@@ -682,6 +686,8 @@ fn interface_declarations(
             range: element.byte_range(),
             container: Some(name.byte_range()),
             concrete: false,
+            reach: Default::default(),
+            parts: false,
         });
     }
 }
