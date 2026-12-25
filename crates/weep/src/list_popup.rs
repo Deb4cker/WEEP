@@ -655,6 +655,7 @@ pub fn icon_glyph(path: &str, theme: &Theme) -> (&'static str, Hsla) {
         "file-java" => skin::file_glyph("a.java", theme),
         "file-kotlin" => skin::file_glyph("a.kt", theme),
         "file-groovy" => skin::file_glyph("a.groovy", theme),
+        "file-http" => skin::file_glyph("a.http", theme),
         // A connection, as the Database tool's tree marks one.
         "database" => ("◆", theme.text_secondary),
         _ => ("·", theme.text_tertiary),

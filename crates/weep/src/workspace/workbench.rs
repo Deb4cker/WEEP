@@ -319,6 +319,10 @@ impl Workspace {
 
     /// Remembers `path` as the most recently shown file.
     pub(super) fn touch_recent(&mut self, path: &Path) {
+        // A response document's file goes with its tab: nothing to reopen.
+        if super::http::is_response(path) {
+            return;
+        }
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.to_path_buf());
         self.recent.truncate(50);

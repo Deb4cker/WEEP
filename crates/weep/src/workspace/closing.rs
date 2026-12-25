@@ -851,7 +851,11 @@ pub fn init(cx: &mut App) {
             // empty pane lists them at the next opening).
             workspace.read(cx).save_layout();
             workspace.read(cx).stop_runs(cx);
-            workspace.update(cx, |w, _| w.stop_packs());
+            workspace.update(cx, |w, cx| {
+                w.stop_packs();
+                // The HTTP client: no response document outlives its tab.
+                w.http_drop_responses(cx);
+            });
         }
         cx.global::<OpenWindows>().left_runs.stop();
         async {}
@@ -977,6 +981,7 @@ fn window_closed(cx: &mut App, id: WindowId) {
             this.stop_servers(cx);
             this.stop_packs();
             this.leave_pack_seams(cx);
+            this.http_drop_responses(cx);
         });
     }
     let quit = &cx.global::<OpenWindows>().quit;

@@ -304,19 +304,28 @@ pub fn file_places(path: &Path, present: &Present) -> Option<weep_cargo::build::
     (launches && weep_run::dotnet::is_launch_settings(path))
         .then_some(dotnet_launch_places as weep_cargo::build::Places)
         // The HTTP client: a request file's requests.
-        .or_else(|| {
-            requests_file(path, present).then_some(request_places as weep_cargo::build::Places)
-        })
+        .or_else(|| requests_file(path).then_some(request_places as weep_cargo::build::Places))
 }
 
-/// Whether the file at `path` is a request file whose requests WEEP runs
-/// (the HTTP client, `docs/http.md`): its language's row names the run
-/// type `weep.http`, and a file of that language is in the workspace
-/// (rule 4).
-pub fn requests_file(path: &Path, present: &Present) -> bool {
+/// Whether the file at `path`, one the user has open, is a request file
+/// whose requests WEEP runs (the HTTP client, `docs/http.md`): its
+/// language's row names the run type `weep.http`. The open file is itself
+/// the file of its language rule 4 waits for, wherever it lies: one
+/// outside the workspace, one the index leaves out (git-ignored) and one
+/// made after the index was read have their icons as one inside has.
+/// What is not a file's own (the Settings rows, the action in Goto)
+/// waits for the index ([`Present`]).
+pub fn requests_file(path: &Path) -> bool {
     let kind = weep_run::http::TYPE;
-    present.runs_type(kind)
-        && weep_lang::of_path(path).is_some_and(|row| row.run_types.contains(&kind))
+    weep_lang::of_path(path).is_some_and(|row| row.run_types.contains(&kind))
+}
+
+/// What a run tab offers under a step that ended, by the step's type and
+/// its output: for a request's run that was answered, the response as a
+/// document (`workspace/http.rs` opens it on the click).
+pub fn run_offer(kind: &str, output: &dyn Fn() -> String) -> Option<&'static str> {
+    (weep_run::http::is_row(kind) && weep_http::show::response_document(&output()).is_some())
+        .then_some("Open response")
 }
 
 /// A request file's run icons: one on each request's line. Never
@@ -333,11 +342,12 @@ fn request_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::build
 
 /// The HTTP client's settings keys: their rows show only where a request
 /// file is ([`Present::lookups_keys`], as the lookups keys' do).
-pub const HTTP_KEYS: [&str; 4] = [
+pub const HTTP_KEYS: [&str; 5] = [
     "weep.http.followRedirects",
     "weep.http.timeout",
     "weep.http.filesOutsideWorkspace",
     "weep.http.systemEnvironment",
+    "weep.http.caFile",
 ];
 
 fn dotnet_launch_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::build::Place> {
@@ -3595,18 +3605,24 @@ mod tests {
         let root = Path::new("/w");
         let path = root.join("api/users.http");
         let quiet = present(&["README.md", "src/main.rs", "http-client.env.json"]);
-        assert!(!requests_file(&path, &quiet));
-        assert!(file_places(&path, &quiet).is_none());
+        // An open request file has its own icons wherever it lies (one
+        // outside the workspace, one the index has not read yet); what is
+        // the workspace's waits for the index.
+        assert!(requests_file(&path));
+        assert!(requests_file(Path::new("/elsewhere/a.rest")));
+        assert!(file_places(&path, &quiet).is_some());
+        assert!(!requests_file(&root.join("README.md")));
+        assert!(file_places(&root.join("src/main.rs"), &quiet).is_none());
         assert!(!quiet.lookups_keys().iter().any(|k| HTTP_KEYS.contains(k)));
         assert!(quiet.hidden_language_actions().contains(&"weep/http/"));
         assert!(HTTP_KEYS.iter().all(|k| is_lookups_key(k)));
 
         for file in ["api/users.http", "x.rest"] {
             let here = present(&["README.md", file]);
-            assert!(requests_file(&path, &here), "{file}");
+            assert!(requests_file(&path), "{file}");
             // Only a request file has them.
-            assert!(!requests_file(&root.join("README.md"), &here));
-            assert!(!requests_file(&root.join("http-client.env.json"), &here));
+            assert!(!requests_file(&root.join("README.md")));
+            assert!(!requests_file(&root.join("http-client.env.json")));
             let places = file_places(&path, &here).expect("requests' icons");
             let text =
                 "### login\nPOST http://h/login?t={{token}}\n\n###\nGET http://h/secret-path\n";
@@ -3627,5 +3643,12 @@ mod tests {
             assert!(HTTP_KEYS.iter().all(|k| here.lookups_keys().contains(k)));
             assert!(!here.hidden_language_actions().contains(&"weep/http/"));
         }
+        // A run's offer: only a request's run that was answered.
+        let answered =
+            || "GET http://h/\n\nHTTP/1.1 200 OK\na: b\n\nok\n\n1 ms, 2 bytes\n".to_string();
+        let refused = || "GET {{x}}\nNot sent: no value for {{x}}.\n".to_string();
+        assert_eq!(run_offer("weep.http", &answered), Some("Open response"));
+        assert_eq!(run_offer("weep.http", &refused), None);
+        assert_eq!(run_offer("command", &answered), None);
     }
 }

@@ -2967,6 +2967,12 @@ impl EditorView {
         self.sync_map(cx);
     }
 
+    /// Folds the block whose head is `row`, for a caller that opens a
+    /// document with a part of it folded (a response's headers).
+    pub fn fold_at_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.fold_row(row, cx);
+    }
+
     /// Folds the block whose head is `row`.
     fn fold_row(&mut self, row: usize, cx: &mut Context<Self>) {
         if self.embed.is_some() {

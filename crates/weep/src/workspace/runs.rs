@@ -628,6 +628,9 @@ impl Workspace {
                 RunViewEvent::Said(text) => {
                     this.notify_restorable(Level::Info, "The run failed", text.clone(), cx)
                 }
+                // What a step that ended offered was clicked: a request's
+                // response opened as a document (`workspace/http.rs`).
+                RunViewEvent::Offered => this.http_open_response(&view, cx),
             },
         )
         .detach();

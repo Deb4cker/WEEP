@@ -1005,6 +1005,13 @@ pub const SECTIONS: &[Section] = &[
                         "false",
                         "On: {{$env.NAME}} in a request file is replaced by your environment variable NAME and sent. Off: such a request is not sent",
                     ),
+                    item(
+                        "Certificate authorities for HTTP requests (a PEM file)",
+                        "weep.http.caFile",
+                        Kind::Text,
+                        "\"\"",
+                    )
+                    .describe("A file of certificates in PEM form: an HTTPS request trusts the authorities in it beside this system's own (a company's or a development authority, mkcert's). Empty: the authorities WEEP is built with"),
                 ],
             },
             Group {

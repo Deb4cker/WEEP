@@ -432,6 +432,11 @@ impl Workspace {
     /// places (`pack::file_places`: a .NET project's `launchSettings.json`
     /// while C# or F# is present).
     fn places_of(&self, path: &Path) -> Option<weep_cargo::build::Places> {
+        // A response shown as a document is a server's text: a `###` and a
+        // request line in its body are nothing to run.
+        if super::http::is_response(path) {
+            return None;
+        }
         Some(path)
             .filter(|p| self.present.reads_manifest(p))
             .and_then(crate::pack::build_tool_of_manifest)
