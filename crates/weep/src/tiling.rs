@@ -426,6 +426,22 @@ pub enum RowId {
     Half(Side, usize),
 }
 
+/// Whether tab row `row` has the keyboard focus, so that its selected tab
+/// takes the focused fill. `holder` is the row whose active tab's own
+/// focus handle is the window's focused one, asked directly; with none (the
+/// focus is deeper inside a tab, or on no tab) the answer is what the last
+/// drawn frame says of the row's island (`in_last_frame`, gpui's
+/// `contains_focused`). The last frame alone is late by a frame whenever
+/// the focus moves with the layout: a tool's tab dropped into a new half
+/// was drawn with the plain selected fill until something else repainted
+/// (the quiet test of 2026-12-24), and the row it left kept the focused one.
+pub fn row_holds_focus(row: RowId, holder: Option<RowId>, in_last_frame: bool) -> bool {
+    match holder {
+        Some(holder) => holder == row,
+        None => in_last_frame,
+    }
+}
+
 /// A tab row the dragged tab's ghost can lie on: the row's area (the
 /// island's width by the row's height) and the line its tabs lie on (their
 /// top and height).
@@ -1322,6 +1338,23 @@ mod row_scroll_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_row_whose_active_tab_is_focused_holds_the_focus() {
+        let new = RowId::Half(Side::Right, 7);
+        let old = RowId::Half(Side::Left, 0);
+        // A tab just dropped into a new half: the last frame knows nothing
+        // of the half, and still has the tool under the row it left.
+        assert!(row_holds_focus(new, Some(new), false));
+        assert!(!row_holds_focus(old, Some(new), true));
+        assert!(!row_holds_focus(RowId::Pane(0), Some(new), true));
+        // The focus deeper in a tab (a list under the field), or on no
+        // tab: what the last frame drew.
+        assert!(row_holds_focus(old, None, true));
+        assert!(!row_holds_focus(old, None, false));
+        // A split and a half of the same number are different rows.
+        assert!(!row_holds_focus(RowId::Pane(7), Some(new), false));
+    }
 
     #[test]
     fn a_panel_holds_at_its_minimum_before_it_collapses() {

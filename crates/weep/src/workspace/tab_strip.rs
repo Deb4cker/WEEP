@@ -11,6 +11,44 @@ use super::*;
 use crate::tiling::{RowScroll, Slot};
 
 impl Workspace {
+    /// The tab row whose active tab's own focus handle is the window's
+    /// focused one: a panel half's tool, a split's tab. None while the
+    /// focus is elsewhere or deeper inside a tab.
+    pub(super) fn focus_row(&self, window: &Window, cx: &App) -> Option<crate::tiling::RowId> {
+        use crate::tiling::RowId;
+        for side in Side::ALL {
+            let panel = self.panel(side);
+            if !panel.open {
+                continue;
+            }
+            for half in &panel.halves {
+                let tool = half.tools.get(half.active).copied();
+                let focus = tool.and_then(|tool| self.tool_focus(tool, cx));
+                if focus.is_some_and(|f| f.is_focused(window)) {
+                    return Some(RowId::Half(side, half.id));
+                }
+            }
+        }
+        self.panes
+            .iter()
+            .find(|pane| {
+                pane.active_tab()
+                    .is_some_and(|tab| tab.focus_handle(cx).is_focused(window))
+            })
+            .map(|pane| RowId::Pane(pane.id))
+    }
+
+    /// Whether a panel half's row has the keyboard focus, for its selected
+    /// tab's fill (`tiling::row_holds_focus`).
+    pub(super) fn half_holds_focus(&self, side: Side, h: usize, window: &Window, cx: &App) -> bool {
+        let half = &self.panel(side).halves[h];
+        crate::tiling::row_holds_focus(
+            crate::tiling::RowId::Half(side, half.id),
+            self.focus_row(window, cx),
+            half.focus_handle.contains_focused(window, cx),
+        )
+    }
+
     /// A half's tab row as last laid out, and how far it is scrolled.
     pub(super) fn tab_row_scroll(half: &Half) -> (RowScroll, f32) {
         row_scroll(&half.tab_scroll)
