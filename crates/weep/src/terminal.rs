@@ -57,12 +57,40 @@ use weep_terminal::{
 /// never saw an Escape and the keys typed next went into the file.
 /// The find bar the terminal hosts keeps its Escape: its field's context is
 /// deeper.
+///
+/// So are the Ctrl+digits a terminal encodes (Ctrl+2 to Ctrl+8, NUL to DEL:
+/// `weep_terminal::keys`), which the bundled keymap binds in the whole
+/// workspace to the bookmarks (`weep/bookmarks/goto-2` …): the program gets
+/// them. Only over the bundled keymap and a preset, though: a Ctrl+digit in
+/// the user's own `keymap.json` is meant and runs in the terminal too
+/// (`keymap::COMPONENT_META`). Ctrl+1, 9 and 0, which no terminal encodes,
+/// stay the keymap's.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([gpui::KeyBinding::new(
-        "escape",
-        gpui::NoAction,
-        Some("Terminal"),
-    )]);
+    let bindings: Vec<_> = own_chords()
+        .into_iter()
+        .filter_map(|(chord, meta)| {
+            let own = Box::new(gpui::NoAction);
+            let binding = crate::keymap::key_binding(&chord, own, Some("Terminal"), cx)?;
+            Some(binding.with_meta(meta))
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}
+
+/// The chords a focused terminal keeps from the keymap, each with the mark
+/// that says before which bindings.
+pub fn own_chords() -> Vec<(String, gpui::KeyBindingMetaIndex)> {
+    use crate::keymap::{COMPONENT_META, EVERY_META};
+    let control = keys::Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    let digits = ('0'..='9')
+        .filter(|d| keys::encode(&d.to_string(), None, control, KeyModes::default()).is_some())
+        .map(|d| (format!("ctrl-{d}"), COMPONENT_META));
+    std::iter::once(("escape".to_string(), EVERY_META))
+        .chain(digits)
+        .collect()
 }
 
 #[derive(Clone, Debug)]

@@ -1222,6 +1222,24 @@ impl Global for Loaded {}
 /// popups', those a tool binds when first opened) where it was.
 const KEYMAP_META: gpui::KeyBindingMetaIndex = gpui::KeyBindingMetaIndex(0x7EE9);
 
+/// The mark of the ones the user's own `keymap.json` gives. gpui lets a
+/// `NoAction` silence only the bindings whose mark is as high as its own or
+/// higher, so what a component keeps for itself with [`COMPONENT_META`]
+/// (`terminal::bind_keys`' Ctrl+digits) goes before the bundled keymap and
+/// a preset, and what the user bound goes before the component.
+const USER_META: gpui::KeyBindingMetaIndex = gpui::KeyBindingMetaIndex(0x7EE7);
+pub const COMPONENT_META: gpui::KeyBindingMetaIndex = gpui::KeyBindingMetaIndex(0x7EE8);
+/// A component's `NoAction` that goes before every binding, the user's too
+/// (the terminal's Escape), as one without a mark.
+pub const EVERY_META: gpui::KeyBindingMetaIndex = gpui::KeyBindingMetaIndex(0);
+
+fn meta_of(source: weep_keymap::Source) -> gpui::KeyBindingMetaIndex {
+    match source {
+        weep_keymap::Source::User => USER_META,
+        _ => KEYMAP_META,
+    }
+}
+
 fn keymap_stamp() -> Option<std::time::SystemTime> {
     crate::settings::keymap_file()
         .and_then(|p| std::fs::metadata(p).ok())
@@ -1277,7 +1295,7 @@ fn rebind(force: bool, cx: &mut App) {
     let preset_changed = loaded.preset != preset;
     let (keymap, missing) = load_reporting(&preset);
     let old: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
-    let ours = |b: &KeyBinding| b.meta() == Some(KEYMAP_META);
+    let ours = |b: &KeyBinding| matches!(b.meta(), Some(KEYMAP_META | USER_META));
     let at = old.iter().position(ours).unwrap_or(old.len());
     let mut all: Vec<KeyBinding> = old[..at].iter().filter(|b| !ours(b)).cloned().collect();
     all.extend(bindings_of(&keymap, cx));
@@ -1626,7 +1644,7 @@ fn bindings_of(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
         for (action, context) in bound_for(&r.action, r.when.as_deref()) {
             // gpui's parser refuses a few spellings; a bad chord must not take the app down.
             match key_binding(&r.keystroke, action, context.as_deref(), cx) {
-                Some(binding) => bindings.push(binding.with_meta(KEYMAP_META)),
+                Some(binding) => bindings.push(binding.with_meta(meta_of(r.source))),
                 None => {
                     eprintln!(
                         "weep: cannot bind {:?} ({}{})",
@@ -1900,6 +1918,99 @@ mod tests {
         let before = fleet.bindings.len();
         merge_preset(&mut fleet, "fleet", Keymap::default(), Platform::Linux);
         assert_eq!(fleet.bindings.len(), before);
+    }
+
+    /// The first action a chord runs where the context stack is `contexts`,
+    /// with `user` as the user's keymap over `preset` as the `intellij` one,
+    /// beside the terminal's own bindings, as the app binds them.
+    fn heard(
+        platform: Platform,
+        preset: Option<&str>,
+        user: &str,
+        chord: &str,
+        contexts: &[&str],
+    ) -> Option<String> {
+        let mut keymap = Keymap::parse(crate::assets::DEFAULT_KEYMAP).unwrap();
+        if let Some(preset) = preset {
+            let preset = Keymap::parse(preset).unwrap();
+            merge_preset(&mut keymap, "intellij", preset, platform);
+        }
+        let user = Keymap::parse(user).unwrap();
+        keymap.merge(user.with_source(weep_keymap::Source::User));
+        // Bound here without an app: gpui's `KeyBinding::new` wants a
+        // literal, and one action type stands for them all by its id.
+        let chord: &'static str = chord.to_string().leak();
+        let mut all: Vec<KeyBinding> = crate::terminal::own_chords()
+            .into_iter()
+            .filter(|(own, _)| own == chord)
+            .map(|(_, meta)| {
+                KeyBinding::new(chord, gpui::NoAction, Some("Terminal")).with_meta(meta)
+            })
+            .collect();
+        for r in keymap.resolved(platform) {
+            if r.keystroke != chord {
+                continue;
+            }
+            for (_, context) in bound_for(&r.action, r.when.as_deref()) {
+                let id = r.action.clone();
+                let action = crate::pack_host::RunPackAction { id };
+                let binding = KeyBinding::new(chord, action, context.as_deref());
+                all.push(binding.with_meta(meta_of(r.source)));
+            }
+        }
+        let stack: Vec<gpui::KeyContext> = contexts
+            .iter()
+            .map(|c| gpui::KeyContext::parse(c).unwrap())
+            .collect();
+        let typed = [gpui::Keystroke::parse(chord).unwrap()];
+        let (found, _) = gpui::Keymap::new(all).bindings_for_input(&typed, &stack);
+        let first = found.first()?.action().as_any();
+        let first = first.downcast_ref::<crate::pack_host::RunPackAction>()?;
+        Some(first.id.clone())
+    }
+
+    /// A focused terminal's program gets every Ctrl+digit the terminal
+    /// encodes: the bookmarks' jumps, bound in the whole workspace, are
+    /// heard everywhere else.
+    #[test]
+    fn a_terminal_keeps_the_ctrl_digits_it_sends() {
+        const NONE: &str = r#"{"keymap": []}"#;
+        let terminal = ["Workspace", "Terminal"];
+        let editor = ["Workspace", "Editor"];
+        let goto = |d: char| Some(format!("weep/bookmarks/goto-{d}"));
+        for platform in [Platform::Linux, Platform::Windows, Platform::Mac] {
+            for d in '1'..='8' {
+                let chord = format!("ctrl-{d}");
+                let on = |contexts: &[&str]| heard(platform, None, NONE, &chord, contexts);
+                assert_eq!(on(&editor), goto(d), "{platform:?} {chord}");
+                let sent = ('2'..='8').contains(&d);
+                let expected = if sent { None } else { goto(d) };
+                assert_eq!(on(&terminal), expected, "{platform:?} {chord}");
+            }
+        }
+        // A preset's chord is no more the user's word than the bundled one's.
+        let preset = r#"{"keymap": [
+            {"key": "ctrl-digit4", "action": "goto/file"},
+            {"key": "ctrl-f8", "action": "debug/toggle-breakpoint"}
+        ]}"#;
+        let linux = |user: &str, chord: &str, contexts: &[&str]| {
+            heard(Platform::Linux, Some(preset), user, chord, contexts)
+        };
+        assert!(linux(NONE, "ctrl-4", &editor).is_some());
+        assert_eq!(linux(NONE, "ctrl-4", &terminal), None);
+        assert_eq!(linux(NONE, "ctrl-9", &terminal), goto('9'));
+        // What the user's own keymap binds is meant, in the terminal too; a
+        // `weep.when` and a removal say where not.
+        let user = r#"{"keymap": [
+            {"key": "ctrl-digit3", "action": "weep/bookmarks/goto-3"},
+            {"key": "ctrl-digit5", "action": "weep/bookmarks/goto-1",
+             "weep.when": "Workspace && !Terminal"},
+            {"key": "ctrl-digit6", "action": "-weep/bookmarks/goto-6"}
+        ]}"#;
+        assert_eq!(linux(user, "ctrl-3", &terminal), goto('3'));
+        assert_eq!(linux(user, "ctrl-2", &terminal), None);
+        assert_eq!(linux(user, "ctrl-6", &terminal), None);
+        assert_eq!(linux(user, "ctrl-6", &editor), None);
     }
 
     /// The same list against Fleet's own `intellij.json`, which is not in
