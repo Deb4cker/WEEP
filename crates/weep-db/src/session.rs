@@ -80,6 +80,8 @@ pub struct Credentials<'a> {
     pub ssh_secret: Option<&'a str>,
 }
 
+// One in each session: a box would buy nothing.
+#[allow(clippy::large_enum_variant)]
 enum Inner {
     Sqlite(Sqlite),
     DuckDb(DuckDb),

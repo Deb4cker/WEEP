@@ -352,6 +352,9 @@ pub fn vim_list_key(key: &gpui::Keystroke, g_pending: bool, page: usize) -> Opti
 
 thread_local! {
     /// The list whose `g` waits for a second one.
+    // Clippy's false alarm where thread locals go through a key (windows-gnu): it asks for
+    // the `const` that is there.
+    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local))]
     static G_PENDING: std::cell::Cell<Option<gpui::EntityId>> = const { std::cell::Cell::new(None) };
 }
 

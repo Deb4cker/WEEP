@@ -1357,6 +1357,7 @@ pub struct EditorView {
     occurrences: Option<(u64, String, Vec<Range<usize>>)>,
     /// The selection's text and its other matches (VS Code's selection
     /// highlight), for the buffer version and selections they were found for.
+    #[allow(clippy::type_complexity)] // a version and two range lists, named above
     selection_matches: Option<(u64, Vec<Range<usize>>, Vec<Range<usize>>)>,
     map: DisplayMap,
     /// A view laid between two lines (`set_interline`): the buffer row it
@@ -2064,7 +2065,6 @@ impl EditorView {
         if corner::is_ide(cx) && !self.problems_open {
             let typos = self.shown_typos(cx);
             let counters = corner::counters(&problems, &typos);
-            let typos = typos.len();
             let summary = corner::summary(&counters);
             let compact = corner::is_compact(cx);
             let popup = (self.corner_open || self.corner_menu.is_some()) && !counters.is_empty();
@@ -10146,6 +10146,7 @@ fn selection_pieces(
         .collect();
     // Vim's visual block: its selections, one a row, as one shape, so the
     // block's rows meet without rounded corners between them.
+    #[allow(clippy::type_complexity)] // a local, named by the comment above
     let mut block: Option<(Vec<Option<selection_shape::Span>>, (bool, bool))> = None;
     for (sel, _) in &prepaint.selections {
         let range = sel.range();

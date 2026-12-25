@@ -411,6 +411,7 @@ pub(super) struct ConsoleState {
     ends: HashMap<RequestId, String>,
     /// The connection list that is up, the file it is for, the rows'
     /// connections and what to run once one is chosen.
+    #[allow(clippy::type_complexity)] // the four parts are named above
     popup: Option<(Entity<ListPopup>, PathBuf, Vec<ConnectionId>, Option<bool>)>,
     /// The documents with an error's place set, each with the watch that
     /// takes it away at the next edit.

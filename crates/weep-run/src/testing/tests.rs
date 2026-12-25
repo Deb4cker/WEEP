@@ -737,9 +737,7 @@ fn a_listing_names_the_tests_and_a_refused_run_falls_back() {
         node.test.as_ref().unwrap().location,
         Some(Location {
             // As rustc names the file: `a\src\lib.rs` on Windows.
-            path: ["a", "src", "lib.rs"]
-                .join(std::path::MAIN_SEPARATOR_STR)
-                .into(),
+            path: ["a", "src", "lib.rs"].join(std::path::MAIN_SEPARATOR_STR),
             line,
             column: 12
         })

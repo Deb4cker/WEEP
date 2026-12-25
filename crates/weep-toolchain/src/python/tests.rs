@@ -442,7 +442,7 @@ fn pyenv_wins_batch_shims_stand_for_its_global_version() {
     // Without the shims, python.org's install on PATH is the one, found
     // by its folder.
     let env = Env {
-        path: path_of(&[org.clone()]),
+        path: path_of(std::slice::from_ref(&org)),
         ..env
     };
     let found = discover_in(&root, &env);

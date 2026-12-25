@@ -1157,6 +1157,8 @@ mod tests {
         assert_eq!(centred_offset(8, 10, 20), 0);
     }
     use super::*;
+    // Only the PTY tests, which are Unix's, name it.
+    #[cfg(unix)]
     use crate::status::State;
 
     /// The shell this machine has for the PTY tests.
