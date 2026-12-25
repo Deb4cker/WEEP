@@ -1236,6 +1236,8 @@ pub struct Workspace {
     painted_focus: Option<gpui::WeakFocusHandle>,
     /// A tab's drag just ended: the next motion of the pointer repaints.
     hover_unsettled: Rc<Cell<bool>>,
+    /// Helix mode's key hints' box as last laid out (`workspace/vim.rs`).
+    hints_home: Rc<Cell<Option<crate::tiling::Rect>>>,
     tab_press: Option<Point<Pixels>>,
     /// The junction of two gaps hovered or dragged (`workspace/junctions.rs`).
     junctions: junctions::JunctionState,
@@ -1589,6 +1591,7 @@ impl Workspace {
             drag: None,
             painted_focus: None,
             hover_unsettled: Default::default(),
+            hints_home: Default::default(),
             tab_press: None,
             junctions: Default::default(),
             docked: Vec::new(),
@@ -6626,7 +6629,10 @@ impl Workspace {
             .text_color(theme.status_text)
             .relative()
             .children(vim.as_ref().and_then(|v| v.output(theme, m, None)))
-            .children(vim.as_ref().and_then(|v| v.hints(theme, m, None)))
+            .children(
+                vim.as_ref()
+                    .and_then(|v| v.hints(theme, m, None, &self.hints_place(cx))),
+            )
             .child(
                 div()
                     .flex()
@@ -6787,7 +6793,10 @@ impl Workspace {
         div()
             .relative()
             .children(vim.as_ref().and_then(|v| v.output(theme, &m, Some(cell))))
-            .children(vim.as_ref().and_then(|v| v.hints(theme, &m, Some(cell))))
+            .children(
+                vim.as_ref()
+                    .and_then(|v| v.hints(theme, &m, Some(cell), &self.hints_place(cx))),
+            )
             .w(cells(cols))
             .h(px(cell.h))
             .flex()

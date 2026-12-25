@@ -33,6 +33,7 @@
 //!   `:marks`) in a box over the bar until the next key.
 
 use super::*;
+use crate::tiling::Rect;
 use crate::vim::{self as app, effects, Route};
 use gpui::{AnyElement, FontWeight, Global, KeystrokeEvent};
 use weep_vim::{Effect, Focus};
@@ -680,6 +681,22 @@ impl Workspace {
 
     // ---- the status bar ---------------------------------------------------
 
+    /// Where the key hints' box and the toasts lie (`VimBar::hints`).
+    pub(super) fn hints_place(&self, cx: &App) -> HintsPlace {
+        let toasts = self.notifications.read(cx).toast_rect().map(|b| {
+            Rect::new(
+                f32::from(b.origin.x),
+                f32::from(b.origin.y),
+                f32::from(b.size.width),
+                f32::from(b.size.height),
+            )
+        });
+        HintsPlace {
+            home: self.hints_home.clone(),
+            toasts,
+        }
+    }
+
     /// The active editor's vim state for the status bar.
     pub(super) fn vim_bar(&self, cx: &App) -> Option<VimBar> {
         let editor = self.active_editor()?.read(cx);
@@ -903,13 +920,43 @@ impl VimBar {
     /// Helix mode's key hints over the status bar's right end while keys
     /// are pending: the menu's title, then a row per key that may follow
     /// with what it does, in the box a long message has.
+    /// The box keeps clear of the notification toasts (`place`,
+    /// [`hints_shift`]).
     pub fn hints(
         &self,
         theme: &Theme,
         m: &Metrics,
         tui: Option<crate::skin::Cell>,
+        place: &HintsPlace,
     ) -> Option<AnyElement> {
-        let info = self.hints.clone()?;
+        let Some(info) = self.hints.clone() else {
+            place.home.set(None);
+            return None;
+        };
+        let (dx, dy) = place.shift(m, tui);
+        let measure = {
+            let home = place.home.clone();
+            gpui::canvas(
+                move |bounds, window, _| {
+                    // Where the box would lie unmoved.
+                    let at = Rect::new(
+                        f32::from(bounds.origin.x) + dx,
+                        f32::from(bounds.origin.y) + dy,
+                        f32::from(bounds.size.width),
+                        f32::from(bounds.size.height),
+                    );
+                    if home.get() != Some(at) {
+                        home.set(Some(at));
+                        crate::skin::redraw(window);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        };
         let (size, pad) = match tui {
             Some(cell) => (cell.font_size, cell.w),
             None => (m.vim_pill_font, m.popup_pad),
@@ -918,8 +965,9 @@ impl VimBar {
         Some(
             div()
                 .absolute()
-                .right(px(m.island_margin))
-                .bottom(px(m.status_bar_height))
+                .right(px(m.island_margin + dx))
+                .bottom(px(m.status_bar_height + dy))
+                .child(measure)
                 .max_h(px(size * 2. * 40.))
                 .overflow_hidden()
                 .p(px(pad))
@@ -986,6 +1034,82 @@ impl VimBar {
     }
 }
 
+/// Where the key hints' box lies: its own place as last laid out (`home`,
+/// unmoved, in the window) and the toasts' (`toasts`), from which
+/// [`hints_shift`] says how far it moves this frame.
+#[derive(Clone, Default)]
+pub struct HintsPlace {
+    pub home: Rc<Cell<Option<Rect>>>,
+    pub toasts: Option<Rect>,
+}
+
+impl HintsPlace {
+    /// How far left and up of its home the box is drawn. The Fleet skin
+    /// keeps the toasts' own gap (`toast_gap`) and stays under the toolbar;
+    /// the tui skin moves by whole cells, a cell clear, under the top row.
+    fn shift(&self, m: &Metrics, tui: Option<crate::skin::Cell>) -> (f32, f32) {
+        let Some(home) = self.home.get() else {
+            return (0., 0.);
+        };
+        match tui {
+            Some(cell) => hints_shift(
+                home,
+                self.toasts,
+                (cell.w, cell.h),
+                (0., cell.h),
+                Some((cell.w, cell.h)),
+            ),
+            None => hints_shift(
+                home,
+                self.toasts,
+                (m.toast_gap, m.toast_gap),
+                (m.island_margin, m.toolbar_height),
+                None,
+            ),
+        }
+    }
+}
+
+/// How far the key hints' box moves left and up from `home` (where it lies
+/// by itself, over the status bar's right end) to be clear of the
+/// notification toasts at `toasts`: nothing while they do not meet; else to
+/// the toasts' left with `gap.0` between, when the box then still starts at
+/// or after `least.0`; else above them with `gap.1` between, when its top
+/// then stays at or under `least.1`; else nothing (the window is too small
+/// for both, and the toast, which leaves by itself, lies over the box as
+/// before). `step` rounds a move up to whole cells (the tui skin's grid).
+pub(super) fn hints_shift(
+    home: Rect,
+    toasts: Option<Rect>,
+    gap: (f32, f32),
+    least: (f32, f32),
+    step: Option<(f32, f32)>,
+) -> (f32, f32) {
+    let Some(toasts) = toasts else {
+        return (0., 0.);
+    };
+    let meet = home.x < toasts.right()
+        && toasts.x < home.right()
+        && home.y < toasts.bottom()
+        && toasts.y < home.bottom();
+    if !meet {
+        return (0., 0.);
+    }
+    let whole = |v: f32, step: Option<f32>| match step {
+        Some(step) if step > 0. => (v / step - 0.01).ceil().max(0.) * step,
+        _ => v,
+    };
+    let dx = whole(home.right() - (toasts.x - gap.0), step.map(|s| s.0));
+    if home.x - dx >= least.0 {
+        return (dx, 0.);
+    }
+    let dy = whole(home.bottom() - (toasts.y - gap.1), step.map(|s| s.1));
+    if home.y - dy >= least.1 {
+        return (0., dy);
+    }
+    (0., 0.)
+}
+
 /// The key hints' rows as drawn: each key padded to the widest (the font
 /// is the editor's, of one width), two spaces, then what it does.
 fn hint_lines(info: &weep_helix::Info) -> Vec<(String, String)> {
@@ -1004,6 +1128,49 @@ fn hint_lines(info: &weep_helix::Info) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_key_hints_keep_clear_of_the_toasts() {
+        let gap = (8., 8.);
+        let least = (6., 40.);
+        // The box over the status bar's right end, 300 by 400.
+        let home = Rect::new(974., 376., 300., 400.);
+        // No toast, or one that does not reach the box (the Fleet skin's,
+        // under the toolbar): the box stays.
+        assert_eq!(hints_shift(home, None, gap, least, None), (0., 0.));
+        let high = Rect::new(954., 44., 320., 120.);
+        assert_eq!(hints_shift(home, Some(high), gap, least, None), (0., 0.));
+        // A toast over the box's corner: the box ends a gap before the
+        // toast's left edge.
+        let corner = Rect::new(954., 600., 320., 176.);
+        assert_eq!(
+            hints_shift(home, Some(corner), gap, least, None),
+            (328., 0.)
+        );
+        // No room at the left (a narrow window): above the toast instead.
+        let narrow = Rect::new(100., 376., 300., 400.);
+        let toast = Rect::new(80., 600., 320., 176.);
+        assert_eq!(
+            hints_shift(narrow, Some(toast), gap, least, None),
+            (0., 184.)
+        );
+        // Room for neither: as it was.
+        let tall = Rect::new(100., 60., 300., 716.);
+        assert_eq!(hints_shift(tall, Some(toast), gap, least, None), (0., 0.));
+        // The tui skin: whole cells, a cell clear.
+        let cell = (10., 20.);
+        let home = Rect::new(690., 380., 300., 400.);
+        let toast = Rect::new(725., 600., 265., 180.);
+        assert_eq!(
+            hints_shift(home, Some(toast), cell, (0., 20.), Some(cell)),
+            (280., 0.)
+        );
+        let exact = Rect::new(720., 600., 270., 180.);
+        assert_eq!(
+            hints_shift(home, Some(exact), cell, (0., 20.), Some(cell)),
+            (280., 0.)
+        );
+    }
 
     #[test]
     fn ctrl_w_from_a_panel() {
