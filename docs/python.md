@@ -667,7 +667,8 @@ Decisions:
    text being typed coming back at the end of the walk; the same entry twice in a row is kept
    once; 1000 entries a console. Since 2026-12-24 it is kept between runs of WEEP, a file per
    language and workspace root (below, "2026-12-24"), unless `weep.console.keepHistory` is
-   `false`.
+   `false`. **What is typed while an entry runs is in no history**, neither Up's nor the
+   file's (below, the same place).
 5. **Ctrl+C** with nothing selected in the field sends SIGINT to the process group: the running
    entry ends in `KeyboardInterrupt`, and what it started (`subprocess`) is interrupted too.
    Between entries the driver ignores it, and Ctrl+C drops the lines being typed. **Restart**
@@ -763,8 +764,13 @@ history and the caret's move with them.
   before. After a call or an index (`f(a).`, `d[0].`) nothing is asked: the value would have
   to be computed, which the interpreter's own Tab does not do either. The request is a new
   frame to the driver (`t <length>\n<text>`), answered by the frame `c` (the word, then a name
-  a line): plain `rlcompleter.Completer` on the live `__main__`, its `(`, `()`, space and `:`
-  tails taken off, private names left out until a `_` is typed, sorted, 500 at most. It is
+  a line): the keywords, builtins and the live `__main__`'s names, or a value's attributes,
+  private names left out until a `_` is typed, sorted, 500 at most. **No property is
+  evaluated**: a dotted name is followed by a static look-up (`inspect.getattr_static`), which
+  runs no property, no descriptor of the user's and no `__getattr__`; so after a property
+  (`df.columns.`) no name is offered. A `__dir__` of the user's is still called. Ctrl+C ends a
+  completion that hangs there with an empty answer, the namespace kept, and until it is
+  answered the console counts as busy (not on Windows, where Restart remains). It is
   answered while `input()` waits too. One name goes into the field at once. Several are a list
   above the field, the text first taken as far as they all agree: typing narrows it, Up and
   Down choose, Enter or Tab takes the chosen name, Escape closes it. Eight rows show
@@ -773,12 +779,21 @@ history and the caret's move with them.
   skin. A console with no driver completes nothing (`Session::completes`: F# Interactive),
   and Tab indents there.
 - **The history kept between runs**: a text file,
-  `<WEEP's config folder>/console-history/<language's id>/<the root's path, flattened>.txt`
+  `<WEEP's config folder>/console-history/<language's id>/<the root's last folder>-<hash>.txt`, the hash the first 16
+  hexadecimal digits of the SHA-256 of the root's whole path and the folder's name flattened and
+  cut to 64 bytes, so two roots never share a file and no path is too long for a name
   (`weep_repl::history::file`; the config folder, where the databases' `db-history/` lies: a
   cache may be emptied, a history is the user's). An entry a line (`\n` and `\\` escaped),
   appended as it is run, the last 1000 read when a console's tab is made; a file past 2000 lines
   is written again with its last 1000. An entry over 16 KiB is not kept (a file's worth of code
-  sent from the editor), an answer to `input()` never (it may be a password). The file is made
+  sent from the editor), an answer to `input()` never (it may be a password). **The rule for what
+  is typed: a text any of which was typed, or which was entered, while an entry runs or asks is
+  never kept**, neither in the file nor for Up, whatever becomes of it (`history::Typed`). A
+  password meant for a child process (`subprocess`, `getpass` on a terminal, F#'s
+  `Console.ReadLine`) cannot be told from code typed ahead, and what the child does not read
+  runs as a failing entry later. Code typed ahead is therefore not recalled either; code sent
+  from the editor is, since it is a file's text. "rerun" of a block that was not kept does not
+  keep it. The file is made
   with mode 0600 on Unix. WEEP's own setting `weep.console.keepHistory` (default `true`) turns
   it off: `false` in the user's own settings or in the workspace's reads and writes no file.
   The key has no Settings row (it works from `settings.json`): a choice for the owner.
@@ -805,7 +820,9 @@ marker" (`sys_platform == "win32"`), "not for Python 3.13: its marker" (`python_
 (`weep_pyproject::project::matrix_names`): the `python` (or `py`) variable first with `py` in
 front, the other values through `matrix-name-format` (default `{value}`), joined with `-`,
 `<env>.` in front unless the environment is `default`, the last variable fastest, each
-`[[matrix]]` table in turn. Each carries the table's dependencies and scripts. A script's run
+`[[matrix]]` table in turn. A project shows 100 environments of its matrices at most
+(`MATRIX_LIMIT`; the product is counted, not built), and the tool's note says how many
+combinations are not shown. Each carries the table's dependencies and scripts. A script's run
 icon in the text still runs `hatch run <env>:<script>`, which Hatch runs in every one.
 Matrix `overrides` are not read (an environment's dependencies are the table's).
 
@@ -1039,6 +1056,9 @@ the run's settings while WEEP ran:
 | `exit(3)`: "Process finished with exit code 3", the hint "Enter starts a new process"; Enter: a new interpreter, a new namespace | Seen | Not seen |
 | Restart: "Restarted", a new version line | Seen | The link in the rule seen, not clicked |
 | A second console: two "Python REPL" tabs, each its own process | Seen | Seen |
+| 2026-12-24 (`pack-fixes`): `hunter2secret` typed while a `subprocess` slept: it ran as an entry (`NameError`), Up gave the entry before it, the history file does not hold it | Seen | Not seen |
+| 2026-12-24: Tab on an object whose `__dir__` sleeps 600 s, then Ctrl+C: the console goes on and `kept` still has its value | Seen | Not seen |
+| 2026-12-24: a Hatch matrix of 10,000,000 combinations: 100 rows and "9999900 more combinations of Hatch's matrix not shown" | Seen | Not seen |
 | `PYTHONPATH` from `python.extraPaths`, a chosen `.venv`, a large selection, the queue of entries sent while one runs, Windows' interrupt | Tested (library), not seen | Not seen |
 
 Found on screen and fixed the same day: Up and Down did nothing (the field takes the arrows

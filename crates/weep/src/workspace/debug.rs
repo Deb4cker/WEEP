@@ -756,6 +756,21 @@ impl Workspace {
         let d = debugger.read(cx);
         d.active()
             .filter(|s| !s.read(cx).state.is_over())
+            .or_else(|| {
+                d.live(cx)
+                    .into_iter()
+                    .rfind(|s| !s.read(cx).state.is_over())
+            })
+    }
+
+    /// The session Stop and Restart act on: the active one while it has
+    /// something to stop, its debuggee ended or not
+    /// ([`DebugSession::running`]), else the last one that has.
+    fn running_session(&self, cx: &App) -> Option<Entity<DebugSession>> {
+        let debugger = Debugger::global(cx);
+        let d = debugger.read(cx);
+        d.active()
+            .filter(|s| s.read(cx).running())
             .or_else(|| d.live(cx).last().cloned())
     }
 
@@ -862,7 +877,9 @@ impl Workspace {
     }
 
     pub(super) fn debug_stop(&mut self, _: &DebugStop, _: &mut Window, cx: &mut Context<Self>) {
-        self.with_session(cx, |s, cx| s.stop(cx));
+        if let Some(session) = self.running_session(cx) {
+            session.update(cx, |s, cx| s.stop(cx));
+        }
     }
 
     /// `debug/drop-frame`: the active session's selected frame dropped, the
@@ -891,7 +908,7 @@ impl Workspace {
     }
 
     /// `DebugRestart` (the Processes row's and the floating panel's Restart,
-    /// batch 13): the live session the steps act on, else the active one
+    /// batch 13): the session Stop acts on, else the active one
     /// even when it has ended.
     pub(super) fn debug_restart(
         &mut self,
@@ -900,7 +917,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let session = self
-            .command_session(cx)
+            .running_session(cx)
             .or_else(|| Debugger::global(cx).read(cx).active());
         if let Some(session) = session {
             self.restart_debug_session(session, cx);

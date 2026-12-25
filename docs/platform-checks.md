@@ -618,9 +618,8 @@ the rest by the library tests only.
 
 14. The console's history and completion (2026-12-24, `docs/python.md`). Run two entries, quit
     WEEP, start it, open a console: Up brings them back. The file is
-    `%APPDATA%\weep\console-history\python\<root>.txt` on Windows (the root `C:\Users\me\proj`
-    flattened to `C__Users_me_proj.txt`: check the name is valid and that two roots differing
-    only in `\` and `_` are not a worry in practice), `~/Library/Application Support/weep/...`
+    `%APPDATA%\weep\console-history\python\<folder>-<hash>.txt` on Windows (the root `C:\Users\me\proj`
+    gives `proj-` and 16 hexadecimal digits: check the name is valid), `~/Library/Application Support/weep/...`
     or wherever WEEP's config folder is on macOS. On Unix its mode is 0600; on Windows it has
     the folder's ACL (nothing set: note whether `%APPDATA%` is the user's alone, as it is by
     default). `"weep.console.keepHistory": false` in settings.json: no file grows. Then Tab

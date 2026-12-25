@@ -129,42 +129,33 @@ pub fn start(config: &RunConfig, cx: &PlanContext) -> Result<DebugPlan, String> 
             Arc::new(move |answers| launch_step(&wanted, &launch, answers))
         }
         "gradle" | "maven" => {
-            let (line, port) = debug_build_line(config, cx, &x, &weep_dap::jvm::free_port)?;
+            let build: BuildLine = {
+                let (config, root) = (config.clone(), cx.root.to_path_buf());
+                let env_file = cx.env_file.map(Path::to_path_buf);
+                Arc::new(move || {
+                    let cx = PlanContext {
+                        root: &root,
+                        env_file: env_file.as_deref(),
+                        config_dir: None,
+                        skip_dependencies: false,
+                        python_paths: &[],
+                        cache_dir: None,
+                    };
+                    let x = |text: &str| {
+                        weep_run::config::expand_variables(text, &root, home.as_deref())
+                    };
+                    debug_build_line(&config, &cx, &x, &weep_dap::jvm::free_port)
+                })
+            };
+            // A row that cannot be debugged says so before anything starts.
+            build()?;
             let name = config.name.clone();
             Arc::new(move |answers| match answers {
                 [] => Ok(ask_port()),
                 [port_answer, ..] => {
                     let address = debug_address(port_answer)?;
-                    let (name, cwd) = (name.clone(), line.cwd.clone());
-                    let attach = move |port: u16| {
-                        weep_dap::jvm::attach(
-                            &name,
-                            "localhost",
-                            port,
-                            None,
-                            ATTACH_TIMEOUT_MS,
-                            &cwd,
-                            address.clone(),
-                        )
-                    };
-                    // Gradle passes the JVM's "Listening" line on; Maven's
-                    // Surefire does not, so its port (the row's own, else
-                    // the one WEEP chose) is watched.
-                    let then = match port {
-                        Some(port) => Then::Port(PortWait {
-                            after: Arc::new(|l| weep_dap::jvm::surefire_banner(l).then_some(())),
-                            taken: Arc::new(move || weep_dap::jvm::port_taken(port)),
-                            start: Arc::new(move || attach(port)),
-                        }),
-                        None => Then::Line(Arc::new(move |l| {
-                            weep_dap::jvm::listening_port(l).map(&attach)
-                        })),
-                    };
-                    Ok(ServerStep::Done(DebugPlan::Prelude(Prelude {
-                        command: line.clone(),
-                        then,
-                        words: None,
-                    })))
+                    let prelude = build_prelude(name.clone(), build.clone(), address)?;
+                    Ok(ServerStep::Done(DebugPlan::Prelude(prelude)))
                 }
             })
         }
@@ -176,6 +167,55 @@ pub fn start(config: &RunConfig, cx: &PlanContext) -> Result<DebugPlan, String> 
         }
     };
     Ok(DebugPlan::Server(ServerPlan { server, next }))
+}
+
+/// Makes a `gradle` or `maven` row's line and the port its JVM waits on
+/// ([`debug_build_line`]).
+type BuildLine = Arc<dyn Fn() -> Result<(weep_run::Command, Option<u16>), String> + Send + Sync>;
+
+/// The build tool's run and the attach to the JVM it starts. Its line is
+/// made for this start: a restart makes it again, with another free port
+/// (the last run's may be held still, or be another program's by then).
+fn build_prelude(
+    name: String,
+    build: BuildLine,
+    address: (String, u16),
+) -> Result<Prelude, String> {
+    let (command, port) = build()?;
+    let attach = {
+        let (name, cwd, address) = (name.clone(), command.cwd.clone(), address.clone());
+        move |port: u16| {
+            weep_dap::jvm::attach(
+                &name,
+                "localhost",
+                port,
+                None,
+                ATTACH_TIMEOUT_MS,
+                &cwd,
+                address.clone(),
+            )
+        }
+    };
+    // Gradle passes the JVM's "Listening" line on; Maven's Surefire does
+    // not, so its port (the row's own, else the one WEEP chose) is watched.
+    let then = match port {
+        Some(port) => Then::Port(PortWait {
+            after: Arc::new(|l| weep_dap::jvm::surefire_banner(l).then_some(())),
+            taken: Arc::new(move || weep_dap::jvm::port_taken(port)),
+            start: Arc::new(move || attach(port)),
+        }),
+        None => Then::Line(Arc::new(move |l| {
+            weep_dap::jvm::listening_port(l).map(&attach)
+        })),
+    };
+    Ok(Prelude {
+        command,
+        then,
+        words: None,
+        again: Some(Arc::new(move || {
+            build_prelude(name.clone(), build.clone(), address.clone())
+        })),
+    })
 }
 
 fn user_home() -> Option<PathBuf> {
@@ -739,6 +779,23 @@ mod tests {
         };
         assert_eq!(c.arguments["request"], "attach");
         assert_eq!(c.arguments["port"], port);
+        // Started again, the first port still held: another one, in the line
+        // and in the attach.
+        let _held = held;
+        let again = (prelude.again.as_ref().unwrap())().unwrap();
+        let options = again.command.args.last().unwrap();
+        let options = options.strip_prefix("-Dmaven.surefire.debug=").unwrap();
+        let next = weep_dap::jvm::forked_debug_port(Some(options)).unwrap();
+        assert_ne!(next, port);
+        let Then::Port(wait) = &again.then else {
+            panic!()
+        };
+        let weep_dap::Start::Configured(c) = (wait.start)() else {
+            panic!()
+        };
+        assert_eq!(c.arguments["port"], next);
+        assert_eq!(c.address, Some(("127.0.0.1".into(), 7)));
+        assert!(again.again.is_some(), "and the time after that");
         let compile = row(json!({"name": "C", "type": "maven", "tasks": ["compile"]}));
         assert!(start_err(&compile).contains("maven-run"));
     }

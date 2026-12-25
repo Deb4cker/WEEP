@@ -1921,13 +1921,17 @@ closed well. The owner's 49 points were not reopened.
   `address=` is the port waited on; one that names no port is refused in words. A row with
   none gets WEEP's own `-Dmaven.surefire.debug=-agentlib:jdwp=…,address=localhost:<port>`
   with a free port asked of the system, so two sessions run side by side and a busy 5005
-  no longer matters. Failsafe's switch is used when the row's goals run integration tests
+  no longer matters. The port is asked for at every start (`Prelude::renewed`), Rerun's too:
+  the first one may be another program's by then. Failsafe's switch is used when the row's goals run integration tests
   alone (`failsafe:integration-test`, or a phase from `integration-test` on with `-Dit.test=`
   and no `-Dtest=`). A Gradle row is as before (`--debug-jvm`, its "Listening" line).
 - **Stop ends what the session started** (`debugger.rs`, `StopEnds` and `stop_ends`, no
   language named): a session that started a process that runs on beside it (a `Prelude`
   whose line or port gave the attach: a Gradle or Maven build, .NET's test host) ends that
-  process, with all it started, on Stop. A session with no such process is as before: an
+  process, with all it started, on Stop. Stop and Restart stay offered, in the run tab and in
+  the Debug tool, while that process runs on after its debuggee has ended (a reactor's later
+  modules): the Debug tool then says "Process finished; its run goes on"
+  (`DebugSession::running`). A session with no such process is as before: an
   attach from `weep.jvm-attach`, `weep.go-attach` or the attach popup only detaches.
 - **The build tool's tab is named for the projects found** (`pack::titled_build_tools`,
   a plain function; `workspace/cargo.rs` asks it for the tab's, the chooser's and the
@@ -1968,6 +1972,10 @@ script sets that itself since (`docs/platform-checks.md`).
   on `localhost:46581`, nothing on 5005. Stop ended `mvn` and the fork; the tab shows the
   failed mark. Gradle the same: Stop ended the client and the test worker, the daemon
   stayed idle as Gradle's daemons do.
+- A reactor of two modules (`pack-fixes`, 2026-12-24, Maven 3.9.12 offline): the first
+  module's fork ended and the second's waited for a debugger. Rerun in the run tab (fleet)
+  went from port 42297 to 38377 and attached; Stop there, and the Debug tool's Stop in tui,
+  ended `mvn` and the waiting fork.
 - `java Bad.java` from the run icon, tui: "Bad.java:3" underlined in the tab.
 - The Kotlin card in the Notifications popup, whole, with Gradle's address in it.
 - A cache path with a space (`xp space/…/gradle-daemons`): JDT LS and the daemon it
@@ -1999,7 +2007,7 @@ where the join and the leftovers' pass did not change them.
 - **The wrapper rule's cost** ("For the owner", 39): `PATH`'s own version is not said (WEEP
   does not run `gradle --version` to learn it).
 - **Maven test debugging attaches to the first fork**: in a reactor of several modules a
-  later module's fork waits on the same port with no one to attach (Stop ends the build).
+  later module's fork waits on the same port with no one to attach (Stop ends the build, also once the first fork is gone).
   Failsafe's switch was not run live.
 - **A debugged test does not fill the Tests tool** (its run is the session's run tab). Not
   small: the tool owns the process it reads, so it would need a run fed from outside, the

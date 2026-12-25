@@ -8166,6 +8166,7 @@ name = "weep-repl"
 version = "0.8.0"
 dependencies = [
  "libc",
+ "sha2 0.11.3",
  "tempfile",
  "weep-toolchain",
 ]

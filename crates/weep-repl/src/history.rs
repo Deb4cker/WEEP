@@ -9,8 +9,10 @@
 //! ([`file`], [`load`], [`append`]; 2026-12-24), bounded, for the user
 //! alone; the caller keeps none where WEEP's own setting
 //! `weep.console.keepHistory` is off. What a program was answered
-//! (`input()`) is never an entry.
+//! (`input()`) is never an entry, and an entry any part of which was typed
+//! while another ran is never remembered ([`Typed`]).
 
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,6 +98,42 @@ impl History {
     }
 }
 
+// ---- what is not remembered -----------------------------------------------------
+
+/// Whether what is being typed may be remembered. While an entry runs, a
+/// line typed may be meant for a program it started that asks at a prompt
+/// of its own (`getpass` in a child process, F#'s `Console.ReadLine`): the
+/// console cannot tell a password from code, queues it, and later runs it
+/// as an entry that fails. So the rule is by when, not by what: an entry
+/// any part of which was typed or entered while another ran is in no
+/// history, neither then nor when it runs, neither in memory (Up and Enter
+/// would write it) nor on the disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Typed {
+    while_running: bool,
+}
+
+impl Typed {
+    /// The field's text changed by the user. `running`: an entry runs or
+    /// asks; `empty`: nothing is left of what was typed (the field, the
+    /// lines above it, the draft a walk keeps).
+    pub fn changed(&mut self, running: bool, empty: bool) {
+        self.while_running = !empty && (running || self.while_running);
+    }
+
+    /// Enter: `true` when the line entered, and all typed before it for the
+    /// same entry, came while nothing ran.
+    pub fn entered(&mut self, running: bool) -> bool {
+        self.while_running |= running;
+        !self.while_running
+    }
+
+    /// What was typed is gone (the entry was sent, or dropped).
+    pub fn reset(&mut self) {
+        self.while_running = false;
+    }
+}
+
 // ---- kept between runs ---------------------------------------------------------
 
 /// The longest entry kept in the file, in bytes (estimate): a file's worth
@@ -106,7 +144,11 @@ pub const ENTRY_MAX: usize = 16 * 1024;
 /// (its state: the query history `db-history/` and the snapshots lie there
 /// too; a cache may be emptied, a history is the user's), a folder per
 /// language's row, a file per workspace root:
-/// `<config>/console-history/<language>/<root, flattened>.txt`.
+/// `<config>/console-history/<language>/<folder>-<hash>.txt`. The root's
+/// last folder is for whoever looks there, cut to [`NAME_MAX`] bytes; the
+/// hash of the whole path (SHA-256's first 16 hex digits) tells two roots
+/// apart, so `/w/a_b` and `/w/a b` keep theirs and no path is too long for
+/// a file's name.
 pub fn file(config_dir: &Path, language: &str, root: &Path) -> PathBuf {
     let flat = |text: &str| -> String {
         text.chars()
@@ -116,11 +158,28 @@ pub fn file(config_dir: &Path, language: &str, root: &Path) -> PathBuf {
             })
             .collect()
     };
+    let mut name = flat(
+        &root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    );
+    while name.len() > NAME_MAX {
+        name.pop();
+    }
+    let hash: String = Sha256::digest(root.as_os_str().as_encoded_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect();
     config_dir
         .join("console-history")
         .join(flat(language))
-        .join(format!("{}.txt", flat(&root.display().to_string())))
+        .join(format!("{name}-{hash}.txt"))
 }
+
+/// The longest readable part of a history file's name, in bytes (estimate).
+const NAME_MAX: usize = 64;
 
 /// An entry as its line of the file: `\\` for a backslash, `\n` for a
 /// line break, so an entry of several lines is one line.
@@ -262,10 +321,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = file(dir.path(), "python", Path::new("/home/me/my proj"));
         assert_eq!(
-            path,
-            dir.path()
-                .join("console-history/python/_home_me_my_proj.txt")
+            path.parent().unwrap(),
+            dir.path().join("console-history/python")
         );
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("my_proj-") && name.ends_with(".txt"));
         assert_eq!(load(&path), History::default());
         let block = "for i in range(3):\n    print('a\\n', i)";
         let mut last: Option<String> = None;
@@ -290,6 +350,67 @@ mod tests {
         // A second console's entries land beside the first's.
         append(&path, "from_another = 2", None).unwrap();
         assert_eq!(load(&path).entries().len(), 4);
+    }
+
+    /// Every root its own file, whatever its characters, and a name any
+    /// file system takes.
+    #[test]
+    fn each_root_has_a_file_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |root: &str| file(dir.path(), "python", Path::new(root));
+        assert_eq!(of("/w/a_b"), of("/w/a_b"));
+        for (one, other) in [
+            ("/w/a_b", "/w/a b"),
+            ("/w/a/b", "/w/a_b"),
+            ("/w/x/app", "/w/y/app"),
+            ("/", "/_"),
+        ] {
+            assert_ne!(of(one), of(other), "{one} {other}");
+        }
+        for long in [
+            format!("/w/{}", "deep/".repeat(200)),
+            format!("/w/{}", "é".repeat(120)),
+        ] {
+            let path = of(&long);
+            assert!(path.file_name().unwrap().len() < 100, "{path:?}");
+            append(&path, "x = 1", None).unwrap();
+            assert_eq!(load(&path).entries(), ["x = 1"]);
+        }
+    }
+
+    /// What is typed while an entry runs is in no history: not when it is
+    /// entered then, not when Enter comes after the end, not as a part of
+    /// a longer entry; the next one is again.
+    #[test]
+    fn what_is_typed_while_an_entry_runs_is_not_remembered() {
+        let mut typed = Typed::default();
+        // Typed and entered at rest.
+        typed.changed(false, false);
+        assert!(typed.entered(false));
+        typed.reset();
+        // A password for a child's own prompt, entered while it runs.
+        typed.changed(true, false);
+        assert!(!typed.entered(true));
+        typed.reset();
+        // Typed while it runs, entered (or edited) once it ended.
+        typed.changed(true, false);
+        typed.changed(false, false);
+        assert!(!typed.entered(false));
+        typed.reset();
+        // Typed at rest, entered while one runs.
+        typed.changed(false, false);
+        assert!(!typed.entered(true));
+        typed.reset();
+        // Its first line entered while one ran: `hunter2(` needs more.
+        assert!(!typed.entered(true));
+        typed.changed(false, false);
+        assert!(!typed.entered(false));
+        typed.reset();
+        // Taken back before the end: what is typed after counts anew.
+        typed.changed(true, false);
+        typed.changed(true, true);
+        typed.changed(false, false);
+        assert!(typed.entered(false));
     }
 
     #[test]

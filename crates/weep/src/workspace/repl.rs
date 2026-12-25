@@ -301,7 +301,7 @@ impl Workspace {
             let text = e.document.read(cx).buffer.text();
             let lines = (language.statement_at)(&text, row)?;
             let start = lines.start;
-            let next = weep_repl::next_statement(&text, lines.end, language.statement_at);
+            let next = weep_repl::next_statement(&text, lines.end, language.statement_starts);
             let all: Vec<&str> = text.split('\n').collect();
             Some((
                 weep_repl::dedent(&all[lines].join("\n")),
@@ -488,12 +488,12 @@ mod tests {
     fn a_consoles_history_file_follows_the_setting() {
         let config = Path::new("/c/weep");
         let root = Path::new("/home/me/proj");
+        let file = history_file(true, Some(config), "python", root).unwrap();
         assert_eq!(
-            history_file(true, Some(config), "python", root),
-            Some(PathBuf::from(
-                "/c/weep/console-history/python/_home_me_proj.txt"
-            ))
+            file.parent(),
+            Some(Path::new("/c/weep/console-history/python"))
         );
+        assert_eq!(file, weep_repl::history::file(config, "python", root));
         assert_eq!(history_file(false, Some(config), "python", root), None);
         assert_eq!(history_file(true, None, "python", root), None);
         // On by default; `false` in the settings turns it off.

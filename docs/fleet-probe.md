@@ -7976,7 +7976,7 @@ not run.
 | The lines being typed | above the field on the bottom band, which grows by a line height for each | `repl_tool.rs` |
 | Tab in the field | four spaces at the end of the line | `repl_tool.rs` |
 | Enter's new line's indent | the last line's, four spaces more after a `:` | `weep-repl/src/python.rs`, `next_indent` |
-| History | 1000 entries a console, not kept between runs | `weep-repl/src/history.rs` |
+| History | 1000 entries a console, kept between runs since 2026-12-24 (below) | `weep-repl/src/history.rs` |
 | Output kept | 20 000 rows a console, the oldest dropped first | `weep-repl/src/transcript.rs` |
 | Send to Python REPL | the menu's row and the Actions title; no chord | `keymap.rs`, `workspace/repl.rs` |
 | Titles of WEEP's own | "Interrupt Python REPL", "Restart Python REPL" | `keymap.rs` |
@@ -7990,7 +7990,9 @@ added.
 | The same, tui skin | rows of cells over the rule, two cells in, on the island's ground with `background.secondary` under each name and the list's focused colour under the chosen one | `repl_tool.rs` |
 | Rows shown | 8, the rest scrolled to by Up and Down | `weep_repl::complete::ROWS` |
 | Names asked for at most | 500 | `weep_console.py` |
-| History kept | 1000 entries read, the file cut back past 2000 lines, an entry of at most 16 KiB | `weep-repl/src/history.rs` (`LIMIT`, `ENTRY_MAX`) |
+| History kept | 1000 entries read, the file cut back past 2000 lines, an entry of at most 16 KiB; the folder's part of the file's name at most 64 bytes | `weep-repl/src/history.rs` (`LIMIT`, `ENTRY_MAX`, `NAME_MAX`) |
+| Environments shown of a project's Hatch matrices | 100; "N more combinations of Hatch's matrix not shown (the first 100 environments of a project are)" | `weep-pyproject/src/project.rs` (`MATRIX_LIMIT`) |
+| A debug session whose debuggee ended while the process that started it runs on | "Process finished; its run goes on" in Threads & Frames; Stop and Restart enabled | `debug_tool.rs`; Fleet not recorded in that state |
 
 ## C# and F#: rung 6, Rider's own (WEEP's own, the `dotnet6b` lane, 2026-12-22)
 

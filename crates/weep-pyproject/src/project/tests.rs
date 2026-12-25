@@ -706,7 +706,8 @@ version = ["1", "2"]
 "#,
     )
     .unwrap();
-    let envs = hatch_envs(table.get("envs").and_then(toml::Value::as_table));
+    let (envs, unmade) = hatch_envs(table.get("envs").and_then(toml::Value::as_table));
+    assert_eq!(unmade, 0);
     let names: Vec<&str> = envs.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(
         names,
@@ -733,6 +734,51 @@ version = ["1", "2"]
         task_run(&one.scripts[0]),
         ["hatch", "run", "test.py3.12-5.0:run"]
     );
+}
+
+/// A few short lists make millions: only the first are made, whatever the
+/// file holds, and the tool says how many were left out. Without the limit
+/// this test does not end.
+#[test]
+fn a_huge_hatch_matrix_is_cut_and_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let ten = "[\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\"]";
+    let mut text = String::from("[envs.plain]\n[envs.big]\n[[envs.big.matrix]]\n");
+    for v in 0..7 {
+        text.push_str(&format!("v{v} = {ten}\n"));
+    }
+    // Its room is gone by then: nothing is made of it.
+    text.push_str("[envs.later]\n[[envs.later.matrix]]\nx = [\"a\", \"b\"]\n");
+    write(dir.path(), "pyproject.toml", "[project]\nname = \"m\"\n");
+    write(dir.path(), "hatch.toml", &text);
+    let project = PyProject::read(dir.path()).unwrap();
+    let names: Vec<&str> = project
+        .package
+        .hatch_envs
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(names.len(), 101);
+    assert!(names.contains(&"plain") && names.contains(&"big.0-0-0-0-0-9-9"));
+    assert_eq!(project.package.unmade_envs, 10_000_000 - 100 + 2);
+    let notes = project.notes(&Value::Null);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("9999902 more combinations of Hatch's matrix not shown")),
+        "{notes:?}"
+    );
+    // A product past any number, and one value a hundred thousand times.
+    let same = format!("[{}]", "\"1\", ".repeat(100_000));
+    let mut text =
+        format!("[envs.same]\n[[envs.same.matrix]]\nx = {same}\n[envs.w]\n[[envs.w.matrix]]\n");
+    for v in 0..70 {
+        text.push_str(&format!("v{v} = {ten}\n"));
+    }
+    let table = parse(&text).unwrap();
+    let (envs, unmade) = hatch_envs(table.get("envs").and_then(toml::Value::as_table));
+    assert_eq!(envs.iter().filter(|e| e.name == "same.1").count(), 1);
+    assert_eq!((envs.len(), unmade), (100, usize::MAX));
 }
 
 /// Hatch's environments with their scripts; the install creates the

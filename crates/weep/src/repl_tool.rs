@@ -34,7 +34,9 @@
 //! history kept between runs**, a file per language and workspace root
 //! under WEEP's config folder (`weep_repl::history::file`), read when the
 //! console is made and appended to at each entry, unless WEEP's own
-//! `weep.console.keepHistory` is off. **The variables** (`env`) are asked
+//! `weep.console.keepHistory` is off. What is typed while an entry runs is
+//! in no history (`weep_repl::history::Typed`: it may be a password for a
+//! prompt of a program the entry started). **The variables** (`env`) are asked
 //! of the workspace again at every start, so a Restart reads the settings
 //! as a new tab does.
 
@@ -62,6 +64,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 use weep_repl::complete::{self, Opened};
+use weep_repl::history::Typed;
 use weep_repl::transcript::{Item, Row};
 use weep_repl::{Completion, Event, History, Session, Spec, Status, Transcript};
 use weep_syntax::{Highlighter, Language};
@@ -84,6 +87,9 @@ pub struct ReplLanguage {
     /// The lines sent from a file when nothing is selected, from the
     /// caret's line.
     pub statement_at: fn(&str, usize) -> Option<std::ops::Range<usize>>,
+    /// The first line of the statement at each line of a file: where the
+    /// caret goes after a send.
+    pub statement_starts: fn(&str) -> Vec<Option<usize>>,
     /// Code sent from line `n` (0-based) of a file, as the process gets it
     /// (F#'s line directive; Python's as it is).
     pub locate: fn(&str, &Path, usize) -> String,
@@ -106,6 +112,7 @@ pub static PYTHON: ReplLanguage = ReplLanguage {
     next_indent: weep_repl::python::next_indent,
     spec: weep_repl::python::spec,
     statement_at: weep_repl::python::statement_at,
+    statement_starts: weep_repl::python::statement_starts,
     locate: as_it_is,
     send_label: "Send to Python REPL",
     send_id: "weep/python/console/send",
@@ -122,6 +129,7 @@ pub static FSHARP: ReplLanguage = ReplLanguage {
     next_indent: weep_repl::fsharp::next_indent,
     spec: weep_repl::fsharp::spec,
     statement_at: weep_repl::fsharp::statement_at,
+    statement_starts: weep_repl::fsharp::statement_starts,
     locate: weep_repl::fsharp::located,
     send_label: "Send to F# Interactive",
     send_id: "weep/fsharp/interactive/send",
@@ -162,10 +170,15 @@ pub struct ReplView {
     history_file: ReplHistoryFile,
     /// The names that complete the word at the field's end, while shown.
     completion: Option<Completion>,
+    /// The process was asked for names and has not answered: Ctrl+C ends
+    /// that, as it ends an entry.
+    completing: bool,
     session: Option<Session>,
     _pump: Option<Task<()>>,
     transcript: Transcript,
     history: History,
+    /// Whether what is being typed may be remembered.
+    typed_when: Typed,
     /// The lines typed so far of an entry that needs more.
     pending: Vec<String>,
     /// The code waits for a line (`input()`).
@@ -294,10 +307,12 @@ impl ReplView {
             env,
             history_file,
             completion: None,
+            completing: false,
             session: None,
             _pump: None,
             transcript: Transcript::default(),
             history,
+            typed_when: Typed::default(),
             pending: Vec::new(),
             asked: false,
             started: None,
@@ -414,6 +429,7 @@ impl ReplView {
                 Event::Completions { word, items } => self.completions(&word, items, cx),
                 Event::Exited(code) => {
                     self.transcript.exited(code);
+                    self.completing = false;
                     self.completion = None;
                     self.session = None;
                     self.asked = false;
@@ -473,6 +489,8 @@ impl ReplView {
                 {
                     self.completion = None;
                 }
+                let empty = text.is_empty() && self.pending.is_empty() && !self.history.walking();
+                self.typed_when.changed(self.busy(), empty);
                 cx.notify();
             }
             InputEvent::Cancel if self.completion.take().is_some() => cx.notify(),
@@ -494,10 +512,13 @@ impl ReplView {
             let input = self.input.read(cx);
             (input.text().to_string(), input.caret_at_end())
         };
-        let idle = !self.asked && !self.transcript.running();
+        let idle = !self.busy();
         if let Some(session) = self.session.as_ref().filter(|s| s.completes()) {
             if at_end && idle && complete::asks(&text) {
-                let _ = session.complete(&text);
+                // One question at a time: the first may still be answered.
+                if !self.completing {
+                    self.completing = session.complete(&text).is_ok();
+                }
                 return;
             }
         }
@@ -513,6 +534,7 @@ impl ReplView {
             let input = self.input.read(cx);
             (input.text().to_string(), input.caret_at_end())
         };
+        self.completing = false;
         self.completion = None;
         if !at_end {
             return;
@@ -529,8 +551,14 @@ impl ReplView {
         }
     }
 
+    /// An entry runs, or asks for a line.
+    fn busy(&self) -> bool {
+        self.asked || self.transcript.running()
+    }
+
     /// Remembers an entry run: in the console's history and, unless the
-    /// setting keeps none, in its file.
+    /// setting keeps none, in its file. Not for what was typed while
+    /// another ran (`typed_when`).
     fn remember(&mut self, entry: &str, cx: &mut Context<Self>) {
         let last = self.history.entries().last().cloned();
         self.history.push(entry);
@@ -551,10 +579,14 @@ impl ReplView {
             }
             self.asked = false;
             self.input.update(cx, |i, cx| i.set_text_at_end("", cx));
+            if self.pending.is_empty() {
+                self.typed_when.reset();
+            }
             self.update_hint(cx);
             cx.notify();
             return;
         }
+        let kept = self.typed_when.entered(self.busy());
         let mut entry = self.pending.join("\n");
         if !self.pending.is_empty() {
             entry.push('\n');
@@ -573,12 +605,18 @@ impl ReplView {
             self.follow_end();
         }
         self.pending.clear();
+        self.typed_when.reset();
         self.input.update(cx, |i, cx| i.set_text_at_end("", cx));
         if entry.trim().is_empty() {
             cx.notify();
             return;
         }
-        self.remember(&entry, cx);
+        if kept {
+            self.remember(&entry, cx);
+        } else {
+            // A walk under way ends as at any entry.
+            self.history.reset();
+        }
         self.run(entry.clone(), entry, cx);
     }
 
@@ -637,19 +675,27 @@ impl ReplView {
         cx.notify();
     }
 
-    /// Ctrl+C: the running entry interrupted; else the lines being typed
-    /// dropped.
+    fn interrupt_process(&mut self) {
+        if let Some(session) = &self.session {
+            if let Err(e) = session.interrupt() {
+                self.transcript.note(&format!("Could not interrupt: {e}"));
+            }
+        }
+    }
+
+    /// Ctrl+C: the running entry interrupted, or the completion asked for;
+    /// else the lines being typed dropped.
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         self.completion = None;
         if self.transcript.running() {
             self.queue.clear();
-            if let Some(session) = &self.session {
-                if let Err(e) = session.interrupt() {
-                    self.transcript.note(&format!("Could not interrupt: {e}"));
-                }
-            }
+            self.interrupt_process();
+        } else if self.completing {
+            // Its answer (no names) says it ended; what is typed stays.
+            self.interrupt_process();
         } else {
             self.pending.clear();
+            self.typed_when.reset();
             self.history.reset();
             self.input.update(cx, |i, cx| i.set_text_at_end("", cx));
         }
@@ -664,6 +710,7 @@ impl ReplView {
         }
         self.queue.clear();
         self.completion = None;
+        self.completing = false;
         self.asked = false;
         self.started = None;
         if self.transcript.running() {
@@ -764,11 +811,16 @@ impl ReplView {
         }
     }
 
-    /// A block's "rerun": its input again, as a new block.
+    /// A block's "rerun": its input again, as a new block; the latest of
+    /// the history again only where it was remembered when it was typed.
     fn rerun(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(Item::Block(b)) = self.transcript.items.get(index) {
             let input = b.input.clone();
-            self.send(input, None, cx);
+            if self.history.entries().contains(&input) {
+                self.remember(&input, cx);
+            }
+            self.stick = true;
+            self.run(input.clone(), input, cx);
         }
     }
 

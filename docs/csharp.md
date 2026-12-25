@@ -2425,7 +2425,10 @@ FsAutoComplete 0.83.0, F# Interactive 15.2.404.0, xunit 2.9.3 under Microsoft.NE
   right in 4 s, but WEEP does not tell servers of files other programs change. So a server that
   said a project is not restored is started again when a restore run from WEEP ends with exit 0
   (`weep_run::dotnet::restores` reads the run's line; `servers_after_restore`,
-  `workspace/smart/projects.rs`). A server that said nothing keeps running. A restore typed in
+  `workspace/smart/projects.rs`), and only when the project it named is the one restored:
+  the command names that project, or its `project.assets.json` (in its `obj`, or in the SDK's
+  `artifacts/obj`) is there now, new or written since it was said (`restored_since`). A restore of
+  another project restarts nothing. A server that said nothing keeps running. A restore typed in
   a terminal is not noticed.
 - **F#'s not-restored notice.** FsAutoComplete says nothing of an unrestored project; its
   `fsharp/notifyWorkspace` names the project and its package references, and
@@ -2464,7 +2467,9 @@ beside each of the rest.
   the five-project folder again on a loaded machine.
 - **F# Interactive in the tui skin**: a send moves the caret to the next declaration; Tab puts
   spaces and asks nothing; Up recalls, in a second console too, from
-  `console-history/fsharp/<workspace>.txt`.
+  `console-history/fsharp/<workspace>-<hash>.txt`. What is typed while an entry runs (an
+  answer to `Console.ReadLine`, which WEEP cannot tell from code) is in no history, as in
+  Python's console (`docs/python.md`, "The history kept between runs").
 - The MSBuild link in both skins (Ctrl+click tried in the tui one); a completion of a
   `PackageVersion` in both; "no tests"; an F# program run from a WEEP whose `TMPDIR` was
   deleted.
