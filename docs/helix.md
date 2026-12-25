@@ -241,9 +241,9 @@ scene with `"weep.skin": "tui"`:
 - **Key hints**: after `g`, `m`, Space and Ctrl+W a box at the status bar's right end with
   the menu's name, a row per key in the link colour and Helix's description; the pending key
   (`g`, `m`, `space`, `C-w`) before the position in the bar. In the tui skin the same box on
-  the grid. A notification that shows in the tui skin's bottom right corner at that moment
-  lies over the box's lower rows (seen with rust-analyzer's "Failed to discover workspace"):
-  left as it is.
+  the grid. A notification in the tui skin's bottom right corner lay over the box's lower
+  rows (seen with rust-analyzer's "Failed to discover workspace"); since the same day the box
+  moves clear of it (`hints_shift`, `workspace/vim.rs`), seen in both skins.
 - **The command line**: `:wq` and `search:right` in the status bar's place with a caret;
   `:nope` answers "no such command: 'nope'" in the error colour; `Q` shows "Recording to
   register [@]" and the recording tag beside the pill.

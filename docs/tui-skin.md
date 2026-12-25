@@ -350,7 +350,8 @@ as UI), tmux and vim (status line, command line), Neovide (a grid editor on a GP
 
 ### Tooltips
 - One line: a row of cells on `tooltip_bg`, one cell of margin each side, no frame. Several
-  lines: a box. They sit on whole cells next to their target.
+  lines: a box. They sit on whole cells next to their target. A run tab's command line cut at
+  its width has the whole line there, wrapped.
 
 ### Inputs
 - A single-line input is a row of cells on `input_bg`: the text, a bar caret on a cell edge
@@ -404,7 +405,8 @@ Vim mode's forms, drawn by the same code (`workspace/vim.rs`), with Helix's word
 - **The key hints** (`weep.helix.keyHints`): a box of cells over the status bar's right end
   while a key is pending, on `popup_bg` with a `popup_border` frame: the menu's name in bold,
   then a row per key that may follow, the key in `link`, two cells, what it does in
-  `popup_text`. Gone with the next key.
+  `popup_text`. Gone with the next key. A toast in the same corner moves the box left by whole
+  cells, a cell clear of the toast (above it where the window is too narrow).
 - **Carets and selections**: every selection is drawn as a selection, its head's cell as the
   mode's caret: a block in normal mode (a filled cell, the char inverted, never blinking), an
   underline in select mode, the bar in insert mode.
