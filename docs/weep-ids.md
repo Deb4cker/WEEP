@@ -599,10 +599,10 @@ text-attribute key: `docs/http.md`, "Sources"), so every name is WEEP's own. The
 | `weep/http/select-environment` | action, no chord; workspace | Fleet's selector with the active request file's environments, "No Environment" first; also a click on the status bar's environment item. Offered where a request file is |
 | `httpEnvironment` | key in `layout.json` | The workspace's chosen environment, its name alone |
 | `weep.http.followRedirects` | setting, `true` | Whether a request follows a 3xx answer (a request's `@no-redirect` turns it off for itself) |
-| `weep.http.timeout` | setting, seconds, unset = 60 | The wait for the connection and for the answer; a request's `@timeout` and `@connection-timeout` go over it |
+| `weep.http.timeout` | setting, seconds, unset = 60 | The wait for the connection and for the answer; a request's `@timeout` and `@connection-timeout` go over it; a day at most |
 | `weep.http.filesOutsideWorkspace` | setting, `false`; the user's own settings alone | Whether a request's `< file` body may be a file outside the workspace |
 | `weep.http.systemEnvironment` | setting, `false`; the user's own settings alone | Whether `{{$env.NAME}}` in a request reads this machine's environment variables |
-| `weep.http.caFile` | setting, a path, unset; the user's own settings alone | A PEM file of certificate authorities an HTTPS request trusts beside the system's own. The check itself is turned off only by `"SSLConfiguration": {"verifyHostCertificate": false}` in the chosen environment of `http-client.private.env.json` (the format's key), never by a setting |
+| `weep.http.caFile` | setting, a path, unset; the user's own settings alone | A PEM file (`~/` or a whole path; a relative one is refused) of certificate authorities an HTTPS request trusts beside the system's own. The check itself is turned off only by `"SSLConfiguration": {"verifyHostCertificate": false}` in the chosen environment of `http-client.private.env.json` (the format's key), never by a setting |
 | `weep/file-http` | icon name | WEEP's own outline, an arrow out over an arrow back (`crates/weep/assets/icons/weep/`) |
 | `weep-http-inspections` | diagnostics source | A request file's `{{name}}` nothing gives a value, as a warning |
 | `http-responses/` | folder in WEEP's cache | The response documents "Open response" writes, each gone with its tab |
