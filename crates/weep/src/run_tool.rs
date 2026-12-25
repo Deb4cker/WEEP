@@ -1159,6 +1159,23 @@ pub(crate) fn link_parts(
         .collect()
 }
 
+/// Whether a command line of `text` is cut by a row of `cols` columns
+/// (unknown before the first layout: not cut). Fleet's run tab cuts a
+/// command line at its width with no ellipsis (`docs/fleet-probe.md`, the
+/// run tab: "command lines cut, not wrapped"), and so does WEEP's; the cut
+/// row says the whole line in a tooltip.
+fn command_cut(text: &str, cols: Option<usize>) -> bool {
+    cols.is_some_and(|cols| text.chars().count() > cols)
+}
+
+/// The tui skin's buttons at the head row's end, and a button's cells
+/// (`skin::button`: `[ label ]`).
+const HEAD_BUTTONS: [&str; 2] = ["▶ Rerun", "■ Stop"];
+
+fn button_cols(label: &str) -> usize {
+    label.chars().count() + 4
+}
+
 /// The columns of `width` px at `advance` px a column, half a pixel of
 /// slack for layout's snapping to device pixels; `None` before the first
 /// layout.
@@ -1279,6 +1296,8 @@ impl Render for RunView {
                 continue;
             }
             let color = Self::row_color(row.kind, row.note, &theme);
+            // A command line longer than the body shows whole in a tooltip.
+            let whole = (command && command_cut(&row.text, cols)).then(|| row.text.clone());
             // Each row cut at the body's right padding.
             for piece in pieces(ix, &row, cols.filter(|_| !command)) {
                 let line = self
@@ -1287,9 +1306,14 @@ impl Render for RunView {
                     .w_full()
                     .overflow_hidden()
                     .text_color(color)
-                    .whitespace_nowrap()
-                    .into_any_element();
-                body.push(line);
+                    .whitespace_nowrap();
+                body.push(match whole.clone() {
+                    Some(whole) => line
+                        .id(ElementId::NamedInteger("run-command".into(), ix as u64))
+                        .tooltip(Tooltip::wrapped(whole))
+                        .into_any_element(),
+                    None => line.into_any_element(),
+                });
             }
         }
         // The output scrolls by Fleet's list keys while the tool has the
@@ -1397,10 +1421,10 @@ impl RunView {
             (false, None, None) => (String::new(), theme.text_secondary),
         };
         let gap = || div().w(px(cell.w)).flex_shrink_0();
-        let rerun = skin::button("run-rerun", "▶ Rerun", false, &theme, cell)
+        let rerun = skin::button("run-rerun", HEAD_BUTTONS[0], false, &theme, cell)
             .when(running, |d| d.text_color(theme.text_disabled))
             .on_click(cx.listener(|this, _, _, cx| this.restart(cx)));
-        let stop = skin::button("run-stop", "■ Stop", false, &theme, cell)
+        let stop = skin::button("run-stop", HEAD_BUTTONS[1], false, &theme, cell)
             .when(!running, |d| d.text_color(theme.text_disabled))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.stop(cx);
@@ -1424,6 +1448,10 @@ impl RunView {
         } else {
             SharedString::default()
         };
+        // The head row's room: the grid less a cell and a button, twice.
+        let head_cols = cols.saturating_sub(HEAD_BUTTONS.iter().map(|b| button_cols(b) + 1).sum());
+        let head_whole = command_cut(&command_text, (cols > 0).then_some(head_cols))
+            .then(|| command_text.clone());
         let command = div()
             .h(px(cell.h))
             .flex_shrink_0()
@@ -1431,10 +1459,12 @@ impl RunView {
             .whitespace_nowrap()
             .child(
                 div()
+                    .id("run-command-head")
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .text_color(theme.text_secondary)
+                    .when_some(head_whole, |d, whole| d.tooltip(Tooltip::wrapped(whole)))
                     .child(command_text),
             )
             .child(gap())
@@ -1481,13 +1511,27 @@ impl RunView {
                         .h(px(cell.h))
                         .into_any_element();
                 }
-                self.line_element(piece, &theme, cx)
+                let line = self
+                    .line_element(piece, &theme, cx)
                     .h(px(cell.h))
                     .flex_shrink_0()
                     .overflow_hidden()
                     .text_color(Self::row_color(piece.kind, piece.note, &theme))
-                    .whitespace_nowrap()
+                    .whitespace_nowrap();
+                // A further command line (a chain's step, a debug session's
+                // adapter) cut at the frame: whole in a tooltip.
+                let cut = piece.kind == RunLineKind::Command
+                    && command_cut(&piece.text, (cols > 0).then_some(cols));
+                if cut {
+                    line.id(ElementId::NamedInteger(
+                        "run-command".into(),
+                        piece.source as u64,
+                    ))
+                    .tooltip(Tooltip::wrapped(piece.text.clone()))
                     .into_any_element()
+                } else {
+                    line.into_any_element()
+                }
             })
             .collect();
         let output = tui_list(
@@ -1552,6 +1596,17 @@ impl RunView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_line_past_the_rows_columns_is_cut() {
+        assert!(!command_cut("cargo test", Some(10)));
+        assert!(command_cut("cargo tests", Some(10)));
+        // Counted in chars; unknown before the first layout.
+        assert!(!command_cut("gr\u{fc}\u{df}e", Some(5)));
+        assert!(!command_cut("cargo test", None));
+        // `[ ▶ Rerun ]` and `[ ■ Stop ]`.
+        assert_eq!(HEAD_BUTTONS.map(button_cols), [11, 10]);
+    }
 
     #[test]
     fn command_lines_and_the_end_row_open_blocks() {
