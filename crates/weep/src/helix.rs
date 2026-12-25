@@ -19,6 +19,11 @@
 //!   folder, else Helix's own `~/.config/helix/config.toml` for its `[keys]`
 //!   alone; read at the start and whenever it changes, never written. What
 //!   it names that WEEP lacks is said once a load.
+//! - **The state**: the engine's registers and prompt histories in
+//!   `helix-state` in WEEP's config folder (`weep.helix.persistState`), by
+//!   vim mode's rules (`vim_rc::Kept`): read the first time the mode is on,
+//!   written at the quit and once a minute while it changed, and only by a
+//!   run that read it.
 //! - **The tree**: [`Tree`], the document's syntax nodes and symbols as
 //!   the engine's [`weep_helix::Syntax`].
 //!
@@ -26,7 +31,7 @@
 
 use crate::settings::AppSettings;
 use crate::vim::Route;
-use crate::vim_rc::{expand, shown, stamp, Notice};
+use crate::vim_rc::{expand, shown, stamp, Kept, Notice};
 use gpui::{App, BorrowAppContext, Global, Keystroke};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -71,8 +76,10 @@ pub fn ctrl_chords(cx: &App) -> Vec<char> {
         .unwrap_or_else(|| HELIX_CTRL_CHORDS.to_vec())
 }
 
-/// The char Shift makes of `c` on a US layout: an Alt chord comes with no
-/// typed char, only its key and Shift (`Alt-:` as Alt+Shift+`;`).
+/// The char Shift makes of `c` on a US layout: on macOS and Windows an Alt
+/// chord comes with no typed char, only its key and Shift (`Alt-:` as
+/// Alt+Shift+`;`). On Linux gpui gives the char the layout makes and no
+/// Shift, so any layout's chord is itself.
 pub fn us_shifted(c: char) -> char {
     const PAIRS: &str = "1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?`~";
     let mut chars = PAIRS.chars();
@@ -227,7 +234,91 @@ impl weep_helix::Syntax for Tree {
             ObjectKind::Function => self.functions.clone(),
             ObjectKind::Class => self.classes.clone(),
             ObjectKind::Comment => self.comments.clone(),
+            _ => self.read(kind).0,
         }
+    }
+
+    fn siblings(&self, range: Range<usize>) -> Vec<Range<usize>> {
+        let Some(nodes) = &self.nodes else {
+            return Vec::new();
+        };
+        let found = nodes.siblings(self.bytes(range));
+        found.into_iter().map(|r| self.chars(r)).collect()
+    }
+
+    fn children(&self, range: Range<usize>) -> Vec<Range<usize>> {
+        let Some(nodes) = &self.nodes else {
+            return Vec::new();
+        };
+        let found = nodes.children(self.bytes(range));
+        found.into_iter().map(|r| self.chars(r)).collect()
+    }
+
+    fn objects_inside(&self, kind: ObjectKind) -> Vec<Range<usize>> {
+        self.read(kind).1
+    }
+}
+
+impl Tree {
+    /// The tests, entries or elements the tree itself names, and what is
+    /// inside each, in chars; read when a key asks.
+    fn read(&self, kind: ObjectKind) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+        let Some(nodes) = &self.nodes else {
+            return Default::default();
+        };
+        let (around, inside) = match kind {
+            ObjectKind::Test => nodes.tests(&self.text),
+            ObjectKind::Entry => nodes.entries(),
+            ObjectKind::Element => nodes.elements(),
+            _ => return Default::default(),
+        };
+        let chars = |list: Vec<Range<usize>>| list.into_iter().map(|r| self.chars(r)).collect();
+        (chars(around), chars(inside))
+    }
+}
+
+// ---- the prompt's completions ----------------------------------------------------
+
+/// What the prompt's Tab completes from: the folders a typed path is read
+/// against, and the themes.
+pub struct Completions {
+    /// Where a relative path starts: the workspace's root, else the
+    /// document's folder.
+    pub root: PathBuf,
+    pub home: Option<PathBuf>,
+}
+
+impl Completions {
+    /// The folder `dir` names as typed: `~/` the home, an absolute one
+    /// itself, else under the root.
+    pub fn folder(&self, dir: &str) -> PathBuf {
+        if let Some(rest) = dir.strip_prefix("~/") {
+            if let Some(home) = &self.home {
+                return home.join(rest);
+            }
+        }
+        self.root.join(dir)
+    }
+}
+
+impl weep_helix::Completions for Completions {
+    fn entries(&self, dir: &str) -> Vec<(String, bool)> {
+        let Ok(read) = std::fs::read_dir(self.folder(dir)) else {
+            return Vec::new();
+        };
+        read.flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                Some((name, e.path().is_dir()))
+            })
+            .collect()
+    }
+
+    fn themes(&self) -> Vec<String> {
+        crate::assets::THEMES
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect()
     }
 }
 
@@ -235,6 +326,9 @@ impl weep_helix::Syntax for Tree {
 
 /// WEEP's own config file's name in its config folder.
 const CONFIG_NAME: &str = "helix.toml";
+
+/// The state's file in WEEP's config folder.
+const STATE_FILE: &str = "helix-state";
 
 /// The lines of a load's notification at most, "and N more" one of them.
 const SHOWN_LINES: usize = 3;
@@ -334,6 +428,8 @@ struct ConfigState {
     notice: Option<Notice>,
     /// Both modes on was said this run.
     said_both: bool,
+    /// `helix-state`'s.
+    kept: Kept,
 }
 
 impl Global for ConfigState {}
@@ -366,10 +462,60 @@ pub fn config_file_for_edit(cx: &App) -> Option<PathBuf> {
     config_file_to_edit(setting(cx).as_deref(), config.as_deref(), home.as_deref())
 }
 
-/// At the start, after the settings: the config when Helix mode is on.
+/// At the start, after the settings: the config and the state when Helix
+/// mode is on, and the state's write at the quit.
 pub fn init(cx: &mut App) {
     cx.set_global(ConfigState::default());
     tick(cx);
+    cx.on_app_quit(|cx| {
+        save(cx);
+        async {}
+    })
+    .detach();
+}
+
+fn persist_on(cx: &App) -> bool {
+    cx.try_global::<AppSettings>()
+        .is_some_and(|s| s.settings.weep_helix_persist_state())
+}
+
+fn state_file() -> Option<PathBuf> {
+    weep_settings::weep_config_dir().map(|d| d.join(STATE_FILE))
+}
+
+/// Reads `helix-state` into the engine, once a run; an unreadable file is
+/// left alone, and not written over.
+fn restore(cx: &mut App) {
+    let Some(path) = state_file() else {
+        return;
+    };
+    let Some(text) = cx.global_mut::<ConfigState>().kept.read(&path) else {
+        return;
+    };
+    let now = with(cx, |helix, _| {
+        if let Some(text) = &text {
+            helix.restore(text);
+        }
+        helix.persist()
+    });
+    cx.global_mut::<ConfigState>().kept.known(now);
+}
+
+/// Writes the state if it changed, while Helix mode and `persistState` are
+/// on and the file was read this run.
+fn save(cx: &mut App) {
+    let read = cx
+        .try_global::<ConfigState>()
+        .is_some_and(|s| s.kept.restored());
+    if !read || !persist_on(cx) {
+        return;
+    }
+    let Some(path) = state_file() else {
+        return;
+    };
+    let now = with(cx, |helix, _| helix.persist());
+    let state = cx.global_mut::<ConfigState>();
+    state.kept.write(&path, now, "Helix mode's");
 }
 
 /// The settings' poll, once a second: Helix mode turned on or its config
@@ -388,6 +534,12 @@ pub fn tick(cx: &mut App) {
     let now = (file.clone(), file.as_deref().and_then(stamp));
     if !state.on || state.read.as_ref() != Some(&now) {
         load(cx);
+    }
+    if cx.global::<ConfigState>().kept.unread() && persist_on(cx) {
+        restore(cx);
+    }
+    if cx.global_mut::<ConfigState>().kept.due() {
+        save(cx);
     }
     let both = cx
         .try_global::<AppSettings>()
@@ -529,6 +681,18 @@ mod tests {
             key_of(&stroke("backspace", true, false, false)),
             Some(weep_helix::parse_keys("<A-backspace>")[0])
         );
+        // On Linux gpui names the char the layout makes, Shift folded into
+        // it: a German `(` (Shift+8) and `:` (Shift+.) are themselves.
+        for (key, name) in [
+            ("(", "<A-(>"),
+            (":", "<A-:>"),
+            ("_", "<A-_>"),
+            ("*", "<A-*>"),
+        ] {
+            let mut k = stroke(key, true, false, false);
+            k.key_char = Some(key.into());
+            assert_eq!(key_of(&k), Some(weep_helix::parse_keys(name)[0]));
+        }
         // Without Alt it is vim mode's key.
         let w = stroke("w", false, false, true);
         assert_eq!(key_of(&w), crate::vim::key_of(&w));
@@ -741,6 +905,131 @@ mod tests {
                 "{line} asks for {id}"
             );
         }
+    }
+
+    /// The second pass's tree keys on real trees, each result what `hx`
+    /// 25.07.1 (nixpkgs' grammars and queries) left of the same file after
+    /// the same keys, recorded 2026-12-24.
+    #[test]
+    fn the_trees_keys_do_as_the_real_helix_did() {
+        use weep_syntax::Language::{Go, Json, Python, Rust, Toml};
+        const FNS: &str = "fn a(x: u8, yy: u8, z: u8) {}\nfn b() {}\n";
+        const JSON: &str = "{\"a\": 1, \"b\": [1, 2], \"c\": {\"d\": 3}}\n";
+        const TOML: &str = "a = 1\n[t]\nb = [1, 2]\nc = \"x\"\n";
+        const LIST: &str = "[1, [2, 3], {\"a\": 4}]\n";
+        const TESTS: &str = "fn a() {}\n#[test]\nfn t1() { let x = 1; }\nfn b() {}\n";
+        const PY: &str =
+            "def test_a():\n    pass\n\ndef b():\n    pass\n\ndef test_c():\n    pass\n";
+        const GO: &str = "package a\n\nfunc TestA(t *testing.T) {\n\tx()\n}\n\nfunc b() {}\n";
+        let cases = [
+            (Rust, FNS, "5l<A-o><A-a>d", "fn a(, , ) {}\nfn b() {}\n"),
+            (
+                Rust,
+                FNS,
+                "5l<A-o><A-o><A-I>d",
+                "fn a(, , ) {}\nfn b() {}\n",
+            ),
+            (
+                Rust,
+                FNS,
+                "5l<A-a>d",
+                "fn a(: , yy: u8, z: u8) {}\nfn b() {}\n",
+            ),
+            (
+                Rust,
+                FNS,
+                "5l<A-I>d",
+                "fn a(: u8, yy: u8, z: u8) {}\nfn b() {}\n",
+            ),
+            (Rust, FNS, "<A-a>d", "fn  \nfn b() {}\n"),
+            (Rust, FNS, "x<A-I>d", "\n\n"),
+            (
+                Rust,
+                FNS,
+                "13l<A-a>d",
+                "fn a(x: u8, : , z: u8) {}\nfn b() {}\n",
+            ),
+            (
+                Json,
+                JSON,
+                "2lmied",
+                "{: 1, \"b\": [1, 2], \"c\": {\"d\": 3}}\n",
+            ),
+            (
+                Json,
+                JSON,
+                "2lmaed",
+                "{, \"b\": [1, 2], \"c\": {\"d\": 3}}\n",
+            ),
+            (Json, JSON, "]e]ed", "{\"a\": 1, , \"c\": {\"d\": 3}}\n"),
+            (
+                Json,
+                JSON,
+                "14lmied",
+                "{\"a\": 1, \"b\": , \"c\": {\"d\": 3}}\n",
+            ),
+            (
+                Json,
+                JSON,
+                "15lmaed",
+                "{\"a\": 1, \"b\": [, 2], \"c\": {\"d\": 3}}\n",
+            ),
+            (
+                Json,
+                JSON,
+                "28lmaed",
+                "{\"a\": 1, \"b\": [1, 2], \"c\": {}}\n",
+            ),
+            (
+                Json,
+                JSON,
+                "gl[ed",
+                "{\"a\": 1, \"b\": [1, 2], \"c\": {}}\n",
+            ),
+            (Json, JSON, "gl2[ed", "{\"a\": 1, , \"c\": {\"d\": 3}}\n"),
+            (Json, JSON, "v]ed", ", \"b\": [1, 2], \"c\": {\"d\": 3}}\n"),
+            (Json, LIST, "]e]ed", "[1, , {\"a\": 4}]\n"),
+            (Json, LIST, "]e]e]ed", "[1, [2, 3], ]\n"),
+            (Toml, TOML, "mied", " = 1\n[t]\nb = [1, 2]\nc = \"x\"\n"),
+            (Toml, TOML, "maed", "\n[t]\nb = [1, 2]\nc = \"x\"\n"),
+            (Toml, TOML, "]ed", "a = 1\n[t]\n\nc = \"x\"\n"),
+            (Toml, TOML, "]e]ed", "a = 1\n[t]\nb = [1, 2]\n\n"),
+            (Rust, TESTS, "]Td", "fn a() {}\n#[test]\n\nfn b() {}\n"),
+            (Rust, TESTS, "2jwmaTd", "fn a() {}\n#[test]\n\nfn b() {}\n"),
+            (
+                Python,
+                PY,
+                "]Td",
+                "def test_a():\n    pass\n\ndef b():\n    pass\n\n\n",
+            ),
+            (
+                Python,
+                PY,
+                "jmaTd",
+                "\n\ndef b():\n    pass\n\ndef test_c():\n    pass\n",
+            ),
+            (Go, GO, "]Td", "package a\n\n\n\nfunc b() {}\n"),
+        ];
+        let mut failed = Vec::new();
+        for (language, text, keys, theirs) in cases {
+            let tree = weep_syntax::SyntaxTree::parse(language, text).unwrap();
+            let syntax = Tree::new(text.to_string(), Some(tree.nodes()), &[], Vec::new());
+            let ctx = weep_helix::Context {
+                syntax: Some(&syntax),
+                ..Default::default()
+            };
+            let mut helix = Helix::new();
+            let mut view = weep_helix::HelixView::new();
+            let mut editor = weep_text::TextEditor::new(text);
+            for key in weep_helix::parse_keys(keys) {
+                helix.feed_editor(&mut view, &mut editor, &ctx, key);
+            }
+            let ours = editor.buffer.text();
+            if ours != theirs {
+                failed.push(format!("{keys}\n     hx {theirs:?}\n   weep {ours:?}"));
+            }
+        }
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
 
     #[test]

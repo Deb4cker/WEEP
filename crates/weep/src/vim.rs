@@ -33,10 +33,11 @@ pub fn enabled(cx: &App) -> bool {
         .is_some_and(|s| s.settings.vim_acts())
 }
 
-/// `weep.vim.lists`: vim's moves in every list (only while vim mode is on).
+/// `weep.vim.lists`: vim's moves in every list (only while vim mode is on);
+/// Helix mode's are the same keys, on by its own `weep.helix.lists`.
 pub fn lists(cx: &App) -> bool {
     cx.try_global::<AppSettings>()
-        .is_some_and(|s| s.settings.weep_vim_lists())
+        .is_some_and(|s| s.settings.weep_vim_lists() || s.settings.weep_helix_lists())
 }
 
 /// `weep.vim.fields`: normal mode in single-line fields (only while vim

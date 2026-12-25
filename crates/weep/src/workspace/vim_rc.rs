@@ -19,6 +19,9 @@ impl Workspace {
             .on_action(
                 cx.listener(|this, _: &ReloadHelixConfig, _, cx| this.reload_helix_config(cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &RestartLanguageServers, _, cx| this.restart_servers(cx)),
+            )
     }
 
     /// `weep/helix/edit-config`: Helix mode's config in a tab, WEEP's own

@@ -378,6 +378,7 @@ impl Workspace {
                     cx,
                 ),
                 KeymapViewEvent::EditVimRc => this.edit_vim_rc(cx),
+                KeymapViewEvent::EditHelixConfig => this.edit_helix_config(cx),
                 KeymapViewEvent::SetWhen { entry, when } if !entry.is_vim() => {
                     let action = entry.spelt.trim_start_matches('-').to_string();
                     if let Some(chord) = entry.chord.clone() {
@@ -595,7 +596,8 @@ impl Workspace {
     }
 
     /// The menu of a vim row of the table, which the keymap's edits never
-    /// take: "Edit Vim RC File" (`weep/vim/edit-rc`), "Show Same
+    /// take: "Edit Vim RC File" (`weep/vim/edit-rc`; Helix mode's rows its
+    /// config, `weep/helix/edit-config`), "Show Same
     /// Shortcuts" (its chord, or a mapping's keys in Vim's notation), and
     /// "Copy Action ID" for a mapping that runs an action.
     fn vim_entry_menu(
@@ -606,7 +608,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let mut entries = Vec::new();
-        entries.extend(MenuEntry::action("weep/vim/edit-rc", cx));
+        entries.extend(MenuEntry::action(
+            if entry.is_helix() {
+                "weep/helix/edit-config"
+            } else {
+                "weep/vim/edit-rc"
+            },
+            cx,
+        ));
         entries.push(MenuEntry::Separator);
         if let Some(chord) = entry.chord.clone() {
             let view = view.clone();

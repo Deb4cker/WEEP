@@ -220,7 +220,15 @@ impl Workspace {
         if !active {
             return false;
         }
-        let chords = crate::helix::ctrl_chords(cx);
+        let mut chords = crate::helix::ctrl_chords(cx);
+        // A chord that goes on with the keys pending (Ctrl+W Ctrl+S) is the
+        // engine's, listed or not.
+        if let Some(weep_helix::KeyCode::Char(c)) = key
+            .filter(|k| editor.read(cx).helix_binds_pending(*k, cx))
+            .map(|k| k.code)
+        {
+            chords.push(c);
+        }
         if crate::helix::route(key, mode, popup, takes, &chords) != Route::Engine {
             return false;
         }
@@ -347,6 +355,7 @@ impl Workspace {
                 }
             }
             Effect::Focus(focus) => self.vim_focus(focus, window, cx),
+            Effect::SwapSplit(focus) => self.vim_swap_split(focus, cx),
             Effect::CloseOthers => self.vim_only(window, cx),
             Effect::NextTab(by) => {
                 for _ in 0..by.unsigned_abs() {
@@ -638,6 +647,25 @@ impl Workspace {
         }
     }
 
+    /// Helix's Ctrl+W `H J K L`: this split and the one beside it that
+    /// way change places, the focus staying with this one.
+    fn vim_swap_split(&mut self, focus: Focus, cx: &mut Context<Self>) {
+        use crate::tiling::Edge;
+        let edge = match focus {
+            Focus::Left => Edge::Left,
+            Focus::Right => Edge::Right,
+            Focus::Up => Edge::Top,
+            Focus::Down => Edge::Bottom,
+            Focus::Next | Focus::Previous => return,
+        };
+        let id = self.panes[self.active_pane].id;
+        if let Some(other) = self.splits.neighbour(id, edge) {
+            self.splits.swap(id, other);
+            self.save_layout();
+            cx.notify();
+        }
+    }
+
     /// `:only`, Ctrl+W o: the other splits go, their tabs joining this one
     /// (a second view of a document this split shows goes with them;
     /// nothing is closed, so nothing unsaved is asked about).
@@ -690,6 +718,7 @@ impl Workspace {
             message,
             output,
             hints: editor.vim_key_hints(cx),
+            completions: editor.helix_completions(cx),
         })
     }
 }
@@ -721,6 +750,18 @@ pub(super) struct VimBar {
     pub output: Option<Vec<String>>,
     /// Helix mode's popup of the keys that may follow the pending ones.
     pub hints: Option<weep_helix::Info>,
+    /// The completions of Helix mode's prompt, and the one Tab is on.
+    pub completions: Option<weep_helix::Listing>,
+}
+
+/// The rows the prompt's completions show at once (estimate).
+const COMPLETION_ROWS: usize = 12;
+
+/// Which `max` of `len` completions show with `picked` the one Tab is on:
+/// a page of them at a time.
+fn completion_page(len: usize, picked: Option<usize>, max: usize) -> std::ops::Range<usize> {
+    let first = picked.unwrap_or(0) / max * max;
+    first..(first + max).min(len)
 }
 
 impl VimBar {
@@ -734,6 +775,7 @@ impl VimBar {
         let after: String = text.chars().skip(caret).collect();
         Some(
             div()
+                .relative()
                 .h(px(m.status_bar_height))
                 .flex_shrink_0()
                 .flex()
@@ -743,7 +785,9 @@ impl VimBar {
                 .text_size(px(m.vim_pill_font))
                 .text_color(theme.text_primary)
                 .whitespace_nowrap()
-                .overflow_hidden()
+                // The completions stand over the bar: not clipped to it.
+                .when(self.completions.is_none(), |d| d.overflow_hidden())
+                .children(self.completion_list(theme, m, None))
                 .child(before)
                 .when(!prompt, |d| {
                     d.child(
@@ -764,6 +808,7 @@ impl VimBar {
         cell: crate::skin::Cell,
         cols: usize,
         theme: &Theme,
+        m: &Metrics,
     ) -> Option<AnyElement> {
         let (text, caret) = self.status.command_line.clone()?;
         let at = caret
@@ -783,6 +828,8 @@ impl VimBar {
         };
         Some(
             div()
+                .relative()
+                .children(self.completion_list(theme, m, Some(cell)))
                 .w(cells(cols))
                 .h(px(cell.h))
                 .flex()
@@ -948,6 +995,65 @@ impl VimBar {
         )
     }
 
+    /// The completions of Helix mode's prompt over the command line, in
+    /// the key hints' box at the left: a row each with what a command does,
+    /// the one Tab is on lit, how many there are once they do not all show.
+    fn completion_list(
+        &self,
+        theme: &Theme,
+        m: &Metrics,
+        tui: Option<crate::skin::Cell>,
+    ) -> Option<AnyElement> {
+        let (items, picked) = self.completions.as_ref()?;
+        let (size, pad) = match tui {
+            Some(cell) => (cell.font_size, cell.w),
+            None => (m.vim_pill_font, m.popup_pad),
+        };
+        let page = completion_page(items.len(), *picked, COMPLETION_ROWS);
+        let width = items[page.clone()]
+            .iter()
+            .map(|(text, _)| text.chars().count())
+            .max()
+            .unwrap_or(0);
+        let more = (page.len() < items.len())
+            .then(|| format!("{}-{} of {}", page.start + 1, page.end, items.len()));
+        Some(
+            div()
+                .absolute()
+                .left(px(m.island_margin))
+                .bottom(px(tui.map_or(m.status_bar_height, |c| c.h)))
+                .overflow_hidden()
+                .p(px(pad))
+                .when(tui.is_none(), |d| d.rounded(px(m.popup_radius)))
+                .border_1()
+                .border_color(theme.popup_border)
+                .bg(theme.popup_bg)
+                .text_color(theme.popup_text)
+                .font_family(theme.mono_font.clone())
+                .text_size(px(size))
+                .when_some(tui, |d, cell| d.line_height(px(cell.h)))
+                .children(page.map(|ix| {
+                    let (text, doc) = &items[ix];
+                    let lit = *picked == Some(ix);
+                    div()
+                        .flex()
+                        .whitespace_nowrap()
+                        .when(lit, |d| {
+                            d.bg(theme.list_bg_focused)
+                                .text_color(theme.list_text_focused)
+                        })
+                        .child(
+                            div()
+                                .when(!lit, |d| d.text_color(theme.link))
+                                .child(format!("{text:<width$}  ")),
+                        )
+                        .child(doc.clone())
+                }))
+                .children(more.map(|t| div().text_color(theme.text_tertiary).child(t)))
+                .into_any_element(),
+        )
+    }
+
     /// A message of several lines over the status bar's left end, until
     /// the next key.
     pub fn output(
@@ -1021,6 +1127,15 @@ mod tests {
         );
         assert_eq!(panel_move(Side::Left, 'h'), None);
         assert_eq!(panel_move(Side::Bottom, 'j'), None);
+    }
+
+    #[test]
+    fn the_completions_show_a_page_at_a_time() {
+        assert_eq!(completion_page(5, None, 12), 0..5);
+        assert_eq!(completion_page(30, None, 12), 0..12);
+        assert_eq!(completion_page(30, Some(11), 12), 0..12);
+        assert_eq!(completion_page(30, Some(12), 12), 12..24);
+        assert_eq!(completion_page(30, Some(29), 12), 24..30);
     }
 
     #[test]

@@ -92,6 +92,19 @@ impl Settings {
     pub fn weep_helix_key_hints(&self) -> bool {
         self.bool("weep.helix.keyHints").unwrap_or(true)
     }
+
+    /// `weep.helix.lists` (WEEP's own): with Helix mode the one in use, its
+    /// moves in every list, by the code vim mode's have. Default true.
+    pub fn weep_helix_lists(&self) -> bool {
+        self.helix_acts() && self.bool("weep.helix.lists").unwrap_or(true)
+    }
+
+    /// `weep.helix.persistState` (WEEP's own): with Helix mode the one in
+    /// use, the engine's registers and prompt histories are kept in
+    /// `helix-state` in WEEP's config folder between runs. Default true.
+    pub fn weep_helix_persist_state(&self) -> bool {
+        self.helix_acts() && self.bool("weep.helix.persistState").unwrap_or(true)
+    }
 }
 
 #[cfg(test)]
@@ -115,6 +128,7 @@ mod tests {
         assert_eq!(s.weep_helix_ctrl_keys(), None);
         let s = Settings::parse(r#"{"vimEmulationEnabled": true}"#).unwrap();
         assert!(s.vim_acts() && !s.helix_acts());
+        assert!(!s.weep_helix_persist_state() && !s.weep_helix_lists());
         assert!(s.weep_vim_lists() && s.weep_vim_fields() && s.weep_vim_persist_state());
     }
 
@@ -127,6 +141,7 @@ mod tests {
         )
         .unwrap();
         assert!(s.helix_acts() && !s.vim_acts());
+        assert!(s.weep_helix_persist_state() && s.weep_helix_lists());
         // Fleet's key still reads as written: only what acts changes.
         assert!(s.vim_emulation_enabled());
         assert!(!s.weep_vim_lists() && !s.weep_vim_fields() && !s.weep_vim_persist_state());
@@ -134,6 +149,10 @@ mod tests {
         assert_eq!(s.weep_helix_config_file().as_deref(), Some("~/h.toml"));
         assert_eq!(s.weep_helix_ctrl_keys(), Some(vec!['d', 'u', 'c']));
         assert!(!s.weep_helix_key_hints());
+        let s =
+            Settings::parse(r#"{"weep.helix.enabled": true, "weep.helix.persistState": false}"#)
+                .unwrap();
+        assert!(!s.weep_helix_persist_state());
         // The config file is read only while the mode is on.
         let s = Settings::parse(r#"{"weep.helix.configFile": "~/h.toml"}"#).unwrap();
         assert_eq!(s.weep_helix_config_file(), None);

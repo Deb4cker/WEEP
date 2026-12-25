@@ -6587,7 +6587,7 @@ impl Workspace {
         if let Some((cell, cols)) = tui {
             if let Some(line) = vim
                 .as_ref()
-                .and_then(|v| v.command_line_tui(cell, cols, theme))
+                .and_then(|v| v.command_line_tui(cell, cols, theme, m))
             {
                 return line;
             }

@@ -20,10 +20,12 @@
 //! Nothing here runs with both modes off: [`EditorView::vim_active`] is
 //! false and the view keeps no state.
 
-use super::{EditorEvent, EditorView, Folded};
+use super::{fill_cells, shape_glyph, EditorEvent, EditorView, Folded, Prepaint};
 use crate::theme::metrics::EDITOR_OVERSCROLL_LINES;
 use crate::vim::{self as app, effects, Status};
-use gpui::{px, App, ClipboardItem, Context, Pixels};
+use gpui::{
+    point, px, App, Bounds, ClipboardItem, ContentMask, Context, Entity, Pixels, TextAlign, Window,
+};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -185,6 +187,39 @@ impl EditorView {
             .info(view)
     }
 
+    /// The completions of Helix mode's prompt (what Tab puts in, what it
+    /// is) and the one Tab is on.
+    pub fn helix_completions(&self, cx: &App) -> Option<weep_helix::Listing> {
+        if !self.vim_active(cx) {
+            return None;
+        }
+        self.vim.as_ref()?.helix.as_ref()?.completions()
+    }
+
+    /// Helix mode's `gw` labels while it waits for one: the row and column
+    /// each char of them is drawn at, over the text.
+    fn jump_labels(&self, cx: &App) -> Vec<(usize, usize, char)> {
+        let Some(view) = self.vim.as_ref().and_then(|s| s.helix.as_ref()) else {
+            return Vec::new();
+        };
+        let labels = view.jump_labels();
+        if labels.is_empty() || !self.vim_active(cx) {
+            return Vec::new();
+        }
+        let buffer = &self.document.read(cx).buffer;
+        let len = buffer.len_chars();
+        let mut out = Vec::new();
+        for (at, label) in labels {
+            for (i, c) in label.chars().enumerate() {
+                if at + i < len {
+                    let p = buffer.offset_to_point(at + i);
+                    out.push((p.row, p.column, c));
+                }
+            }
+        }
+        out
+    }
+
     /// The key the engine would be asked about (`crate::helix::route`).
     pub fn helix_takes(&self, key: Key, cx: &App) -> bool {
         let fresh;
@@ -199,6 +234,16 @@ impl EditorView {
             Some(g) => g.helix.takes(view, key),
             None => weep_helix::Helix::new().takes(view, key),
         }
+    }
+
+    /// Whether `key` goes on with the keys Helix mode has pending
+    /// (`Helix::binds_pending`).
+    pub fn helix_binds_pending(&self, key: Key, cx: &App) -> bool {
+        let Some(view) = self.vim.as_ref().and_then(|s| s.helix.as_ref()) else {
+            return false;
+        };
+        cx.try_global::<crate::helix::HelixGlobal>()
+            .is_some_and(|g| g.helix.binds_pending(view, key))
     }
 
     /// Whether Helix mode's engine may read the clipboard with `key`.
@@ -328,6 +373,37 @@ impl EditorView {
         let read = move || clipboard.clone();
         let shell =
             |line: &str, input: &str| effects::run_shell(line, input, &cwd, effects::SHELL_TIMEOUT);
+        // The changed rows against HEAD (`]g`, `mig`).
+        let changes: Vec<Range<usize>> = self
+            .document
+            .read(cx)
+            .hunks
+            .iter()
+            .map(|h| h.row..h.row + h.rows)
+            .collect();
+        // `j` and `k` by the rows drawn, where lines wrap: the map of the
+        // text as it is before the key, of no use once a macro changed it.
+        self.sync_map(cx);
+        let laid_out = self.document.read(cx).buffer.version();
+        let wrapped = self.map.wraps().then(|| std::mem::take(&mut self.map));
+        let rows = wrapped.as_ref().map(|map| {
+            move |buffer: &Buffer, at: usize, delta: isize, goal: Option<usize>| {
+                (buffer.version() == laid_out).then(|| {
+                    let (to, goal) = map.move_rows(buffer, at, goal, delta);
+                    // On the first or last row the caret stays, as Helix's
+                    // (the editor's own arrows go to the text's end).
+                    let row = |at| {
+                        let p = buffer.offset_to_point(at);
+                        map.display_row(p.row, p.column)
+                    };
+                    (if row(to) == row(at) { at } else { to }, goal)
+                })
+            }
+        });
+        let completions = crate::helix::Completions {
+            root: cwd.clone(),
+            home: crate::open_path::home(),
+        };
         let ctx = weep_helix::Context {
             file: file.as_deref(),
             viewport,
@@ -336,6 +412,11 @@ impl EditorView {
             indenter: self.options.indenter,
             shell: Some(&shell),
             syntax: tree.as_ref().map(|t| t as &dyn weep_helix::Syntax),
+            changes: Some(&changes),
+            visual: rows.as_ref().map(|f| {
+                f as &dyn Fn(&Buffer, usize, isize, Option<usize>) -> Option<(usize, usize)>
+            }),
+            complete: Some(&completions),
         };
         let before = self.document.read(cx).buffer.version();
         let scroll_before = self.scroll_y;
@@ -374,6 +455,9 @@ impl EditorView {
             out
         };
         state.helix = Some(hview);
+        if let Some(map) = wrapped {
+            self.map = map;
+        }
         self.vim_done(state, outcome, Some(key), before, scroll_before, cx)
     }
 
@@ -959,6 +1043,15 @@ impl EditorView {
             ScrollTo::Top => top - self.top_inset,
             ScrollTo::Center => top - (height - lh) / 2.,
             ScrollTo::Bottom => top + lh - height,
+            // Helix's `zm`: sideways, the caret's column to the middle of
+            // the text area (by cells: a tab or a wide char a cell each).
+            ScrollTo::Middle => {
+                if !self.options.soft_wrap {
+                    let x = self.space_width() * point.column as f32;
+                    self.scroll_x = (x - self.text_area().1 / 2.).max(px(0.));
+                }
+                return;
+            }
         };
         let max = self.max_scroll_y(cx);
         self.scroll_y = y.clamp(self.min_scroll_y(), max);
@@ -1014,6 +1107,58 @@ fn held_shape(shape: weep_vim::CaretShape, held: bool) -> weep_vim::CaretShape {
         (weep_vim::CaretShape::Block, true) => weep_vim::CaretShape::Bar,
         (shape, _) => shape,
     }
+}
+
+/// Helix mode's `gw`: each label's chars over the first of its word, a cell
+/// each: the editor's face in bold, in the editor's background colour on the
+/// key hints' link colour; the same on both skins' rows.
+pub(super) fn paint_jump_labels(
+    editor: &Entity<EditorView>,
+    prepaint: &Prepaint,
+    bounds: Bounds<Pixels>,
+    text_x: Pixels,
+    text_mask: ContentMask<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let labels = editor.read(cx).jump_labels(cx);
+    if labels.is_empty() {
+        return;
+    }
+    let theme = cx.global::<crate::theme::Theme>().clone();
+    let mut options = editor.read(cx).options.clone();
+    options.font_weight = 700.;
+    let tm = prepaint.tm;
+    let lh = px(tm.line_height);
+    window.with_content_mask(Some(text_mask), |window| {
+        for laid in &prepaint.rows {
+            let y = bounds.origin.y + prepaint.map.top(laid.display) - prepaint.scroll_y;
+            let row_text_x = text_x + px(laid.wrap_x);
+            for (_, column, c) in labels
+                .iter()
+                .filter(|(row, column, _)| *row == laid.row && laid.cols.contains(column))
+            {
+                let at = column - laid.cols.start;
+                let x = |col: usize| {
+                    row_text_x
+                        + laid
+                            .shaped
+                            .x_for_index(laid.line.display_byte_for_char(col))
+                };
+                let (x0, x1) = (x(at), x(at + 1).max(x(at) + prepaint.space_width));
+                fill_cells(window, x0, x1, y, lh, theme.link);
+                let glyph = shape_glyph(
+                    &c.to_string(),
+                    theme.island_background,
+                    &theme,
+                    tm.font_size,
+                    &options,
+                    window,
+                );
+                let _ = glyph.paint(point(x0, y), lh, TextAlign::Left, None, window, cx);
+            }
+        }
+    });
 }
 
 #[cfg(test)]
