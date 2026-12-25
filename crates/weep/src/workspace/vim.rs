@@ -373,11 +373,13 @@ impl Workspace {
                 }
             }
             Effect::OpenAt { path, offset } => {
-                self.open_path(PathBuf::from(path), false, cx);
-                if let Some(e) = self.active_editor().cloned() {
-                    e.update(cx, |e, cx| e.select_range(offset..offset, cx));
+                let place = |e: &mut EditorView, cx: &mut Context<EditorView>| {
+                    e.select_range(offset..offset, cx)
+                };
+                match self.open_at(Path::new(&path), false, cx, place) {
+                    Some(handle) => handle.focus(window, cx),
+                    None => self.focus_editor_now(window, cx),
                 }
-                self.focus_editor_now(window, cx);
             }
             Effect::GotoDeclaration => self.go_to_declaration(&GoToDeclaration, window, cx),
             Effect::Action(id) => self.vim_action(editor, &id, window, cx),
