@@ -552,7 +552,7 @@ fn the_jump_labels_are_data() {
     let mut run = Run::new("aa bb cc\ndd ee ff\ngg hh\n");
     // Two rows in view: the third row's words get no label.
     run.keys_with("gw", None, 0, 2);
-    let labels = run.view.jump_labels();
+    let labels = run.view.jump_labels(&run.editor.buffer);
     assert_eq!(
         labels,
         vec![
@@ -566,16 +566,24 @@ fn the_jump_labels_are_data() {
     assert_eq!(run.view.pending_keys(), "gw");
     // The first char typed: the second chars of those it begins, a char on.
     run.keys_with("a", None, 0, 2);
-    assert_eq!(run.view.jump_labels()[0], (4, "a".to_string()));
-    assert_eq!(run.view.jump_labels().len(), 5);
+    assert_eq!(
+        run.view.jump_labels(&run.editor.buffer)[0],
+        (4, "a".to_string())
+    );
+    assert_eq!(run.view.jump_labels(&run.editor.buffer).len(), 5);
     run.keys_with("c", None, 0, 2);
-    assert!(run.view.jump_labels().is_empty());
+    assert!(run.view.jump_labels(&run.editor.buffer).is_empty());
     assert_eq!(run.shown(), "aa bb cc\n^dd| ee ff\ngg hh\n");
     assert_eq!(run.view.pending_keys(), "");
     // `jump-label-alphabet`.
     run.keys(":set jump-label-alphabet xy<ret>gg");
     run.keys("gw");
-    let labels: Vec<String> = run.view.jump_labels().into_iter().map(|l| l.1).collect();
+    let labels: Vec<String> = run
+        .view
+        .jump_labels(&run.editor.buffer)
+        .into_iter()
+        .map(|l| l.1)
+        .collect();
     assert_eq!(labels, ["xx", "xy", "yx", "yy"]);
     run.keys("yy");
     assert_eq!(run.shown(), "aa bb cc\ndd ^ee| ff\ngg hh\n");

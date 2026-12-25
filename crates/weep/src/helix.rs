@@ -36,7 +36,7 @@ use gpui::{App, BorrowAppContext, Global, Keystroke};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use weep_helix::{Helix, Key, KeyCode, ObjectKind};
+use weep_helix::{Helix, Key, KeyCode, ObjectKind, Wants};
 use weep_settings::helix::{BOTH_MODES_NOTICE, HELIX_CTRL_CHORDS};
 use weep_syntax::symbols::{Symbol, SymbolKind};
 use weep_vim::Mode;
@@ -137,14 +137,15 @@ pub fn route(key: Option<Key>, mode: Mode, popup: bool, takes: bool, chords: &[c
 
 // ---- the tree ---------------------------------------------------------------------
 
-/// The document's tree and symbols as they were before a key, in chars.
+/// The document's tree and symbols as they were before a key, in chars:
+/// what the key may ask and no more (`weep_helix::Wants`).
 pub struct Tree {
-    pub nodes: Option<weep_syntax::nodes::Nodes>,
+    nodes: Option<weep_syntax::nodes::Nodes>,
     /// The text the tree is of, for bytes and chars both ways.
-    pub text: String,
-    pub functions: Vec<Range<usize>>,
-    pub classes: Vec<Range<usize>>,
-    pub comments: Vec<Range<usize>>,
+    rope: weep_text::Rope,
+    functions: Vec<Range<usize>>,
+    classes: Vec<Range<usize>>,
+    comments: Vec<Range<usize>>,
 }
 
 /// Which of the engine's objects a symbol is, if any.
@@ -162,16 +163,36 @@ pub fn object_kind(kind: SymbolKind) -> Option<ObjectKind> {
 }
 
 impl Tree {
+    /// Of `doc`, what a key wants of it.
+    pub fn of(doc: &mut crate::document::Document, wants: Wants) -> Tree {
+        let rope = doc.buffer.rope().clone();
+        let (nodes, comments) = match doc.syntax() {
+            Some(tree) => (
+                wants.nodes.then(|| tree.nodes()),
+                match wants.comments {
+                    true => tree.comments(&rope.to_string()),
+                    false => Vec::new(),
+                },
+            ),
+            None => (None, Vec::new()),
+        };
+        let symbols = match wants.functions || wants.classes {
+            true => doc.all_symbols(),
+            false => &[],
+        };
+        Tree::new(rope, nodes, symbols, comments)
+    }
+
     /// From a text, its nodes, symbols and comments (byte ranges).
     pub fn new(
-        text: String,
+        rope: weep_text::Rope,
         nodes: Option<weep_syntax::nodes::Nodes>,
         symbols: &[Symbol],
         comments: Vec<Range<usize>>,
     ) -> Tree {
         let mut tree = Tree {
             nodes,
-            text,
+            rope,
             functions: Vec::new(),
             classes: Vec::new(),
             comments: Vec::new(),
@@ -192,10 +213,7 @@ impl Tree {
     }
 
     fn byte(&self, at: usize) -> usize {
-        self.text
-            .char_indices()
-            .nth(at)
-            .map_or(self.text.len(), |(b, _)| b)
+        self.rope.char_to_byte(at.min(self.rope.len_chars()))
     }
 
     fn bytes(&self, range: Range<usize>) -> Range<usize> {
@@ -203,10 +221,9 @@ impl Tree {
     }
 
     fn chars(&self, range: Range<usize>) -> Range<usize> {
-        let end = range.end.min(self.text.len());
+        let end = range.end.min(self.rope.len_bytes());
         let start = range.start.min(end);
-        let before = self.text[..start].chars().count();
-        before..before + self.text[start..end].chars().count()
+        self.rope.byte_to_char(start)..self.rope.byte_to_char(end)
     }
 }
 
@@ -267,7 +284,7 @@ impl Tree {
             return Default::default();
         };
         let (around, inside) = match kind {
-            ObjectKind::Test => nodes.tests(&self.text),
+            ObjectKind::Test => nodes.tests(&self.rope.to_string()),
             ObjectKind::Entry => nodes.entries(),
             ObjectKind::Element => nodes.elements(),
             _ => return Default::default(),
@@ -1013,7 +1030,7 @@ mod tests {
         let mut failed = Vec::new();
         for (language, text, keys, theirs) in cases {
             let tree = weep_syntax::SyntaxTree::parse(language, text).unwrap();
-            let syntax = Tree::new(text.to_string(), Some(tree.nodes()), &[], Vec::new());
+            let syntax = Tree::new(text.into(), Some(tree.nodes()), &[], Vec::new());
             let ctx = weep_helix::Context {
                 syntax: Some(&syntax),
                 ..Default::default()
@@ -1038,7 +1055,7 @@ mod tests {
         let tree = weep_syntax::SyntaxTree::parse(weep_syntax::Language::Rust, &text).unwrap();
         let symbols = tree.symbols(&text);
         let comments = tree.comments(&text);
-        let t = Tree::new(text.clone(), Some(tree.nodes()), &symbols, comments);
+        let t = Tree::new(text.as_str().into(), Some(tree.nodes()), &symbols, comments);
         use weep_helix::Syntax;
         let chars = |s: &str| {
             let at = text.find(s).unwrap();
@@ -1055,5 +1072,22 @@ mod tests {
         assert_eq!(t.expand(x.start..x.start + 1), Some(x.clone()));
         assert_eq!(t.sibling(x.clone(), true), Some(chars("yy: u8")));
         assert_eq!(t.sibling(chars("yy: u8"), false), Some(x));
+    }
+
+    #[test]
+    fn a_long_files_tree_is_read_in_near_linear_time() {
+        // 80,000 comments: counting chars from the text's start for each
+        // took minutes.
+        let text = "// é\nfn a() {}\n".repeat(80_000);
+        let comments = (0..80_000).map(|i| i * 16..i * 16 + 5).collect();
+        let began = std::time::Instant::now();
+        let t = Tree::new(text.as_str().into(), None, &[], comments);
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+        use weep_helix::Syntax;
+        let last = 79_999 * 15;
+        assert_eq!(
+            t.objects(ObjectKind::Comment).last(),
+            Some(&(last..last + 4))
+        );
     }
 }

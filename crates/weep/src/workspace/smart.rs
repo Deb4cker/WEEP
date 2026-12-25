@@ -4254,6 +4254,7 @@ impl Workspace {
     /// dropped once its tabs are closed or while a dialog asks whether to
     /// save it, `workspace/closing.rs`), then the document writes itself.
     pub(super) fn save_editor(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
+        editor.update(cx, |e, cx| e.helix_flush(cx));
         self.end_rename_for_save(editor, cx);
         let document = editor.read(cx).document.entity_id();
         self.unwritten.save_asked(document);

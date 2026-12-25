@@ -202,11 +202,11 @@ impl EditorView {
         let Some(view) = self.vim.as_ref().and_then(|s| s.helix.as_ref()) else {
             return Vec::new();
         };
-        let labels = view.jump_labels();
+        let buffer = &self.document.read(cx).buffer;
+        let labels = view.jump_labels(buffer);
         if labels.is_empty() || !self.vim_active(cx) {
             return Vec::new();
         }
-        let buffer = &self.document.read(cx).buffer;
         let len = buffer.len_chars();
         let mut out = Vec::new();
         for (at, label) in labels {
@@ -356,23 +356,21 @@ impl EditorView {
                     .map(Path::to_path_buf)
             })
             .unwrap_or_else(|| PathBuf::from("."));
-        let wants_tree = cx
+        let wants = cx
             .try_global::<crate::helix::HelixGlobal>()
-            .is_none_or(|g| g.helix.wants_syntax(&hview, key));
-        let tree = wants_tree.then(|| {
-            self.document.update(cx, |doc, _| {
-                let text = doc.buffer.text();
-                let (nodes, comments) = match doc.syntax() {
-                    Some(tree) => (Some(tree.nodes()), tree.comments(&text)),
-                    None => (None, Vec::new()),
-                };
-                let symbols = doc.all_symbols().to_vec();
-                crate::helix::Tree::new(text, nodes, &symbols, comments)
-            })
+            .map_or(weep_helix::Wants::default(), |g| {
+                g.helix.wants_syntax(&hview, key)
+            });
+        let tree = wants.any().then(|| {
+            self.document
+                .update(cx, |doc, _| crate::helix::Tree::of(doc, wants))
         });
         let read = move || clipboard.clone();
-        let shell =
-            |line: &str, input: &str| effects::run_shell(line, input, &cwd, effects::SHELL_TIMEOUT);
+        // One limit for all of the key's commands.
+        let began = std::cell::Cell::new(None);
+        let shell = |line: &str, input: &str| {
+            effects::run_shell_within(line, input, &cwd, &began, effects::SHELL_TIMEOUT)
+        };
         // The changed rows against HEAD (`]g`, `mig`).
         let changes: Vec<Range<usize>> = self
             .document
@@ -459,6 +457,46 @@ impl EditorView {
             self.map = map;
         }
         self.vim_done(state, outcome, Some(key), before, scroll_before, cx)
+    }
+
+    /// Types the keys Helix mode's insert mode holds for a longer binding
+    /// (`j` of `jk`, [`HelixView::holds_keys`]): called before whatever goes
+    /// round the engine, so a save, a completion or a click finds them in
+    /// the text.
+    pub fn helix_flush(&mut self, cx: &mut Context<Self>) {
+        let holds = |s: &VimState| s.helix.as_ref().is_some_and(HelixView::holds_keys);
+        if !self.vim.as_ref().is_some_and(holds) || !self.vim_active(cx) {
+            return;
+        }
+        let Some(mut view) = self.vim.as_mut().and_then(|s| s.helix.take()) else {
+            return;
+        };
+        let ctx = weep_helix::Context {
+            auto_pairs: self.language(cx).is_some_and(Language::auto_pairs),
+            indenter: self.options.indenter,
+            ..Default::default()
+        };
+        let mut changed = false;
+        if !self.refuse_edit(cx) {
+            let cursor = &mut self.cursor;
+            let document = self.document.clone();
+            let view = &mut view;
+            changed = crate::helix::with(cx, |helix, cx| {
+                document.update(cx, |doc, cx| {
+                    let mut changed = false;
+                    doc.edit(cx, |buffer| {
+                        changed = helix.flush(view, buffer, cursor, &ctx)
+                    });
+                    changed
+                })
+            });
+        }
+        if let Some(state) = &mut self.vim {
+            state.helix = Some(view);
+        }
+        if changed {
+            self.after_edit(cx);
+        }
     }
 
     /// The workspace's root, where `gf` and `:r` look after the document's
@@ -852,6 +890,7 @@ impl EditorView {
         let single = matches!((chars.next(), chars.next()), (Some(_), None));
         let mode = self.vim_mode();
         if !single && matches!(mode, Mode::Insert | Mode::Replace) {
+            self.helix_flush(cx);
             return false;
         }
         let clipboard = self
@@ -864,7 +903,10 @@ impl EditorView {
         for c in text.chars() {
             self.vim_feed(Key::char(c), clipboard.clone(), cx);
         }
-        if matches!(self.vim_mode(), Mode::Insert | Mode::Replace) {
+        // Nothing is typed yet by a key held for a longer binding.
+        let holds = |s: &VimState| s.helix.as_ref().is_some_and(HelixView::holds_keys);
+        let held = self.vim.as_ref().is_some_and(holds);
+        if matches!(self.vim_mode(), Mode::Insert | Mode::Replace) && !held {
             self.smart_typed(text, cx);
         }
         true
@@ -950,26 +992,35 @@ impl EditorView {
         if !self.vim_active(cx) {
             return None;
         }
-        let state = self.vim.as_ref()?;
-        if let Some(helix) = &state.helix {
+        if crate::helix::enabled(cx) {
             // Helix's cursor is the head's cell of each selection, in
-            // normal mode too.
-            return (helix.mode() != weep_helix::Mode::Insert).then(|| helix.carets(&self.cursor));
+            // normal mode too; before the first key as after it.
+            let fresh = HelixView::new();
+            let view = self.vim.as_ref().and_then(|s| s.helix.as_ref());
+            let view = view.unwrap_or(&fresh);
+            let buffer = &self.document.read(cx).buffer;
+            return (view.mode() != weep_helix::Mode::Insert)
+                .then(|| view.carets(buffer, &self.cursor));
         }
+        let state = self.vim.as_ref()?;
         matches!(state.view.mode(), Mode::Visual(_) | Mode::Select(_))
             .then(|| state.view.carets(&self.cursor))
     }
 
     /// Helix mode's primary cursor outside insert mode: the char its block
     /// stands on, which is the one before the head of a forward selection
-    /// (the status bar's position and the scroll follow it).
-    pub(super) fn helix_cursor(&self) -> Option<usize> {
-        let helix = self.vim.as_ref()?.helix.as_ref()?;
-        if helix.mode() == weep_helix::Mode::Insert {
+    /// (the status bar's position and the scroll follow it). The live
+    /// cursor decides, which the app may have moved since the last key
+    /// ([`HelixView::cursor`]).
+    pub(super) fn helix_cursor(&self, cx: &App) -> Option<usize> {
+        if !crate::helix::enabled(cx) || !self.vim_active(cx) {
             return None;
         }
-        let (ranges, primary) = helix.selections();
-        ranges.get(primary).map(weep_helix::Range::cursor)
+        let fresh = HelixView::new();
+        let view = self.vim.as_ref().and_then(|s| s.helix.as_ref());
+        let view = view.unwrap_or(&fresh);
+        (view.mode() != weep_helix::Mode::Insert)
+            .then(|| view.cursor(&self.document.read(cx).buffer, &self.cursor))
     }
 
     /// Vim's visual block (or select block) mode: its selections, one a

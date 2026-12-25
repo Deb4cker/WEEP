@@ -15,7 +15,8 @@ use crate::prompt::Prompt;
 use crate::text::{self, normalize, Range};
 use std::collections::HashMap;
 use std::ops::Range as Span;
-use weep_text::{Buffer, Cursor, Selection, TextEditor};
+use std::time::{Duration, Instant};
+use weep_text::{Buffer, Cursor, Edit, Selection, TextEditor};
 use weep_vim::{CaretShape, CommandLineView, Effect, Key, KeyCode, Outcome, Viewport};
 
 /// What the tree gives the engine, in char ranges: the app answers from
@@ -60,6 +61,93 @@ pub enum ObjectKind {
     Element,
 }
 
+/// The most text one key makes (in bytes): a count of up to a million may
+/// ask for far more than any memory holds. Refused in words, not cut.
+pub const MAX_MADE: usize = 16 * 1024 * 1024;
+/// The most selections a count makes (`o`, `C`).
+pub const MAX_COUNTED: usize = 100_000;
+/// The longest one key replays a macro or an insert, or steps through
+/// matches. The app gives the shell keys the same time.
+pub const KEY_TIME: Duration = Duration::from_secs(10);
+
+/// Why a shell command gave nothing ([`Context::shell`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShellError {
+    /// It failed: what `$` drops a selection for.
+    Failed(String),
+    /// The key's time ran out: nothing more is run for it.
+    OutOfTime(String),
+}
+
+impl ShellError {
+    pub fn message(self) -> String {
+        match self {
+            ShellError::Failed(m) | ShellError::OutOfTime(m) => m,
+        }
+    }
+}
+
+/// What of the tree a key may ask ([`Helix::wants_syntax`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wants {
+    /// The nodes: expand, shrink, siblings, tests, entries, elements.
+    pub nodes: bool,
+    pub functions: bool,
+    pub classes: bool,
+    pub comments: bool,
+}
+
+impl Wants {
+    const ALL: Wants = Wants {
+        nodes: true,
+        functions: true,
+        classes: true,
+        comments: true,
+    };
+
+    pub fn any(self) -> bool {
+        self != Wants::default()
+    }
+
+    fn and(self, other: Wants) -> Wants {
+        Wants {
+            nodes: self.nodes || other.nodes,
+            functions: self.functions || other.functions,
+            classes: self.classes || other.classes,
+            comments: self.comments || other.comments,
+        }
+    }
+
+    /// What `mi` and `ma` need for the object `name`.
+    fn object(name: char) -> Wants {
+        Wants {
+            nodes: matches!(name, 'T' | 'e' | 'x'),
+            functions: name == 'f',
+            classes: name == 't',
+            comments: name == 'c',
+        }
+    }
+
+    fn command(name: &str) -> Wants {
+        const NODES: [&str; 6] = [
+            "_test",
+            "_entry",
+            "_xml_element",
+            "_sibling",
+            "_siblings",
+            "_children",
+        ];
+        Wants {
+            nodes: NODES.iter().any(|part| name.ends_with(part))
+                || name.contains("parent_node")
+                || matches!(name, "expand_selection" | "shrink_selection"),
+            functions: name.ends_with("_function"),
+            classes: name.ends_with("_class"),
+            comments: name.ends_with("_comment"),
+        }
+    }
+}
+
 /// What the app tells the engine with each key.
 #[derive(Clone, Copy, Default)]
 pub struct Context<'a> {
@@ -75,7 +163,7 @@ pub struct Context<'a> {
     /// (`|`, `!`, `$`, `:pipe`, `:sh`): its output, or the message of a
     /// command that failed.
     #[allow(clippy::type_complexity)]
-    pub shell: Option<&'a dyn Fn(&str, &str) -> Result<String, String>>,
+    pub shell: Option<&'a dyn Fn(&str, &str) -> Result<String, ShellError>>,
     pub syntax: Option<&'a dyn Syntax>,
     /// The runs of rows changed against the file's version control
     /// (`mg`, `]g`, `[g`): each a span of rows, an empty one where rows
@@ -199,9 +287,22 @@ pub(crate) struct InsertState {
     /// `a`: the anchors are before their carets.
     pub append: bool,
     pub version: u64,
-    /// The keys typed, for `.`, and the keys of the command that began it.
-    pub keys: Vec<Key>,
-    pub started: Vec<Key>,
+    /// What was done in it, for `.`, and the command that began it.
+    pub steps: Vec<Step>,
+    pub command: Option<usize>,
+    /// Which insert of the view's this is: a binding that leaves insert
+    /// mode and begins another is no step of the new one.
+    pub serial: u64,
+}
+
+/// One thing done in insert mode, as `.` does it again: what a key came to,
+/// not the key, so a key held for a longer binding, or a register's name,
+/// is never read a second time.
+#[derive(Clone, Debug)]
+pub(crate) enum Step {
+    Type(char),
+    Run(Binding),
+    Register(char),
 }
 
 /// What every view shares: one per app.
@@ -216,8 +317,8 @@ pub struct Helix {
     pub(crate) recording: Option<(char, Vec<Key>)>,
     pub(crate) replaying: usize,
     pub(crate) history: HashMap<char, Vec<String>>,
-    /// The last insert: the command that began it and the keys typed.
-    pub(crate) last_insert: Option<(Vec<Key>, Vec<Key>)>,
+    /// The last insert: the command that began it and what was done in it.
+    pub(crate) last_insert: Option<(usize, Vec<Step>)>,
     /// The two files last changed, the latest first (`gm`).
     pub(crate) modified: [Option<String>; 2],
 }
@@ -231,9 +332,18 @@ pub struct HelixView {
     pub(crate) mode: Mode,
     pub(crate) sel: Vec<Range>,
     pub(crate) primary: usize,
-    /// What the cursor held after the last key: anything else there now
-    /// is the app's doing (a click, a drag, an undo of its own).
-    pub(crate) rendered: Option<Vec<Selection>>,
+    /// The cursor as the last key left it: one that differs now (both
+    /// caught up with the buffer) was moved by the app (a click, a drag, a
+    /// jump, an undo of its own).
+    pub(crate) rendered: Option<Cursor>,
+    /// The buffer's version `sel`, the prompt's selections and the labels
+    /// are of: moved through what was edited since at the next key. None:
+    /// the selections were given from outside.
+    pub(crate) seen: Option<u64>,
+    /// The same for the jumplist and the last modification.
+    pub(crate) places_seen: Option<u64>,
+    /// Counts the inserts begun.
+    pub(crate) inserts: u64,
     /// The selections were set from outside: the cursor is not asked.
     pub(crate) pinned: bool,
     /// The keys typed of a command not yet complete, as shown.
@@ -267,6 +377,9 @@ impl Default for HelixView {
             sel: vec![Range::point(0)],
             primary: 0,
             rendered: None,
+            seen: None,
+            places_seen: None,
+            inserts: 0,
             pinned: false,
             typed: Vec::new(),
             path: Vec::new(),
@@ -341,6 +454,7 @@ impl HelixView {
         self.sel = sel;
         self.primary = primary;
         self.pinned = true;
+        self.seen = None;
     }
 
     /// The selections, in text order, and which is the primary.
@@ -350,11 +464,63 @@ impl HelixView {
 
     /// The char each block cursor stands on, in text order (normal and
     /// select mode; insert mode's carets are the cursor's).
-    pub fn carets(&self, cursor: &Cursor) -> Vec<usize> {
+    pub fn carets(&self, buffer: &Buffer, cursor: &Cursor) -> Vec<usize> {
         match self.mode {
             Mode::Insert => cursor.selections().iter().map(|s| s.head).collect(),
-            _ => self.sel.iter().map(Range::cursor).collect(),
+            _ => self
+                .now(buffer, cursor)
+                .0
+                .iter()
+                .map(Range::cursor)
+                .collect(),
         }
+    }
+
+    /// The primary selection's cursor now ([`HelixView::carets`]).
+    pub fn cursor(&self, buffer: &Buffer, cursor: &Cursor) -> usize {
+        if self.mode == Mode::Insert {
+            return cursor.cursor();
+        }
+        let (ranges, primary) = self.now(buffer, cursor);
+        ranges[primary].cursor()
+    }
+
+    /// The selections as they stand now, in `buffer`'s text, and the
+    /// primary's place: the view's own while `cursor` (caught up with the
+    /// buffer) is where the last key left it, moved through what was edited
+    /// since; else the cursor's, which the app has moved. The next key
+    /// starts from these, and between keys they are what is drawn.
+    fn now(&self, buffer: &Buffer, cursor: &Cursor) -> (Vec<Range>, usize) {
+        let len = buffer.len_chars();
+        let apps = !self.pinned
+            && !self.rendered.as_ref().is_some_and(|r| {
+                let mut r = r.clone();
+                r.sync(buffer);
+                r.selections() == cursor.selections()
+            });
+        let (ranges, primary) = if apps {
+            let ranges = cursor
+                .selections()
+                .iter()
+                .map(|s| Range::new(s.anchor, s.head))
+                .collect();
+            (ranges, cursor.primary_order())
+        } else {
+            let mut ranges = self.sel.clone();
+            move_ranges(&mut ranges, &edits_since(buffer, self.seen));
+            (ranges, self.primary)
+        };
+        let ranges = ranges
+            .into_iter()
+            .map(|r: Range| r.clamped(len).widened(buffer))
+            .collect();
+        normalize(ranges, primary)
+    }
+
+    /// Whether insert mode holds keys a longer binding may take (`j` of
+    /// `jk`), which are not in the text yet ([`Helix::flush`]).
+    pub fn holds_keys(&self) -> bool {
+        self.mode == Mode::Insert && self.prompt.is_none() && !self.path.is_empty()
     }
 
     /// The prompt while one is open (`:`, `/`, `?`, and the regex and
@@ -376,18 +542,20 @@ impl HelixView {
     /// `gw`'s labels while it waits for one: the char offset each is drawn
     /// at, over the text, and its chars (the two of a label, or the second
     /// alone, a char on, once the first is typed).
-    pub fn jump_labels(&self) -> Vec<(usize, String)> {
+    pub fn jump_labels(&self, buffer: &Buffer) -> Vec<(usize, String)> {
+        let edits = edits_since(buffer, self.seen);
+        let at = |r: &Span<usize>| moved_start(r.start, &edits);
         match self.wait {
             Some(Wait::Jump { first: None, .. }) => self
                 .labels
                 .iter()
-                .map(|(r, l)| (r.start, l.iter().collect()))
+                .map(|(r, l)| (at(r), l.iter().collect()))
                 .collect(),
             Some(Wait::Jump { first: Some(c), .. }) => self
                 .labels
                 .iter()
                 .filter(|(_, l)| l[0] == c)
-                .map(|(r, l)| (r.start + 1, l[1].to_string()))
+                .map(|(r, l)| (at(r) + 1, l[1].to_string()))
                 .collect(),
             _ => Vec::new(),
         }
@@ -483,19 +651,11 @@ impl Helix {
         key: Key,
     ) -> Outcome {
         cursor.sync(buffer);
-        let mut ex = Exec {
-            hx: self,
-            view,
-            buf: buffer,
-            cur: cursor,
-            ctx,
-            out: Vec::new(),
-            keep_pending: false,
-        };
+        let mut ex = Exec::new(self, view, buffer, cursor, ctx);
         ex.observe();
         let version = ex.buf.version();
         let consumed = ex.key(key);
-        ex.render();
+        ex.finish();
         let effects = ex.out;
         if buffer.version() != version {
             if let Some(file) = ctx.file {
@@ -541,17 +701,33 @@ impl Helix {
     pub fn observe(&mut self, view: &mut HelixView, buffer: &mut Buffer, cursor: &mut Cursor) {
         cursor.sync(buffer);
         let ctx = Context::default();
-        let mut ex = Exec {
-            hx: self,
-            view,
-            buf: buffer,
-            cur: cursor,
-            ctx: &ctx,
-            out: Vec::new(),
-            keep_pending: false,
-        };
+        let mut ex = Exec::new(self, view, buffer, cursor, &ctx);
         ex.observe();
-        ex.render();
+        ex.finish();
+    }
+
+    /// Types the keys insert mode holds for a longer binding
+    /// ([`HelixView::holds_keys`]). An app calls it before anything that goes
+    /// round the engine (a chord of its own keymap, a save, a completion
+    /// accepted, a click, the focus lost): Helix has no time limit on them,
+    /// so nothing else would. Whether the text changed.
+    pub fn flush(
+        &mut self,
+        view: &mut HelixView,
+        buffer: &mut Buffer,
+        cursor: &mut Cursor,
+        ctx: &Context,
+    ) -> bool {
+        if !view.holds_keys() {
+            return false;
+        }
+        cursor.sync(buffer);
+        let version = buffer.version();
+        let mut ex = Exec::new(self, view, buffer, cursor, ctx);
+        ex.observe();
+        ex.type_held();
+        ex.finish();
+        buffer.version() != version
     }
 
     /// Whether `key` may read the system clipboard (a paste from it, a
@@ -584,39 +760,53 @@ impl Helix {
         self.keymaps.lookup(view.mode, &path).is_some_and(reads)
     }
 
-    /// Whether `key` may ask the tree ([`Context::syntax`]): an app builds
-    /// what answers only before such a key.
-    pub fn wants_syntax(&self, view: &HelixView, key: Key) -> bool {
-        if matches!(view.wait, Some(Wait::TextObject { .. })) {
-            return true;
+    /// What `key` may ask of the tree ([`Context::syntax`]): an app builds
+    /// that before the key, and nothing for a key that asks nothing.
+    pub fn wants_syntax(&self, view: &HelixView, key: Key) -> Wants {
+        if view.prompt.is_some() {
+            return Wants::default();
+        }
+        if let Some(wait) = view.wait {
+            return match (wait, key.plain()) {
+                (Wait::TextObject { .. }, Some(name)) => Wants::object(name),
+                _ => Wants::default(),
+            };
         }
         let mut path = view.path.clone();
         path.push(key);
-        const PARTS: [&str; 9] = [
-            "_function",
-            "_class",
-            "_comment",
-            "_test",
-            "_entry",
-            "_xml_element",
-            "_sibling",
-            "_siblings",
-            "_children",
-        ];
-        fn asks(b: &Binding) -> bool {
-            match b {
-                Binding::Command(ix) => {
-                    let name = crate::commands::COMMANDS[*ix].name;
-                    PARTS.iter().any(|part| name.ends_with(part))
-                        || name.contains("parent_node")
-                        || matches!(name, "expand_selection" | "shrink_selection")
-                        || matches!(name, "repeat_last_motion" | "replay_macro")
-                }
-                Binding::Seq(_) | Binding::Macro(_) => true,
-                Binding::Typable(_) | Binding::Menu(_) => false,
-            }
+        self.keymaps
+            .lookup(view.mode, &path)
+            .map_or(Wants::default(), |b| self.binding_wants(view, b))
+    }
+
+    fn binding_wants(&self, view: &HelixView, binding: &Binding) -> Wants {
+        match binding {
+            Binding::Command(ix) => match crate::commands::COMMANDS[*ix].name {
+                "repeat_last_motion" => match view.last_motion {
+                    Some(Motion::Object { name, .. }) => Wants::object(name),
+                    Some(Motion::Command(ix)) => Wants::command(crate::commands::COMMANDS[ix].name),
+                    _ => Wants::default(),
+                },
+                "repeat_last_insert" => self
+                    .last_insert
+                    .iter()
+                    .flat_map(|(_, steps)| steps)
+                    .filter_map(|s| match s {
+                        Step::Run(b) => Some(self.binding_wants(view, b)),
+                        _ => None,
+                    })
+                    .fold(Wants::default(), Wants::and),
+                // The macro's keys are not read here.
+                "replay_macro" => Wants::ALL,
+                name => Wants::command(name),
+            },
+            Binding::Seq(list) => list
+                .iter()
+                .map(|b| self.binding_wants(view, b))
+                .fold(Wants::default(), Wants::and),
+            Binding::Macro(_) => Wants::ALL,
+            Binding::Typable(_) | Binding::Menu(_) => Wants::default(),
         }
-        self.keymaps.lookup(view.mode, &path).is_some_and(asks)
     }
 
     /// Whether the engine has a meaning for `key` now: bound where the
@@ -647,6 +837,41 @@ impl Helix {
     }
 }
 
+// ---- positions through edits ------------------------------------------------------
+
+/// The edits after `seen`, oldest first; none for a place of no version, or
+/// when the log no longer goes back that far (the caller clamps).
+fn edits_since(buffer: &Buffer, seen: Option<u64>) -> Vec<Edit> {
+    seen.and_then(|v| buffer.edits_since(v)).unwrap_or_default()
+}
+
+fn moved(at: usize, edits: &[Edit]) -> usize {
+    edits.iter().fold(at, |at, e| e.adjust(at))
+}
+
+/// [`moved`] for a selection's start: text put in right at it is before it,
+/// as text put in right at its end is after it.
+fn moved_start(at: usize, edits: &[Edit]) -> usize {
+    edits.iter().fold(at, |at, e| {
+        if at == e.offset && e.old_len == 0 {
+            at + e.new_len
+        } else {
+            e.adjust(at)
+        }
+    })
+}
+
+fn move_ranges(ranges: &mut [Range], edits: &[Edit]) {
+    if edits.is_empty() {
+        return;
+    }
+    for r in ranges {
+        let from = moved_start(r.from(), edits);
+        let to = moved(r.to(), edits).max(from);
+        *r = Range::new(from, to).directed(r.forward());
+    }
+}
+
 // ---- running a key --------------------------------------------------------------
 
 pub(crate) struct Exec<'a> {
@@ -659,9 +884,110 @@ pub(crate) struct Exec<'a> {
     /// The command under way keeps the count and register for what it
     /// waits for (`"`, a digit, a command that awaits a key).
     pub keep_pending: bool,
+    /// The command running, which an insert it begins is repeated by.
+    pub command: Option<usize>,
+    /// `.` is doing the last insert again.
+    pub repeating: bool,
+    /// When the key came, how much text a replay made since, and whether
+    /// the key was stopped for either.
+    pub began: Instant,
+    pub made: usize,
+    pub stopped: bool,
+}
+
+impl<'a> Exec<'a> {
+    fn new(
+        hx: &'a mut Helix,
+        view: &'a mut HelixView,
+        buf: &'a mut Buffer,
+        cur: &'a mut Cursor,
+        ctx: &'a Context<'a>,
+    ) -> Exec<'a> {
+        Exec {
+            hx,
+            view,
+            buf,
+            cur,
+            ctx,
+            out: Vec::new(),
+            keep_pending: false,
+            command: None,
+            repeating: false,
+            began: Instant::now(),
+            made: 0,
+            stopped: false,
+        }
+    }
 }
 
 impl Exec<'_> {
+    /// After a key: the cursor shows the selections, and every position
+    /// kept is of the buffer as it is now.
+    fn finish(&mut self) {
+        self.render();
+        self.follow_places();
+        let now = self.buf.version();
+        if self.view.seen != Some(now) {
+            self.view.expanded.clear();
+        }
+        self.view.seen = Some(now);
+    }
+
+    /// Whether the key has used up its time ([`KEY_TIME`]), said once.
+    pub fn out_of_time(&mut self) -> bool {
+        if !self.stopped && self.began.elapsed() > KEY_TIME {
+            self.stopped = true;
+            self.err(format!("Stopped after {} s", KEY_TIME.as_secs()));
+        }
+        self.stopped
+    }
+
+    /// Whether `made` bytes of new text are few enough for one key to make
+    /// ([`MAX_MADE`]); said when not. `repeated`: the text is made of copies
+    /// (a count, one value at several selections); text that is there once
+    /// already may be as long as it is.
+    pub fn fits(&mut self, made: usize, repeated: bool) -> bool {
+        if !repeated || made <= MAX_MADE {
+            return true;
+        }
+        self.err(format!(
+            "Not done: it would make {} MB of text, and one key makes {} MB at most",
+            made.div_ceil(1024 * 1024),
+            MAX_MADE / (1024 * 1024)
+        ));
+        false
+    }
+
+    /// Whether a replay may put `more` bytes in: a macro may double the text
+    /// with each round, so all it makes counts, and the first refusal stops it.
+    pub fn replay_fits(&mut self, more: usize) -> bool {
+        if self.hx.replaying == 0 {
+            return true;
+        }
+        self.made = self.made.saturating_add(more);
+        if self.stopped || !self.fits(self.made, true) {
+            self.stopped = true;
+        }
+        !self.stopped
+    }
+
+    /// The jumplist and the last modification through what was edited since
+    /// they were last looked at, the engine's own edits too.
+    pub(crate) fn follow_places(&mut self) {
+        let now = self.buf.version();
+        if self.view.places_seen == Some(now) {
+            return;
+        }
+        let edits = edits_since(self.buf, self.view.places_seen);
+        for (_, ranges, _) in &mut self.view.jumps {
+            move_ranges(ranges, &edits);
+        }
+        if let Some(at) = &mut self.view.last_modification {
+            *at = moved(*at, &edits);
+        }
+        self.view.places_seen = Some(now);
+    }
+
     pub fn len(&self) -> usize {
         self.buf.len_chars()
     }
@@ -719,32 +1045,62 @@ impl Exec<'_> {
         if edits.is_empty() {
             return lens;
         }
+        if !self.replay_fits(edits.iter().map(|(_, t)| t.len()).sum()) {
+            return Vec::new();
+        }
+        self.follow_places();
         if let Some((r, _)) = edits.first() {
             self.view.last_modification = Some(r.start);
         }
         // The cursor shows the selections as they were, for undo to restore.
         self.render();
         self.cur.replace_ranges_in_place(self.buf, edits);
-        self.view.rendered = Some(self.cur.selections());
+        self.view.rendered = Some(self.cur.clone());
         lens
     }
 
-    /// The app moved the selections itself since the last key: they become
-    /// the view's.
+    /// Before a key: what was edited since the last one (a save's trim, a
+    /// reload, another view) moves every position the view keeps, and
+    /// selections the app made itself become the view's.
     pub fn observe(&mut self) {
+        self.follow_places();
+        let len = self.len();
+        let edits = edits_since(self.buf, self.view.seen);
+        if self.view.seen != Some(self.buf.version()) {
+            self.view.expanded.clear();
+        }
+        if let Some(p) = &mut self.view.prompt {
+            move_ranges(&mut p.origin.0, &edits);
+            for r in &mut p.origin.0 {
+                *r = r.clamped(len);
+            }
+        }
+        if !edits.is_empty() {
+            for (word, _) in &mut self.view.labels {
+                *word = moved_start(word.start, &edits)..moved(word.end, &edits);
+            }
+        }
+        // A label's word that went, went with its label.
+        self.view
+            .labels
+            .retain(|(w, _)| w.start < w.end && w.end <= len);
         if self.view.mode == Mode::Insert {
             self.track_insert();
-            return;
+            let mut ranges = self.view.sel.clone();
+            move_ranges(&mut ranges, &edits);
+            let primary = self.view.primary;
+            self.set_sel(ranges, primary);
+        } else {
+            let still = !edits.is_empty() || self.view.pinned;
+            let (sel, primary) = self.view.now(self.buf, self.cur);
+            // The column `j` aims for lasts while nothing moved.
+            if still || sel != self.view.sel {
+                self.view.sel = sel;
+            }
+            self.view.primary = primary;
         }
-        if std::mem::take(&mut self.view.pinned) {
-            let (sel, primary) = (self.view.sel.clone(), self.view.primary);
-            return self.set_sel(sel, primary);
-        }
-        let now = self.cur.selections();
-        if self.view.rendered.as_ref() == Some(&now) {
-            return;
-        }
-        self.adopt();
+        self.view.pinned = false;
+        self.view.seen = Some(self.buf.version());
     }
 
     /// The cursor's selections as the view's: a caret is a selection one
@@ -778,7 +1134,7 @@ impl Exec<'_> {
             })
             .collect();
         self.cur.set_selections(self.buf, sels, self.view.primary);
-        self.view.rendered = Some(self.cur.selections());
+        self.view.rendered = Some(self.cur.clone());
     }
 
     // ---- registers --------------------------------------------------------
@@ -787,8 +1143,13 @@ impl Exec<'_> {
     pub fn read_register(&mut self, name: char) -> Vec<String> {
         match name {
             '_' => Vec::new(),
-            '#' => (1..=self.view.sel.len()).map(|i| i.to_string()).collect(),
-            '.' => self.view.sel.iter().map(|r| r.text(self.buf)).collect(),
+            '#' => (1..=self.live_ranges().len())
+                .map(|i| i.to_string())
+                .collect(),
+            '.' => {
+                let ranges = self.live_ranges();
+                ranges.iter().map(|r| r.text(self.buf)).collect()
+            }
             '%' => vec![self.ctx.file.unwrap_or("[scratch]").to_string()],
             '+' | '*' => {
                 let text = self.ctx.clipboard.and_then(|read| read());
@@ -862,9 +1223,28 @@ impl Exec<'_> {
     fn normal_key(&mut self, key: Key) -> bool {
         let plain = !key.ctrl && !key.alt;
         if key.code == KeyCode::Esc && plain {
-            let pending = !self.view.path.is_empty()
-                || self.view.count.is_some()
-                || self.view.register.is_some();
+            let in_menu = self.view.path.len() > self.view.sticky.len();
+            let sticky = !self.view.sticky.is_empty();
+            // A key of the config's own on Escape. A menu's keys let go of
+            // are all Escape does inside one, whatever the menu or the mode
+            // binds; a sticky menu ends and the key runs, a count stays its
+            // (all as hx 25.07.1).
+            let bound = self.hx.keymaps.lookup(self.view.mode, &[key]).cloned();
+            let own = bound.filter(|b| match b {
+                Binding::Command(ix) => !matches!(
+                    crate::commands::COMMANDS[*ix].name,
+                    "normal_mode" | "exit_select_mode"
+                ),
+                _ => true,
+            });
+            if let (Some(binding), false) = (own, in_menu) {
+                self.view.sticky.clear();
+                self.view.path.clear();
+                self.press(key, binding);
+                return true;
+            }
+            let pending =
+                in_menu || sticky || self.view.count.is_some() || self.view.register.is_some();
             let several = self.view.sel.len() > 1;
             let select = self.view.mode == Mode::Select;
             self.view.sticky.clear();
@@ -894,23 +1274,8 @@ impl Exec<'_> {
         let mut path = self.view.path.clone();
         path.push(key);
         match self.hx.keymaps.lookup(self.view.mode, &path).cloned() {
-            Some(Binding::Menu(menu)) => {
-                self.view.typed.push(key);
-                self.view.path = path;
-                if menu.sticky {
-                    self.view.sticky = self.view.path.clone();
-                }
-                true
-            }
             Some(binding) => {
-                self.view.typed.push(key);
-                self.keep_pending = false;
-                self.run(&binding);
-                if self.view.wait.is_none() && !self.keep_pending {
-                    self.reset_pending();
-                } else {
-                    self.view.path = self.view.sticky.clone();
-                }
+                self.press(key, binding);
                 true
             }
             None => {
@@ -926,11 +1291,32 @@ impl Exec<'_> {
         }
     }
 
+    /// The key at the end of the path pressed: its menu opened, or what it
+    /// is bound to run.
+    fn press(&mut self, key: Key, binding: Binding) {
+        self.view.typed.push(key);
+        if let Binding::Menu(menu) = &binding {
+            self.view.path.push(key);
+            if menu.sticky {
+                self.view.sticky = self.view.path.clone();
+            }
+            return;
+        }
+        self.keep_pending = false;
+        self.run(&binding);
+        if self.view.wait.is_none() && !self.keep_pending {
+            self.reset_pending();
+        } else {
+            self.view.path = self.view.sticky.clone();
+        }
+    }
+
     /// Runs what a key is bound to.
     pub fn run(&mut self, binding: &Binding) {
         match binding {
             Binding::Command(ix) => {
                 let command = &crate::commands::COMMANDS[*ix];
+                self.command = Some(*ix);
                 (command.run)(self);
                 // `]p` and its kin are what `Alt-.` repeats.
                 if command.name.starts_with("goto_next_") || command.name.starts_with("goto_prev_")
@@ -962,17 +1348,26 @@ impl Exec<'_> {
             self.err("Cannot replay from a macro that deep");
             return;
         }
+        let inserting = self.view.mode == Mode::Insert;
         self.hx.replaying += 1;
         self.reset_pending();
         for &key in keys {
+            if self.out_of_time() {
+                break;
+            }
             self.key(key);
         }
         self.hx.replaying -= 1;
+        if self.stopped && !inserting && self.view.mode == Mode::Insert {
+            // Not left in the middle of an insert nobody began.
+            self.leave_insert();
+        }
     }
 
     // ---- the jumplist ---------------------------------------------------------
 
     pub fn push_jump(&mut self) {
+        self.follow_places();
         let file = self.ctx.file.unwrap_or("").to_string();
         let entry = (file, self.view.sel.clone(), self.view.primary);
         self.view.jumps.truncate(self.view.jump_at);
