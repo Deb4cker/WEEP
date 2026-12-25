@@ -1,5 +1,5 @@
 //! The files the servers watch through WEEP (`Server::watched_files`:
-//! Tailwind's, C#'s, Python's), no server named. A server registers
+//! Tailwind's, C#'s, Python's, Java's, Go's), no server named. A server registers
 //! watchers (`workspace/didChangeWatchedFiles`) and is told of what they
 //! name, so it needs no watcher of its own. What WEEP sees, and tells:
 //!
@@ -211,6 +211,26 @@ impl Default for WatchState {
     }
 }
 
+/// Of `events`, just told to a server, the files `open` on it that came
+/// back: told deleted before (kept in `gone`), created now.
+fn came_back(
+    gone: &mut HashSet<PathBuf>,
+    open: impl Fn(&Path) -> bool,
+    events: &[(PathBuf, u32)],
+) -> Vec<PathBuf> {
+    let mut back = Vec::new();
+    for (path, kind) in events {
+        match *kind {
+            DELETED if open(path) => {
+                gone.insert(path.clone());
+            }
+            CREATED if gone.remove(path) && open(path) => back.push(path.clone()),
+            _ => {}
+        }
+    }
+    back
+}
+
 /// What the index gained and lost.
 fn index_changes(before: &FileIndex, after: &FileIndex) -> Vec<(PathBuf, u32)> {
     let old: HashSet<&String> = before.entries().iter().collect();
@@ -387,21 +407,28 @@ impl Workspace {
     /// server whose colours follow its project (`Server::colours_again`)
     /// is asked for them again a while later, when it was told of a
     /// change: Tailwind's rebuilds its project on a style sheet's change
-    /// and says nothing when done.
+    /// and says nothing when done. An open file told deleted and now there
+    /// again is closed and opened on it anew: JDT LS (1.58) drops its copy
+    /// of a deleted file and would hear no edit of it from then on.
     fn files_watched(&mut self, changes: Vec<(PathBuf, u32)>, cx: &mut Context<Self>) {
         if changes.is_empty() {
             return;
         }
         let mut told = Vec::new();
+        let mut back = Vec::new();
         for ix in 0..self.smart.servers.len() {
             if self.smart.servers[ix].exited || !self.smart.servers[ix].row.watched_files {
                 continue;
             }
             let watchers = self.watchers_of(ix);
             let server = &mut self.smart.servers[ix];
-            let events: Vec<Value> = changes
+            let taken: Vec<(PathBuf, u32)> = changes
                 .iter()
                 .filter(|(p, kind)| p.starts_with(&server.root) && watchers.take(p, *kind))
+                .cloned()
+                .collect();
+            let events: Vec<Value> = taken
+                .iter()
                 .filter_map(|(p, kind)| {
                     let uri = weep_lsp::uri(p)?;
                     Some(serde_json::json!({ "uri": uri, "type": kind }))
@@ -413,6 +440,16 @@ impl Workspace {
                     serde_json::json!({ "changes": events }),
                 );
                 told.push((ix, server.client.pid()));
+                let open = &server.open;
+                for path in came_back(&mut server.gone, |p| open.contains_key(p), &taken) {
+                    back.push((ix, path));
+                }
+            }
+        }
+        for (ix, path) in back {
+            if let Some(doc) = self.document_at(&path, cx) {
+                self.close_on(ix, &path, cx);
+                self.smart_document_opened(&doc, cx);
             }
         }
         for (ix, pid) in told {
@@ -591,6 +628,26 @@ mod tests {
             [p("/w/App/node_modules/x"), p("/w/App/obj"), p("/w/Top")]
         );
         assert_eq!(followed(&index, &[]), Followed::default());
+    }
+
+    #[test]
+    fn an_open_file_deleted_and_there_again_came_back() {
+        let p = |s: &str| PathBuf::from(s);
+        let open = |path: &Path| path != Path::new("/w/closed.java");
+        let mut gone = HashSet::new();
+        // New files, though open: nothing to open again.
+        let created = [(p("/w/A.java"), CREATED), (p("/w/closed.java"), CREATED)];
+        assert!(came_back(&mut gone, open, &created).is_empty());
+        let deleted = [(p("/w/A.java"), DELETED), (p("/w/closed.java"), DELETED)];
+        assert!(came_back(&mut gone, open, &deleted).is_empty());
+        assert!(came_back(&mut gone, open, &[(p("/w/A.java"), CHANGED)]).is_empty());
+        assert_eq!(came_back(&mut gone, open, &created), [p("/w/A.java")]);
+        // Once.
+        assert!(came_back(&mut gone, open, &created).is_empty());
+        // Closed in between.
+        came_back(&mut gone, open, &deleted);
+        assert!(came_back(&mut gone, |_| false, &created).is_empty());
+        assert!(gone.is_empty());
     }
 
     #[test]

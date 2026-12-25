@@ -312,7 +312,9 @@ The servers and the network (rungs 0 and 1):
    (the build tools' and JDT's own output; the Eclipse files are kept out). Not avoidable short
    of imports off.
 5. **A saved build file is imported again, offline**
-   (`java.configuration.updateBuildConfiguration` `automatic`). Since the join Fleet's
+   (`java.configuration.updateBuildConfiguration` `automatic`). True in the app only since
+   2026-12-24, and since then also for one another program changed ("The files JDT LS is told
+   of"). Since the join Fleet's
    `gradle.autoImportOnSave` governs it: switched off, JDT LS' key is `disabled` (point 44).
 6. **Java's syntax errors are not problems** (rung 0): tree-sitter-java lags the language
    (Java 25's `import module` reads as an error), and JDT LS reports syntax errors itself.
@@ -930,6 +932,64 @@ Built 2026-12-22 (`lane/java0`), tested against JDT LS 1.58.0 on OpenJDK 21.0.13
   `weep.jdtls.import.gradle.home` set by hand; JDT LS' own notifications (`language/status`,
   its progress is the standard one and shows) and its `jdt://` documents; the Kotlin server's
   pull diagnostics on a real Gradle project were not seen.
+
+### The files JDT LS is told of (2026-12-24, `lane/jdt-go-watch`)
+
+**Why.** JDT LS 1.58.0 watches no file by itself (no inotify watch), and until this lane WEEP
+told it of none. A class another program wrote (git, a generator, a terminal) stayed unknown to
+the open file that uses it, through edits and saves of that file, until the class itself was
+opened. A build file fared the same, **one saved in WEEP too**: no server runs on a
+`build.gradle`, so the import of decision 5 never happened, only "Reload project"'s.
+
+**Built.** `watched_files = true` on the row `jdtls` (`docs/csharp.md`, "The files roslyn-ls
+watches", has the common way and its cost). Offered the capability it registers ten watchers:
+`**/*.java`, `**/src/**`, `**/*.gradle`, `**/*.gradle.kts`, `**/gradle.properties`,
+`**/pom.xml`, Eclipse's `.project`, `.classpath` and `.settings/*.prefs`, and the root folder's
+own deletion.
+
+**Measured** with a small client that sends WEEP's capabilities and settings, a small project,
+no network, one run each. The time is from the change to the open file's errors being right, the
+notification sent at once; in the app WEEP's look comes first (0.1 to 1 s).
+
+| Another program | Before | After | Processor time |
+|---|---|---|---|
+| creates, changes, renames or deletes a class (Gradle, Maven, a plain folder) | not in 25 s; a new class not after an edit or a save either | 0.55 to 0.75 s | 0.1 to 1.6 s |
+| changes `build.gradle` (a source folder added) | not in 50 s | 4.7 s, one import | 18 s, Gradle's daemon with it; a later one 5 s |
+| changes `build.gradle`, `settings.gradle` and `gradle.properties` together | not in 40 s | 4.1 s, one import | 23 s |
+| breaks `build.gradle` | not in 25 s | 3.4 s, the error on the file | 14 s |
+| changes `pom.xml` (the Java level) | not in 50 s | 0.65 s | 1 to 2 s |
+| creates, changes, deletes 600 classes | not seen | 0.4 to 3.3 s, 2.6 to 2.9 s, 1.0 to 1.2 s | 3 to 9 s, 3 to 4 s, 1 to 2 s |
+
+inotify watches: none, before and after.
+
+**Looked for as losses:**
+
+- **Imports.** A changed build file is imported by itself, offline and under the network's
+  guard: Gradle runs the project's scripts, as at the server's start (decision 3). A file whose
+  text is as last imported is not imported again, so "Reload project" and the notification do
+  not both import. Fleet's `gradle.autoImportOnSave` off: no import, whoever changed the file;
+  "Reload project" still does.
+- **An open file deleted and there again** (a branch switched and back) was a loss: told of the
+  deletion JDT LS drops its copy, and no later edit of the file was heard. WEEP now closes and
+  opens such a file anew on a server it told of the deletion (`watched.rs`, `came_back`; every
+  server's). While the file is gone from the disk it has no errors or hover of JDT LS'.
+- **Flicker**: none; the open file's errors came once a change. A save in WEEP, now told twice
+  (`didSave` and the watched file), publishes once and costs no more (ten saves, 0.7 to 2.2 s
+  of processor time either way).
+
+**Tested** against the real server: `jdtls_follows_the_files_it_is_told_of` and
+`jdtls_imports_a_changed_build_file_it_is_told_of` (`weep-lsp`); `came_back`'s unit test.
+
+**Seen** in the app beside the build before the lane, `App.java` open, in the Fleet skin: a class
+created, changed, renamed (told 0.1 to 1 s after, right 0.6 s later), `build.gradle` changed
+outside, `App.java` deleted, back and typed in. In the tui skin: `build.gradle` saved in WEEP
+(imported, 4.3 s after it was told), `git checkout` of a branch with 400 more classes and another
+`build.gradle` (right after 3.2 s) and back (1.6 s), one import each. The same with
+`gradle.autoImportOnSave` off: the classes followed, nothing imported. The corner's Reload
+Projects still shows for a build file changed outside: it reads WEEP's own tree again.
+
+**Left.** The Kotlin server was not looked at. Not checked: a large project, Maven in the app,
+Windows and macOS.
 
 ## Rung 2: the JDK
 

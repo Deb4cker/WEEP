@@ -124,6 +124,12 @@ name = "Eclipse JDT LS"
 programs = [{ name = "jdtls", args = ["--jvm-arg=-Djava.import.generatesMetadataFilesAtProjectRoot=false"] }]
 root_markers = ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "pom.xml"]
 roots = "workspace"
+# It watches nothing itself: a class another program wrote stays unknown,
+# through edits and saves of the file that uses it, until it is told
+# (`docs/java.md`, "The files JDT LS is told of"). Told of a changed build
+# file it imports the project again, offline, unless Fleet's
+# `gradle.autoImportOnSave` is off.
+watched_files = true
 settings = "weep.jdtls"
 section = "java"
 defaults = '''{

@@ -27,6 +27,34 @@ pub(crate) fn real(dir: &Path) -> std::path::PathBuf {
     }
 }
 
+/// The inotify watches of the process `pid`.
+#[cfg(target_os = "linux")]
+pub(crate) fn inotify_watches(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/fdinfo"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .flat_map(|t| {
+            t.lines()
+                .map(|l| l.starts_with("inotify"))
+                .collect::<Vec<_>>()
+        })
+        .filter(|is| *is)
+        .count()
+}
+
+/// Tells `h`'s server what another program did to files (created 1,
+/// changed 2, deleted 3), as the app does (`smart/watched.rs`).
+pub(crate) fn tell(h: &mut Harness, changes: &[(&Path, u32)]) {
+    use lsp_types::notification::{DidChangeWatchedFiles, Notification};
+    let changes: Vec<Value> = changes
+        .iter()
+        .map(|(path, kind)| json!({"uri": crate::uri(path).unwrap(), "type": kind}))
+        .collect();
+    h.client
+        .notify_raw(DidChangeWatchedFiles::METHOD, json!({ "changes": changes }));
+}
+
 pub(crate) struct Harness {
     pub(crate) client: Client,
     pub(crate) events: Vec<Event>,

@@ -1151,6 +1151,9 @@ the three largest differences were opened. One led to an old flaw, mended and
 seen in both builds with a server that answers late: a completion list opened
 in a split the caret had left, since losing the focus closed an open list but
 not one still on its way (`SmartState::away`; parameter info too).
+`jdt-go-watch` after it: JDT LS and gopls told of files the same way
+(`docs/java.md`, "The files JDT LS is told of"; `docs/go.md`, "The files
+gopls is told of").
 
 #### M10 Close the Fleet base (M; built and measured 2026-12-02 on Linux, macOS and Windows unseen)
 

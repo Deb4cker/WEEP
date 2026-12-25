@@ -2241,7 +2241,8 @@ mod tests {
             own["env"],
             serde_json::json!({"GOPROXY": "https://proxy.golang.org"})
         );
-        assert!(own.get("buildFlags").is_none() && own.get("vulncheck").is_none());
+        assert!(own.get("buildFlags").is_none());
+        assert_eq!(own["vulncheck"], "Off", "the row's default");
         assert_eq!(own["codelenses"]["vulncheck"], serde_json::json!(false));
         // What fetches nothing is the workspace's to set.
         assert_eq!(own["gofumpt"], serde_json::json!(true));

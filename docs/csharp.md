@@ -2607,13 +2607,14 @@ named exactly (a source folder that git ignores), and what lies behind a link.
 | Tailwind's 0.14.29 | its globs | its own watcher | on before; hears of closed files changed too now |
 | FsAutoComplete 0.83.0 | nothing | 2 watches | off |
 | Svelte's 0.17.31 | sources, `json` | 7 watches, both changes tried seen | off: no gain |
-| jdtls 1.58.0 | 10 (sources, Gradle's and Maven's files, folders of its own) | nothing | off: not measured further, a candidate |
+| jdtls 1.58.0 | 10 (sources, Gradle's and Maven's files, folders of its own) | nothing | on since `lane/jdt-go-watch`: 0.6 s, a Gradle file 5 s (`docs/java.md`) |
+| gopls 0.22.0 | `**/*.{go,mod,sum,work}` | nothing | on since `lane/jdt-go-watch`: 1.1 s (`docs/go.md`) |
+| rust-analyzer 2026-12-07 | sources, `Cargo.toml` and `Cargo.lock`, `rust-analyzer.toml` | its sources' folders (20 to 40 watches on a small project, 261 on WEEP's own tree) | off: no gain, a file or a `Cargo.toml` changed outside seen in 0.6 s either way |
 | harper-ls 2.3.0 | deletions of any file, offered or not | nothing | off |
 | vtsls 0.3.0 | nothing | 8 watches | off |
 | clangd 21.1.8, the HTML, CSS, JSON and ESLint servers | nothing | nothing | off |
 
-A note only, both out of this lane: gopls 0.22.0 registers `**/*.{go,mod,sum,work}` and watches nothing by itself, so it
-is as basedpyright was; rust-analyzer registered nothing in this probe. Vue's and Astro's
+Vue's and Astro's
 servers did not start in the probe, and kotlin-lsp and Jig's were not at hand: not known.
 
 **Tested.** `csharp_servers_follow_the_files_they_are_told_of` (`weep-lsp`, against roslyn-ls

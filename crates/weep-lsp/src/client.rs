@@ -1157,8 +1157,8 @@ pub fn config_from_settings(prefix: &str, settings: &serde_json::Map<String, Val
 /// instead of watching the workspace itself (`@parcel/watcher`, which
 /// first runs `sh -c "watchman … get-sockname"`), roslyn-ls instead of
 /// watching the whole file system (`docs/csharp.md`, "The files roslyn-ls
-/// watches"), and csharp-ls, Pyright and Ruff, which watch nothing
-/// themselves, hear of what other programs change. The others keep their
+/// watches"), and csharp-ls, Pyright, Ruff, JDT LS and gopls, which watch
+/// nothing themselves, hear of what other programs change. The others keep their
 /// own watching. A pattern relative to a folder is read, a folder outside
 /// the workspace not followed (the app's `smart/watched.rs`).
 pub fn watches_files(capabilities: &mut ClientCapabilities) {

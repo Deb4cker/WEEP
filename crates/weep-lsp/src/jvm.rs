@@ -11,14 +11,14 @@
 //! user's `~/.m2`, `~/.gradle` or `~/.eclipse`.
 
 use crate::client::{no_progress, text_position, Event};
-use crate::live::Harness;
+use crate::live::{tell, Harness};
 use crate::servers;
-use lsp_types::notification::DidOpenTextDocument;
+use lsp_types::notification::{DidCloseTextDocument, DidOpenTextDocument};
 use lsp_types::request::{Completion, GotoDefinition, HoverRequest, References, Rename};
 use lsp_types::{
-    CompletionParams, Diagnostic, DidOpenTextDocumentParams, GotoDefinitionParams, HoverParams,
-    ReferenceContext, ReferenceParams, RenameParams, TextDocumentItem, TextDocumentPositionParams,
-    Uri,
+    CompletionParams, Diagnostic, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    GotoDefinitionParams, HoverParams, ReferenceContext, ReferenceParams, RenameParams,
+    TextDocumentIdentifier, TextDocumentItem, TextDocumentPositionParams, Uri,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -467,7 +467,11 @@ fn jdtls_imports_a_gradle_project_offline() {
         "a daemon is listed in {}",
         users.display()
     );
-    // Daemons outlive their client: this one is stopped.
+    stop_daemon(&fx);
+}
+
+/// Daemons outlive their client: the import's is stopped.
+fn stop_daemon(fx: &Fixture) {
     let home = fx.home();
     let stopped = std::process::Command::new(servers::find_on_path("gradle").unwrap())
         // An argument here, not a word of the variable: no quotes.
@@ -490,6 +494,129 @@ fn jdtls_imports_a_gradle_project_offline() {
         String::from_utf8_lossy(&stopped.stdout),
         String::from_utf8_lossy(&stopped.stderr)
     );
+}
+
+/// Whether an error among `found` holds `text`.
+fn says(found: &[Diagnostic], text: &str) -> bool {
+    found.iter().any(|d| {
+        d.severity == Some(lsp_types::DiagnosticSeverity::ERROR) && d.message.contains(text)
+    })
+}
+
+/// The files JDT LS is told of (`docs/java.md`, "The files JDT LS is told
+/// of"): it registers its watchers, watches nothing itself, and takes what
+/// another program did to a class from the notification. An open file told
+/// deleted is closed for it: its edits are heard again once it is opened
+/// anew, which the app does when the file is back.
+#[test]
+fn jdtls_follows_the_files_it_is_told_of() {
+    const USES: &str = "class Uses {\n    int a() {\n        return Extra.twice(2);\n    }\n}\n";
+    const EXTRA: &str =
+        "class Extra {\n    static int twice(int x) {\n        return x * 2;\n    }\n}\n";
+    let fx = Fixture::new(&[("src/Uses.java", USES)]);
+    let mut h = started!(fx, "jdtls", json!({}));
+    let uses = fx.uri("src/Uses.java");
+    let (used, extra) = (
+        fx.root.join("src/Uses.java"),
+        fx.root.join("src/Extra.java"),
+    );
+    open(&mut h, &uses, USES);
+    let unknown = |d: &[Diagnostic]| says(d, "Extra cannot be resolved");
+    assert!(!diagnostics(&mut h, &uses, 120, unknown).is_empty());
+    h.settle(3);
+    let watchers: Vec<String> = h
+        .client
+        .file_watchers()
+        .map(|w| serde_json::to_string(w).unwrap())
+        .collect();
+    for named in ["**/*.java", "**/*.gradle", "**/pom.xml"] {
+        assert!(watchers.iter().any(|w| w.contains(named)), "{watchers:?}");
+    }
+    #[cfg(target_os = "linux")]
+    assert_eq!(crate::live::inotify_watches(h.client.pid()), 0);
+
+    let published = |h: &mut Harness, what: &str, good: &dyn Fn(&[Diagnostic]) -> bool| {
+        let found = h.wait(60, |e| match e {
+            Event::Diagnostics(p) if same_file(&p.uri, &uses) => good(&p.diagnostics).then_some(()),
+            _ => None,
+        });
+        assert!(found.is_some(), "{what}");
+        h.settle(1);
+    };
+    std::fs::write(&extra, EXTRA).unwrap();
+    tell(&mut h, &[(&extra, 1)]);
+    published(&mut h, "created", &|d| d.is_empty());
+    std::fs::write(&extra, EXTRA.replace("twice", "thrice")).unwrap();
+    tell(&mut h, &[(&extra, 2)]);
+    published(&mut h, "changed", &|d| says(d, "twice(int) is undefined"));
+    std::fs::write(&extra, EXTRA).unwrap();
+    tell(&mut h, &[(&extra, 2)]);
+    published(&mut h, "changed back", &|d| d.is_empty());
+    std::fs::remove_file(&extra).unwrap();
+    tell(&mut h, &[(&extra, 3)]);
+    published(&mut h, "deleted", &unknown);
+
+    std::fs::remove_file(&used).unwrap();
+    tell(&mut h, &[(&used, 3)]);
+    h.settle(2);
+    std::fs::write(&used, USES).unwrap();
+    tell(&mut h, &[(&used, 1)]);
+    h.client
+        .notify::<DidCloseTextDocument>(DidCloseTextDocumentParams {
+            text_document: TextDocumentIdentifier { uri: uses.clone() },
+        });
+    open(&mut h, &uses, &USES.replace("Extra.", "Nowhere."));
+    published(&mut h, "opened again", &|d| {
+        says(d, "Nowhere cannot be resolved")
+    });
+}
+
+/// A build file another program changed is imported again once told, and
+/// not with `updateBuildConfiguration` `disabled` (Fleet's
+/// `gradle.autoImportOnSave` off).
+#[test]
+fn jdtls_imports_a_changed_build_file_it_is_told_of() {
+    let Some(gradle) = gradle_home() else {
+        eprintln!("skipped: no gradle on PATH");
+        return;
+    };
+    const USES: &str =
+        "package demo;\n\nclass Uses {\n    int g() {\n        return Gen.one();\n    }\n}\n";
+    const GEN: &str =
+        "package demo;\n\nclass Gen {\n    static int one() {\n        return 1;\n    }\n}\n";
+    for mode in ["automatic", "disabled"] {
+        let fx = Fixture::new(&[
+            ("build.gradle", BUILD_GRADLE),
+            ("settings.gradle", "rootProject.name = 'probe'\n"),
+            ("src/main/java/demo/Uses.java", USES),
+            ("gen/demo/Gen.java", GEN),
+        ]);
+        let settings = json!({
+            "weep.jdtls.import.gradle.wrapper.enabled": false,
+            "weep.jdtls.import.gradle.home": gradle.display().to_string(),
+            "weep.jdtls.configuration.updateBuildConfiguration": mode,
+        });
+        let mut h = started!(fx, "jdtls", settings);
+        let uses = fx.uri("src/main/java/demo/Uses.java");
+        open(&mut h, &uses, USES);
+        let unknown = |d: &[Diagnostic]| says(d, "Gen cannot be resolved");
+        assert!(!diagnostics(&mut h, &uses, 240, unknown).is_empty());
+        h.settle(4);
+        let build = fx.root.join("build.gradle");
+        let text = format!("{BUILD_GRADLE}sourceSets.main.java.srcDir 'gen'\n");
+        std::fs::write(&build, text).unwrap();
+        tell(&mut h, &[(&build, 2)]);
+        let secs = if mode == "automatic" { 120 } else { 15 };
+        let imported = h.wait(secs, |e| match e {
+            Event::Diagnostics(p) if same_file(&p.uri, &uses) => {
+                (!unknown(&p.diagnostics)).then_some(())
+            }
+            _ => None,
+        });
+        assert_eq!(imported.is_some(), mode == "automatic", "{mode}");
+        drop(h);
+        stop_daemon(&fx);
+    }
 }
 
 /// Whether a file named `name` is anywhere below `dir`.

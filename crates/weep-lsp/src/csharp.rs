@@ -1116,7 +1116,7 @@ fn csharp_servers_follow_the_files_they_are_told_of() {
             "{name}: {watchers:?}"
         );
         #[cfg(target_os = "linux")]
-        assert_eq!(inotify_watches(h.client.pid()), 0, "{name}");
+        assert_eq!(crate::live::inotify_watches(h.client.pid()), 0, "{name}");
 
         // Created, changed and deleted by another program.
         let text = "namespace Probe;\npublic static partial class Program { static int Missing() => 0; }\n";
@@ -1159,22 +1159,6 @@ fn csharp_servers_follow_the_files_they_are_told_of() {
             }
         }
     }
-}
-
-/// The inotify watches of the process `pid`.
-#[cfg(target_os = "linux")]
-fn inotify_watches(pid: u32) -> usize {
-    std::fs::read_dir(format!("/proc/{pid}/fdinfo"))
-        .unwrap()
-        .flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .flat_map(|t| {
-            t.lines()
-                .map(|l| l.starts_with("inotify"))
-                .collect::<Vec<_>>()
-        })
-        .filter(|is| *is)
-        .count()
 }
 
 /// A folder as the .NET tools name it: links resolved (macOS's temporary

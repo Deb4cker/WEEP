@@ -36,7 +36,7 @@ use futures::StreamExt;
 use gpui::{AnyElement, Task};
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 use weep_lsp::client::no_progress;
@@ -295,6 +295,8 @@ pub(super) struct Server {
     /// Its registered watchers, compiled, by the number of its
     /// registrations (`smart/watched.rs`).
     watchers: Option<(u64, Arc<watched::Watchers>)>,
+    /// The files open here it was told are deleted (`smart/watched.rs`).
+    gone: HashSet<PathBuf>,
     /// Its temporary folder (`TMPDIR` as it was started), where it may
     /// write files for the user to read (`smart/documents.rs`).
     temp: PathBuf,
@@ -1324,6 +1326,7 @@ impl Workspace {
             opens,
             opened: None,
             watchers: None,
+            gone: HashSet::new(),
             temp,
             _pump: pump,
         });
