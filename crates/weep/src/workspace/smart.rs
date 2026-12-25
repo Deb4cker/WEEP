@@ -65,8 +65,8 @@ pub(super) mod install; // M11: a missing server, and its install on a click (a 
 mod markup; // the web pack: schemas, colours, links
 mod projects; // the C# and F# pack's rung 1: projects a server is told, its log said
 mod rename;
-pub(super) mod source_header;
-mod watched; // the files the servers watch through WEEP // C and C++: clangd's switch between source and header
+pub(super) mod source_header; // C and C++: clangd's switch between source and header
+mod watched; // the files the servers watch through WEEP
 
 type Reply = Box<dyn FnOnce(&mut Workspace, Result<Value, ResponseError>, &mut Context<Workspace>)>;
 
