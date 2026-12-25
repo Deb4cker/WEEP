@@ -47,19 +47,20 @@ departure: Fleet has no Helix mode, so every id and key here is WEEP's own
 5. **One modal mode at a time; Helix mode wins.** With `vimEmulationEnabled` and
    `weep.helix.enabled` both on, Helix mode acts (`weep_settings::helix::modal`, a tested
    plain function): it is the one WEEP's own key asked for, where Fleet's key may come along
-   unasked in a Fleet settings file. A notification says so once a run. *For the owner to
-   confirm.*
+   unasked in a Fleet settings file. A notification says so once a run. *Confirmed by the owner,
+   2026-12-24.*
 6. **Carets**: block in normal mode, bar in insert, underline in select, as asked. Helix's
    own default is a block in all three; its documentation's example config has these three.
-   `[editor.cursor-shape]` and `:set cursor-shape.insert block` change them. *For the owner
-   to confirm.*
+   `[editor.cursor-shape]` and `:set cursor-shape.insert block` change them. *Confirmed by the owner,
+   2026-12-24.*
 7. **Ctrl chords**: by vim mode's rule, a list (`weep.helix.ctrlKeys`), default
    `dufboiaxwr`. Ctrl+C and Ctrl+S stay WEEP's copy and save (Helix's comment toggle is also
    Space `c`; its jumplist save has no other key). A listed chord is taken only where the
    engine binds it, and every Ctrl chord while a prompt is open. **Alt chords** need no list:
    one goes to the engine where its keymap binds it (`Alt-s`, `Alt-;`, `Alt-C`...), else on to
    WEEP's keymap; an Alt chord with Shift is read by the US layout (`Alt-:` is
-   Alt+Shift+`;`). *For the owner to confirm.*
+   Alt+Shift+`;`). *Confirmed by the owner,
+   2026-12-24.*
 8. **The IDE's keys are WEEP's actions** by their Fleet ids (below, "Space mode"), not
    pickers of Helix's own: WEEP's Goto panel, tools and popups take over from there with their
    own keys.
