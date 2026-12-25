@@ -47,6 +47,7 @@ mod packs; // packs with code: their instances, actions, outcomes and processes
 mod packs_live; // packs taking effect while WEEP runs: what went taken away, languages detected again
 pub(crate) use packs::packs_gone_globally;
 mod dotnet_tools; // the C# and F# pack's rung 6: NuGet packages checked, EF Core's commands
+mod kept_tools; // the panels' tools over a restart
 mod panel_keys; // a panel's tool tabs by keys, the tab's menu by `show-context-menu`
 mod plugins; // the Plugins tab's menus, install and Remove, the packs' notifications
 mod problems; // M12: the Problems tool's side (the common tools)
@@ -290,6 +291,53 @@ impl Tool {
         }
     }
 
+    /// The tool's name in `layout.json`, never to be changed: a tool that
+    /// is one of a kind, and the terminal, whose tab starts a new shell.
+    /// `None` for a tab whose content is gone with WEEP (a run, a console
+    /// and its output, a docked file) and for a pack's tool.
+    pub fn saved_name(self) -> Option<&'static str> {
+        Some(match self {
+            Tool::Bookmarks => "bookmarks",
+            Tool::Breakpoints => "breakpoints",
+            Tool::BuildOutput => "buildOutput",
+            Tool::CallHierarchy => "hierarchy",
+            Tool::Cargo => "buildTool",
+            Tool::Coverage => "coverage",
+            Tool::Database => "database",
+            Tool::Debug => "debug",
+            Tool::DebuggerConsole => "debuggerConsole",
+            Tool::Disassembly => "disassembly",
+            Tool::Files => "files",
+            Tool::Gallery => "gallery",
+            Tool::Git => "git",
+            Tool::History => "history",
+            Tool::Memory => "memory",
+            Tool::Notifications => "notifications",
+            Tool::DotnetPackages => "packages",
+            Tool::ParallelStacks => "parallelStacks",
+            Tool::Preview => "preview",
+            Tool::Problems => "problems",
+            Tool::Search => "search",
+            Tool::Snapshots => "snapshots",
+            Tool::Structure => "symbols",
+            Tool::Todo => "todo",
+            Tool::Terminal => "terminal",
+            Tool::Tests => "tests",
+            Tool::Run
+            | Tool::PythonConsole
+            | Tool::FsharpConsole
+            | Tool::QueryOutput
+            | Tool::Docked
+            | Tool::Pack(_) => return None,
+        })
+    }
+
+    /// The tool of a [`saved_name`](Self::saved_name); `None` for a name
+    /// another version of WEEP wrote.
+    pub fn of_saved(name: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.saved_name() == Some(name))
+    }
+
     pub fn icon(self) -> &'static str {
         match self {
             Tool::Bookmarks => "expui/gutter/bookmark",
@@ -526,13 +574,6 @@ impl Panel {
             self.halves.remove(ix);
             self.current = 0;
             self.ratio = 0.5;
-        }
-    }
-
-    fn layout(&self) -> PanelLayout {
-        PanelLayout {
-            open: self.open,
-            size: self.size,
         }
     }
 }
@@ -1316,6 +1357,9 @@ pub struct Workspace {
     /// The terminals (M5), by the id their panel tab carries.
     terminals: Vec<(usize, Entity<TerminalView>)>,
     next_terminal: usize,
+    /// The terminals that ran a debuggee, not a shell: not kept over a
+    /// restart.
+    debuggee_terminals: Vec<usize>,
     /// The Python pack's consoles, by their tabs' instance, and the one
     /// used last (where the editor's code goes).
     repls: Vec<(usize, Entity<crate::repl_tool::ReplView>)>,
@@ -1489,7 +1533,8 @@ impl Workspace {
             },
         )
         .detach();
-        let layout = Layout::load(&root);
+        let mut layout = Layout::load(&root);
+        let kept_tools = std::mem::take(&mut layout.tools);
         let name_menu = workspace_menu::NameState::load(&root);
         let locations = Self::load_locations(&root);
         let panels = [
@@ -1642,6 +1687,7 @@ impl Workspace {
             notifications_return: None,
             terminals: Vec::new(),
             next_terminal: 0,
+            debuggee_terminals: Vec::new(),
             repls: Vec::new(),
             next_repl: 0,
             last_repl: None,
@@ -1708,7 +1754,9 @@ impl Workspace {
         // M12: the bookmarks the same way, and the tool's events.
         this.init_bookmarks(window, cx);
         // `launchTerminalOnOpen`: a shell in the bottom panel, the editor keeping the focus.
-        if Self::settings(cx).launch_terminal_on_open() {
+        // The panels' tools as they were left (`workspace/kept_tools.rs`).
+        this.restore_tools(kept_tools, window, cx);
+        if Self::settings(cx).launch_terminal_on_open() && !this.show_restored_terminal() {
             this.new_terminal(None, false, window, cx);
         }
         this.refresh_git(cx);
@@ -1762,10 +1810,12 @@ impl Workspace {
     }
 
     fn layout(&self) -> Layout {
+        let [left, bottom, right] = self.kept_panels();
         Layout {
-            left: self.panels[0].layout(),
-            bottom: self.panels[1].layout(),
-            right: self.panels[2].layout(),
+            left: left.0,
+            bottom: bottom.0,
+            right: right.0,
+            tools: [left.1, bottom.1, right.1].map(Some),
             recent: self.recent.clone(),
             goto_preview_hidden: self.goto_preview_hidden,
             recent_runs: self.recent_runs.clone(),
