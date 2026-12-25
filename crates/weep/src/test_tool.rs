@@ -1083,16 +1083,35 @@ impl TestTool {
         if self.error.is_some() {
             return ("could not start".into(), theme.text_dangerous);
         }
-        match (self.stopping, self.exit) {
-            (true, Some(_)) => ("stopped".into(), theme.text_dangerous),
-            (_, Some(Some(0))) => ("passed".into(), theme.text_positive),
-            (_, Some(Some(_))) if self.tree.counts().failed > 0 => {
-                ("failed".into(), theme.text_dangerous)
-            }
-            (_, Some(Some(code))) => (format!("exit {code}"), theme.text_dangerous),
-            (_, Some(None)) => ("killed".into(), theme.text_dangerous),
-            (_, None) => (String::new(), theme.text_secondary),
-        }
+        let counts = self.tree.counts();
+        let (word, tone) = end_word(self.stopping, self.exit, counts.total(), counts.failed);
+        let colour = match tone {
+            Tone::Good => theme.text_positive,
+            Tone::Bad => theme.text_dangerous,
+            _ => theme.text_secondary,
+        };
+        (word, colour)
+    }
+}
+
+/// An ended run in a word, for the tui rule: `exit` is the process's end
+/// (`None` inside: killed), `total` and `failed` the tree's counts. A run
+/// that ended well with no test in its tree did not pass anything: "no
+/// tests" (a filter that matched none, a project that was not built).
+fn end_word(
+    stopping: bool,
+    exit: Option<Option<i32>>,
+    total: usize,
+    failed: usize,
+) -> (String, Tone) {
+    match (stopping, exit) {
+        (true, Some(_)) => ("stopped".into(), Tone::Bad),
+        (_, Some(Some(0))) if total == 0 => ("no tests".into(), Tone::Dim),
+        (_, Some(Some(0))) => ("passed".into(), Tone::Good),
+        (_, Some(Some(_))) if failed > 0 => ("failed".into(), Tone::Bad),
+        (_, Some(Some(code))) => (format!("exit {code}"), Tone::Bad),
+        (_, Some(None)) => ("killed".into(), Tone::Bad),
+        (_, None) => (String::new(), Tone::Dim),
     }
 }
 
@@ -2008,6 +2027,20 @@ impl TestTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_of_no_test_did_not_pass() {
+        assert_eq!(end_word(false, Some(Some(0)), 3, 0).0, "passed");
+        assert_eq!(
+            end_word(false, Some(Some(0)), 0, 0),
+            ("no tests".into(), Tone::Dim)
+        );
+        assert_eq!(end_word(false, Some(Some(1)), 3, 1).0, "failed");
+        assert_eq!(end_word(false, Some(Some(1)), 0, 0).0, "exit 1");
+        assert_eq!(end_word(true, Some(None), 3, 0).0, "stopped");
+        assert_eq!(end_word(false, Some(None), 3, 0).0, "killed");
+        assert_eq!(end_word(false, None, 0, 0).0, "");
+    }
     use weep_run::testing::command::DIALECT;
     use weep_run::testing::{Binary, BinaryKind, Outcome, Suite};
 
