@@ -2638,7 +2638,7 @@ mod tests {
     fn a_caret_added_to_a_row_goes_by_the_views_columns() {
         // The view draws 3 columns before every other row's text.
         let buffer = Buffer::new("abcdef\nabcdef\nx\nabcdef");
-        let drawn = |row: usize| if row % 2 == 0 { 3 } else { 0 };
+        let drawn = |row: usize| if row.is_multiple_of(2) { 3 } else { 0 };
         let mut cursor = Cursor::new(&buffer);
         cursor.set_cursor(&buffer, 2);
         for _ in 0..3 {

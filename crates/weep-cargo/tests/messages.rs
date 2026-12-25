@@ -21,7 +21,6 @@ const CRLF_RS: &str = if cfg!(windows) {
 
 /// `lib.rs` with LF, `crlf.rs` with CRLF and a BOM; warnings with
 /// machine-applicable fixes on lines with multi-byte chars.
-
 fn fixture() -> Fixture {
     Fixture::new(&[
         (

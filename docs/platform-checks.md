@@ -58,6 +58,50 @@ and Win32 as Wine has them; nothing about Windows' own behaviour.
 - The app's own tests, `tools/windows/cross.sh test -p weep --bins`: 895 passed (py_debug's
   two among them, after their expected paths were joined as Windows joins them).
 
+### 2026-12-24: the warnings, the script, the day's gpui-free crates
+
+From Linux, `int/2026-12-24` at `28486327` and the lane `clippy-wine` on it (rustc 1.100,
+MinGW-w64 13 and Wine from nixpkgs).
+
+- The script: it failed at `aws-lc-sys` (`sched.h` not found; ureq 3.6 brings aws-lc-rs) until
+  `CFLAGS_x86_64_pc_windows_gnu` named MinGW's pthreads headers; it sets that itself now, from
+  the same `windows.pthreads` whose library it already linked. With no source tarball of the
+  rustc in the store it ended without its message (`ls` failing under `pipefail`); now it
+  fetches `rustc.src` when `<nixpkgs>`' rustc is the one in use and else names the command
+  that fetches the tarball (the message was seen with a made-up version; the fetch itself was
+  not run through the script, as this machine has the tarball).
+- `tools/windows/cross.sh check --workspace --all-targets` and `… clippy --workspace
+  --all-targets`, with nothing in the environment: both compile, the app included, and print
+  no warning (before: 38 on the cross clippy, 35 on Linux's `cargo clippy --workspace
+  --all-targets`, 39 places between them; Linux's prints none now either). Where the
+  code stays as it was, an `allow` on the item says why: mostly long types and other matters
+  of style, and two more. rustls 0.23.48 deprecates ring's `default_provider` (`weep-db`'s
+  `tls.rs`; the other provider is aws-lc-rs', which ureq 3.6 links already; changing it is
+  the owner's choice), and clippy's `missing_const_for_thread_local` asks windows-gnu for
+  the `const` that is there (`focus_cycle.rs`, `list.rs`).
+- `tools/windows/cross.sh test -p weep-http -p weep-helix -p weep-repl -p weep-toolchain
+  -p weep-pyproject -p weep-terminal -p weep-lang -p weep-pack -p weep-settings -p weep-run
+  --no-fail-fast -- --nocapture` (libraries, integration and doc tests; a skipped test counts
+  as passed, and says so only with `--nocapture`), after the two fixes below:
+
+| Crate | Passed | Failed, and why | Skipped inside (no such tool in the Wine prefix) |
+|---|---|---|---|
+| weep-http (lib, `server`) | 21, 9 | none (the 127.0.0.1 server's tests ran) | none |
+| weep-helix (lib, `app`, `real_hx`, `table`) | 9, 12, 1, 1 | none | 1 (`hx`); the shell keys' three rows are `cfg(unix)` |
+| weep-repl (lib; the history file's tests ran) | 47 | none | 11 (`python3`), 4 (F# Interactive: no .NET) |
+| weep-toolchain (lib) | 106 | 1, Wine's: `rust::this_machines_toolchains` (no Rust in the prefix) | 8 (`jvm::`' quoted `JAVA_TOOL_OPTIONS` among them: no JDK; `jvm::`' other test ran) |
+| weep-pyproject (lib, `installers`) | 58, 4 | none | 6, 4 |
+| weep-terminal (lib; `status` ran) | 64 | 1, Wine's: `terminal::tests::echoes_through_a_shell` (it takes PowerShell, and Wine's `powershell.exe` is a stub that prints nothing; with the stub out of the way it takes `cmd` and passes) | the PTY tests are `cfg(unix)` |
+| weep-lang (lib, `swap`) | 42, 1 | none | none |
+| weep-pack (lib, `reload`) | 39, 1 | 1, Wine's: `install::tests::an_update_over_a_folder_in_use…` (Wine renames a folder with a file open in it, Windows does not; Windows' CI runs it) | none |
+| weep-settings (lib) | 64 | none | none |
+| weep-run (lib, a doc test) | 341, 1 | 2, Wine's: `testing::tests::a_build_that_fails…` and `…reports_as_text_without_a_helper` start `cargo` (none in the prefix) | 52 |
+
+- Found and fixed, both the tests': `weep-run`'s `http::tests::a_row_resolves_to_the_launcher…`
+  expected Unix's join (`/w/api/a.http` where Windows joins `/w\api/a.http`); `weep-helix`'s
+  table ran its three shell rows through `sh`, `tr` and `grep`, now a `cfg(unix)` test of
+  their own. Nothing found in the code.
+
 ## First, the tests CI leaves out
 
 - **Windows**, with Node.js, js-debug (on `PATH`, or WEEP's install from the notification)

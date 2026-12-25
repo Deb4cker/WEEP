@@ -88,6 +88,8 @@ mod tests {
         }));
         let mut command = config.command(root, None).unwrap();
         assert_eq!(Path::new(&command.program), weep_http::launcher::program());
+        // As the platform joins it: `/w\api/a.http` on Windows.
+        let file = root.join("api/a.http").to_string_lossy().into_owned();
         assert_eq!(
             command.args,
             [
@@ -95,7 +97,7 @@ mod tests {
                 "--root",
                 "/w",
                 "--file",
-                "/w/api/a.http",
+                file.as_str(),
                 "--request",
                 "login"
             ]

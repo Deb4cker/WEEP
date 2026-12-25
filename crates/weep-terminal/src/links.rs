@@ -765,11 +765,11 @@ mod tests {
             // A program's hyperlink cut by the top keeps its URI.
             let mut snap = grid(10, &[("rest here ", false)]);
             snap.lead = edge(10, &["link text "]);
-            for col in 0..10 {
-                snap.lead[col].hyperlink = Some(0);
+            for cell in &mut snap.lead[..10] {
+                cell.hyperlink = Some(0);
             }
-            for col in 0..4 {
-                snap.cells[col].hyperlink = Some(0);
+            for cell in &mut snap.cells[..4] {
+                cell.hyperlink = Some(0);
             }
             snap.hyperlinks = vec!["https://d.org/".into()];
             let links = grid_links(&snap, r);
@@ -791,8 +791,8 @@ mod tests {
     fn a_programs_hyperlink_wins_over_what_its_text_reads_as() {
         with(FILES, |r| {
             let mut snap = grid(30, &[("docs https://a.org/ end", false)]);
-            for col in 0..19 {
-                snap.cells[col].hyperlink = Some(0);
+            for cell in &mut snap.cells[..19] {
+                cell.hyperlink = Some(0);
             }
             snap.hyperlinks = vec!["https://b.org/".into()];
             let links = grid_links(&snap, r);

@@ -1625,7 +1625,7 @@ impl Workspace {
             return;
         }
         let every = (settings.git_fetch_interval_min() * 60.).round().max(1.) as u32;
-        if self.disk_ticks % every != 0 {
+        if !self.disk_ticks.is_multiple_of(every) {
             return;
         }
         let Some(repo) = self.repo.clone() else {
@@ -1658,7 +1658,7 @@ impl Workspace {
     fn check_disk(&mut self, cx: &mut Context<Self>) {
         self.disk_ticks = self.disk_ticks.wrapping_add(1);
         // A poll that finds the last refresh still reading skips its turn.
-        if self.disk_ticks % 5 == 0 && !self.git_refreshing {
+        if self.disk_ticks.is_multiple_of(5) && !self.git_refreshing {
             self.refresh_git(cx);
         }
         self.auto_fetch(cx);

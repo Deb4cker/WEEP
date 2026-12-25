@@ -1095,8 +1095,8 @@ mode (`docs/helix.md`, at the owner's ask), Bookmarks' mnemonics and lists
 (M12's section), and the leftovers of the Python, Go and Java and Kotlin
 packs (each pack's document, its dated section). The joined tree: every
 test of the workspace passes on Linux, it type-checks for Windows
-(`tools/windows/cross.sh check`, which on this machine needs MinGW's
-pthreads include for `aws-lc-sys`), and its quiet test against the base
+(`tools/windows/cross.sh check`, which finds MinGW's pthreads include
+for `aws-lc-sys` itself since), and its quiet test against the base
 (61 scenes, both builds under `strace`) starts no program the base does
 not; of 458 shots 383 are equal, the others the new Settings rows, the
 Plugins tab's count, the bookmarks scene itself, fixture names, carets and
