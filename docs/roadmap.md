@@ -1114,6 +1114,21 @@ height after a zoom step until something else repainted. Helix mode's
 key hints keep clear of a toast, and a run tab's cut command line has its
 whole in a tooltip (`docs/fleet-probe.md`, "Late frames").
 
+A second round of six lanes was joined the same day: `clippy-wine` (no
+compiler warning on Linux or in the Windows cross check, the libraries'
+tests under Wine), `tab-fill` (above), `hierarchy` (M12's section), `http-2`
+(`docs/http.md`), `helix-2` (`docs/helix.md`) and `dotnet-left`
+(`docs/csharp.md`). The joined tree: every test of the workspace passes on
+Linux, clippy has no warning there, it type-checks for Windows. Its quiet test
+against the first join (61 scenes, both builds under `strace`): both start the
+same programs; of 469 shots 403 are equal. The others, of which one of each
+kind was opened but for the `helix` scene's: tab fills and the badge now
+right, Helix mode's new Settings rows, the `helix` scene itself, fixture
+names, carets, the language server's timing.
+Seen there, in both builds and left: a tab row that gets narrower (a panel
+opened by a drag) does not bring its selected tab back into view; what Fleet
+does then is not recorded. Nothing of it has run on macOS or Windows.
+
 #### M10 Close the Fleet base (M; built and measured 2026-12-02 on Linux, macOS and Windows unseen)
 
 JetBrains stopped Fleet in December 2025, so 1.48 is the last version and a
