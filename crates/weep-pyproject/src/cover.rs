@@ -164,7 +164,8 @@ pub fn uv_project_without_environment(
 /// the line that makes one (estimate, WEEP's own words).
 pub fn no_uv_environment(root: &Path) -> String {
     format!(
-        "the uv project {} has no environment yet: `uv sync` there makes it (WEEP makes none          unasked)",
+        "the uv project {} has no environment yet: `uv sync` there makes it (WEEP makes none \
+         unasked)",
         root.display()
     )
 }

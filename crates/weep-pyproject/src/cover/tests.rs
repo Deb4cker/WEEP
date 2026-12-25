@@ -389,7 +389,7 @@ fn a_uv_project_without_an_environment_is_said() {
     let said = missing_without_environment("pytest-cov", &root, Some(&system));
     assert!(
         said.starts_with("pytest-cov is not installed in the interpreter the tests ran under (")
-            && said.contains("has no environment yet: `uv sync` there makes it")
+            && said.contains("makes it (WEEP makes none unasked)")
             && said.ends_with("then: uv add --dev pytest-cov"),
         "{said}"
     );
