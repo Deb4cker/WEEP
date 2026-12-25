@@ -526,7 +526,8 @@ mod tests {
                 Route::Engine
             );
         }
-        for ch in ['v', 's', 'p', 'n', 'l', 'k', 't'] {
+        // Ctrl+digit too: the bookmarks' jumps, in every mode.
+        for ch in ['v', 's', 'p', 'n', 'l', 'k', 't', '2', '6'] {
             assert_eq!(
                 route(&ks(&format!("ctrl-{ch}")), n, false, c),
                 Route::Keymap
