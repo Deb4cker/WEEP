@@ -978,8 +978,15 @@ tools from a lane's worktree, no WEEP window opened. What needs the app stays op
     one link at the line (`links::a_windows_frames_drive_is_part_of_its_path`). The test jump
     joined `tests/FooTests.cs` onto the root with a `/` (fixed: part by part; compiled, not
     seen). The classes from JSON compile (`rung6_tests`); the clipboard was not seen.
+12. Added 2026-12-24 (`docs/csharp.md`, "What was left, taken up"), seen on Linux only: Stop on
+    a debugged `dotnet test` ends the run and its test host (look for `testhost` and `dotnet` in
+    the process list), while Stop after an attach by pid leaves the program running; the Restore
+    link on Roslyn's and FsAutoComplete's notices, and the errors gone once the server has
+    started again; `C:\…\Bad.cs(4,26)` in a build's run tab a link at the place; a completion in
+    `Directory.Packages.props`; whether `DOTNET_CLI_HOME` moves the user's `NuGet.Config` on
+    Windows (WEEP does not follow it there).
 
-macOS (Intel and Apple Silicon): items 1 to 11 with the paths' usual forms (the user's
+macOS (Intel and Apple Silicon): items 1 to 12 with the paths' usual forms (the user's
 `NuGet.Config` is `~/.nuget/NuGet/NuGet.Config`, WEEP's folders under `~/Library`), Ctrl+C in
 F# Interactive as SIGINT, and the short `TMPDIR` .NET's sockets need (104 bytes there). Rung
 4's debugger on Apple Silicon is netcoredbg 3.2.0-1092, installed on the click.

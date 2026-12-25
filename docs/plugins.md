@@ -127,6 +127,10 @@ A pack is a folder:
   regular expressions with the groups `path` and `line` (and an optional `column`) for the
   places the language's tools print their own way, made links in run, debug and test output
   and the terminal while the language is present (a .NET stack frame's `in <path>:line <n>`).
+  Two more came on `lane/dotnet-left`: a language's `manifests_beside`, files that get its
+  manifest help only beside one of its `manifests` (`Directory.Packages.props`), and a server's
+  `project_said`, a notification of a loaded project read for what the project lacks (its
+  fields in `docs/weep-ids.md`).
   A server's `bundles` (the Java and Kotlin pack's rung 4, `docs/java.md`,
   "Rung 4: debug") names plugins the server loads from files handed at its start, `bundles =
   { at = "bundles", names = ["java-debug"] }`: each name's file, where it is on this machine

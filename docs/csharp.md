@@ -439,24 +439,30 @@ re-read when a rung is built.
 ### D. Waiting on a decision or a check
 
 1. Razor and Blazor beyond rung 0 (decision 10).
-2. The "..." refactorings with options (Extract Interface's members, Extract Base Class, Pull
+2. ~~The "..." refactorings with options (Extract Interface's members, Extract Base Class, Pull
    Members Up, Move to Namespace): whether roslyn-ls lets a client answer the options;
-   meanwhile what it does with its defaults, or nothing.
-3. Hot Reload while debugging through `dotnet watch` with netcoredbg attached: whether the
-   runtime applies the deltas with a debugger attached is not determined. Rung 4 refuses a
-   `weep.dotnet-watch` row's Debug in words.
+   meanwhile what it does with its defaults, or nothing.~~ Settled 2026-12-24 on roslyn-ls
+   5.7.0: "Extract interface..." resolves straight to an edit made with Roslyn's defaults
+   (every public member, `IShape` for `Shape`) and no option is asked of the client. WEEP
+   applies it as any fix; a dialog of options stays in A.
+3. ~~Hot Reload while debugging through `dotnet watch` with netcoredbg attached: whether the
+   runtime applies the deltas with a debugger attached is not determined.~~ Settled 2026-12-24
+   (SDK 10.0.404, netcoredbg 3.1.3-1062): `dotnet watch` says "Assembly updates cannot be
+   applied while a debugger is attached" and stops applying to that process. Rung 4's refusal
+   of a `weep.dotnet-watch` row's Debug stands.
 4. C# Interactive: no REPL in the SDK; `dotnet-script` (MIT) or `csharprepl` (MPL-2.0) where
    the user has one, if the owner wants the row.
 5. Blazor WebAssembly debugging through Microsoft's debug proxy under js-debug: unverified.
 6. Completion and checks in project files (MSBuild properties, items, targets): a community
    MSBuild server exists (recalled, unchecked); package versions come from decision 8.
-7. Roslyn's syntax tree view: roslyn-ls's syntax-tree request (recalled) to check.
+7. ~~Roslyn's syntax tree view: roslyn-ls's syntax-tree request (recalled) to check.~~ Settled
+   2026-12-24: 5.7.0-1.26220.12's assemblies name no such request, so there is nothing to ask.
 8. ~~The debugger on macOS Apple silicon: no netcoredbg release for it.~~ Settled 2026-12-22:
    3.2.0-1092 has one, installed on the click as the other systems' are.
 9. ~~Debugging a test from its icon: rides on decision 4's protocol.~~ Settled at rung 4:
    `VSTEST_HOST_DEBUG=1` and netcoredbg's attach, from the icon and the Tests tool.
-10. Microsoft.Testing.Platform projects (TUnit; xUnit v3 and MSTest in that mode): their output
-    and TRX to check before rung 3.
+10. ~~Microsoft.Testing.Platform projects (TUnit; xUnit v3 and MSTest in that mode): their output
+    and TRX to check before rung 3.~~ Settled at rung 3 ("Rung 3: tests").
 11. ~~Coverage: coverlet's collector writes Cobertura (a reader to write; whether the SDK 10 test
     templates reference it is not determined), `coverlet.msbuild` writes lcov (a package the
     project must have); `dotnet-coverage` is closed and not used.~~ Settled at rung 5: the
@@ -1058,8 +1064,8 @@ click), no choice among several solutions but WEEP's plainest rule.
 
 **Left after C#'s rung 1**: the Restore offer on the notice (rung 5); workspace diagnostics
 into the Problems tool; code lens counts, call and type hierarchy reach the common tools as any
-server's and were not looked at one by one; roslyn-ls' `_vs_onAutoInsert` (`///` doc stubs) and
-its `"..."` refactorings' options (D.2); Razor (decision 10); the install on a click not run
+server's and were not looked at one by one; roslyn-ls' `_vs_onAutoInsert` (`///` doc stubs);
+Razor (decision 10); the install on a click not run
 against nuget.org by WEEP (rule 4; the package was installed by hand once).
 
 ### Rung 2: run
@@ -1439,8 +1445,8 @@ Not seen: an MSTest or NUnit run on screen (tested), the platform's refusal on s
 the offered test rows in the Run & Debug popup (tested). A probe artefact met on the way: WEEP
 started from a `nix-shell --run` kept that shell's `TMPDIR`, removed when it exited, and F#'s
 build then failed in MSBuild ("MSB1025 ... FileNotFoundException"); started with a lasting
-`TMPDIR` it ran (WEEP's .NET environment replaces a `TMPDIR` only when it is too long, not when
-it is gone: left).
+`TMPDIR` it ran (WEEP's .NET environment replaced a `TMPDIR` only when it was too long; since
+2026-12-24 also when it is gone, "What was left, taken up").
 
 **Left after rung 3**: Debug of a test (rung 4: `VSTEST_HOST_DEBUG=1` and netcoredbg's attach,
 decision 4; built, "Rung 4: debug"); Microsoft.Testing.Platform's runs (above); a test's place before it runs (TRX has
@@ -1641,9 +1647,8 @@ system's `dotnet` on `PATH` in both runs, a scratch `HOME`, git's global and sys
 | Shots | 90 a build: 82 the same to the pixel. The 8 others: the caret's blink (a 4 px box in `debug-rest` `quick-evaluate`, `debug` `ended` and `floating-panel-hover`, `panels` `left-hidden`, `smart` `parameter-info`), the attach dialog's process ids (`debug` `attach`), and the moment rust-analyzer and `cargo check` answered (`debug-rest` `file`: inlay hints and "cargo check" in one build's shot and not the other's; `run` `run-json`: the status bar's check) |
 
 **Left after rung 4**: the Breakpoints tool's extras (the owner's choice, above); a test host
-attached to outlives WEEP's end while stopped (seen once: the probe's window closed during a
-debugged test left `testhost.dll` waiting; the `dotnet test` WEEP started is killed with the
-session, its test host is not of netcoredbg's group nor killed with it); F# scripts
+left waiting when WEEP itself is killed during a debugged test (seen once, the probe's window
+closed under it; Stop and a normal quit end it, seen 2026-12-24); F# scripts
 under the debugger; attach to a process started outside WEEP with another `TMPDIR`
 (netcoredbg cannot reach its pipes; not said in WEEP's words); `justMyCode` on attach seems not
 to apply (the Release-build warnings came with it false; not checked further); netcoredbg's
@@ -1807,8 +1812,7 @@ other manifest helps place theirs after the version's text); a project file's la
 - No MSBuild evaluation: a property set by a condition, an import or `Directory.Build.targets`
   is not seen (the first written value counts); a project a solution names through a property
   is not found; `.vbproj` and other project types are listed and built, not read.
-- Package help in `Directory.Packages.props` and `Directory.Build.props` (they have no row;
-  the reader takes `PackageVersion` already); a `packageSourceMapping` is not read (any other
+- A `packageSourceMapping` is not read (any other
   source refuses the lookups whole); vulnerabilities (rung 6's list); floating versions and
   ranges are not judged; a `globalPackagesFolder` of a `NuGet.Config` is not read.
 - The registration's older pages are not fetched: a deprecation or an unlisted mark is known
@@ -2150,7 +2154,7 @@ workspace edit applies text only; Roslyn's "Move type to file" needs it); F# Int
 reading standard input (`stdin` is the entries' pipe; refused), an entry left inside an open
 string or comment that swallows the sentinel (Restart frees it), the version line names
 `dotnet` bare (the toolchain's path is not resolved for the line), project references sent
-(Rider's "Send References"), debugging in FSI, the history kept between runs; EF: EF6,
+(Rider's "Send References"), debugging in FSI; EF: EF6,
 `dbcontext scaffold`, the commands as run.json rows (a run tab's rerun repeats one), a
 `--framework` for a multi-targeted project; packages: a vulnerable package's row in the
 Problems tool while its project file is open (the document's own problems win there), the
@@ -2247,8 +2251,8 @@ the join").
   at every read); **Ctrl+click on the second row of a wrapped link in a run tab did nothing**
   (6a's links in the run tool: both rows' elements had one id; the row's start is in it now).
   Each of the four seen fixed on a second build, in both skins where both had it.
-- Found and left (in "Left" below): the tui Tests tool's "passed" over a run of no test, stale
-  diagnostics after a restore, the default button of Drop Database's dialog.
+- Found and left (the first two taken up on 2026-12-24, "What was left, taken up"): the tui
+  Tests tool's "passed" over a run of no test, stale diagnostics after a restore, the default button of Drop Database's dialog.
 
 #### What was tested, and against what
 
@@ -2329,23 +2333,17 @@ change no start and add no tool.
 #### Left
 
 - Everything in the lanes' own "Left" lists that the join did not take up: no MSBuild
-  evaluation; package help in `Directory.Packages.props`; `packageSourceMapping`; Fleet's
+  evaluation; `packageSourceMapping`; Fleet's
   dependency and new-project ids; an IL grammar; a view following the caret; EF6 and
   `dbcontext scaffold`; EF's commands as run.json rows; the check per framework; a file
   operation in a fix.
 - The IL view's build is not rung 5's (above). The Restore link restores the project the
   notice names, not the solution.
 - `.slnf` has no "Check Packages" (`dotnet list package` takes no filter file).
-- The packages' check reads the user's `NuGet.Config` where the help does (`~/.nuget/NuGet`,
-  else the XDG folder); a `DOTNET_CLI_HOME` that moves it is not followed, so the refusal and
-  `dotnet` could disagree about the user's sources.
 - `dotnet-ef` installed on the click is nuget.org's newest (11.0.1 on the day, against EF Core
   10.0.2: it worked); no version is pinned for either tool.
-- Seen and not fixed, none of them the join's: the tui Tests tool's rule says "passed" over a
-  run in which no test ran; a file's diagnostics stay stale for at least 45 seconds after a
-  restore (roslyn-ls falls back to its own file watcher); a run tab's long command line is clipped under the Rerun
-  button; MSBuild's `file(line,col)` in a run tab is no link (the Problems tool has it); the
-  deprecated package's problem has no code; a failed IL build of a project never restored
+- Seen and not fixed, none of them the join's: a run tab's long command line is clipped under
+  the Rerun button; the deprecated package's problem has no code; a failed IL build of a project never restored
   leaves `bin/` and `obj/` folders in it; the Fleet skin's cards cut any other long message at
   three lines without an ellipsis.
 - macOS and Windows: nothing run; `docs/platform-checks.md`, "C# and F#, rungs 5 and 6".
@@ -2411,6 +2409,73 @@ The owner on 2026-12-22, on the join's points: 1 (the NuGet Packages tool from a
 alone), 2 (the check refused for another source) and 4 (the active solution before the active
 file's project) stand as built.
 
+### What was left, taken up (2026-12-24, `lane/dotnet-left`)
+
+A pass over the "Left" lists above; each list says what remains. Linux only: SDK 10.0.404 (runtime 10.0.15), netcoredbg 3.1.3-1062, roslyn-ls 5.7.0-1.26220.12,
+FsAutoComplete 0.83.0, F# Interactive 15.2.404.0, xunit 2.9.3 under Microsoft.NET.Test.Sdk
+18.13.0. Nothing was fetched from nuget.org.
+
+#### Built
+
+- **A restore the server learns of.** roslyn-ls keeps a project's old errors after a restore: in
+  the experiments they were still there after 24 s and 90 s, also when `project/open` was sent
+  again. Told of `obj/project.assets.json` through a registered `didChangeWatchedFiles` it was
+  right in 4 s, but WEEP does not tell servers of files other programs change. So a server that
+  said a project is not restored is started again when a restore run from WEEP ends with exit 0
+  (`weep_run::dotnet::restores` reads the run's line; `servers_after_restore`,
+  `workspace/smart/projects.rs`). A server that said nothing keeps running. A restore typed in
+  a terminal is not noticed.
+- **F#'s not-restored notice.** FsAutoComplete says nothing of an unrestored project; its
+  `fsharp/notifyWorkspace` names the project and its package references, and
+  its `RestoreSuccess` is `true` either way. The row's `project_said` reads the notification:
+  no `obj/project.assets.json` beside the project and no package reference in the message is a
+  project not restored, said once with the Restore link. The package list keeps a project
+  restored elsewhere (`UseArtifactsOutput`) from being said.
+- **MSBuild's `file(line,col)` is a link** in run, debug and Tests output and the terminal: the
+  second of the C# and F# rows' `output_links`.
+- **Package help in `Directory.Packages.props`, `Directory.Build.props` and
+  `Directory.Build.targets`** (`manifests_beside` of the row `msbuild`), only while a project or
+  solution file is there too.
+- **`DOTNET_CLI_HOME`** is read before `HOME` for the user's `NuGet.Config` (`nuget.rs`) and the
+  packages folder (`sdks.rs`), as `dotnet nuget config paths` and `dotnet nuget locals` do. Not
+  on Windows, where it was not checked.
+- **A `TMPDIR` that is gone** is replaced by WEEP's short one: `dotnet build` of an F# project
+  dies in MSBuild under it.
+- **The tui Tests tool says "no tests"** over a run that ended well and ran none.
+
+#### Tested
+
+`weep-dap/tests/dotnet.rs` (9, against netcoredbg): stopping a debugged `dotnet test` ends the
+run and its test host, and closing an attached session leaves the program running.
+`weep-lsp`'s `a_project_loaded_without_its_restore_is_said` against FsAutoComplete. Unit tests
+beside each of the rest.
+
+#### Seen
+
+- **Stop** on a debugged test, both skins: `dotnet test`, the VSTest console, the test host,
+  netcoredbg and its watcher were there at the breakpoint and gone 4 s after Stop (the debug
+  toolbar's in the Fleet skin, the run tab's in the tui one). A quit at the breakpoint ends them
+  too. Attach by pid to a program started outside WEEP, then Stop (tui): netcoredbg gone, the
+  program still printing.
+- **The notices' Restore link**: Roslyn's in the Fleet skin, FsAutoComplete's in both. After
+  the click FsAutoComplete was right within 15 s; Roslyn took between 48 s and 2 min to load
+  the five-project folder again on a loaded machine.
+- **F# Interactive in the tui skin**: a send moves the caret to the next declaration; Tab puts
+  spaces and asks nothing; Up recalls, in a second console too, from
+  `console-history/fsharp/<workspace>.txt`.
+- The MSBuild link in both skins (Ctrl+click tried in the tui one); a completion of a
+  `PackageVersion` in both; "no tests"; an F# program run from a WEEP whose `TMPDIR` was
+  deleted.
+
+#### Left after it
+
+- A restore run in a terminal or by another program; roslyn-ls told of changed files instead of
+  started again (needs watched files in `weep-lsp`).
+- An offered F# row's icon is C#'s (rung 2's: the views get the run type alone).
+- `globalPackagesFolder` and `packageSourceMapping` of a `NuGet.Config`.
+- The owner's: Razor (D.1) and C# Interactive (D.4). Not checked: Blazor WebAssembly (D.5) and
+  an MSBuild server (D.6; it needs a fetch).
+
 ## What makes the tools show
 
 **Decided (rule 4)**: nothing of C# or F# shows or runs until a file of theirs is in the
@@ -2422,6 +2487,7 @@ CMake's and no clangd), while a configuration file with no build tool brings not
 | Thing | Shows or runs when (recommended) |
 |---|---|
 | The .NET build tool's tool, `weep/build/*` and Fleet's `dotnet/solution/*` in Goto and the keymap; reading the solution and project files | A `.sln`, `.slnx`, `.slnf`, `.csproj` or `.fsproj` in the index or root folder, never under what git ignores |
+| Package help in `Directory.Packages.props`, `Directory.Build.props` and `.targets` (the row's `manifests_beside`) | One of the files above is there too: alone they bring nothing |
 | The tool "NuGet Packages" and `weep/dotnet/packages/*` (rung 6, as joined) | The same files, or a C# or F# file: the packages' check is the build tool's "Check Packages". It runs nothing until Check Packages is pressed, and then only with `weep.nuget.registryLookups` on |
 | `weep/dotnet/restore` | A solution or project file (the build tool's own) |
 | IL and decompiled C# (`weep/dotnet/show-*`), EF Core's commands (`weep/dotnet/ef/*`) | A C# or F# file in the index |
@@ -2535,7 +2601,8 @@ To settle before the rung that needs it:
 - How many of the ~620 C# inspections outside the compiler's warnings and Unity's have a `CA`,
   `IDE` or analyzer-package twin, and how many of the ~356 context actions a Roslyn one (an
   id-by-id mapping of the probe's `raw/static/inspections-csharp.tsv`; a fixture per action).
-- Whether roslyn-ls lets a client answer its "..." refactorings' options (D.2).
+- ~~Whether roslyn-ls lets a client answer its "..." refactorings' options (D.2).~~ It does not:
+  its defaults are applied (2026-12-24).
 - ~~roslyn-ls's settings sections, its restore request, its metadata URIs, its choice among
   several solutions under `--autoLoadProjects`~~ (settled at rung 1, "Rung 1: C#'s server");
   its workspace diagnostics (seen offered, not asked).
