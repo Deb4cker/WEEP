@@ -23,13 +23,14 @@ pub struct Tooltip {
     /// A row's tooltip inside a menu ("Checkout 'feature'", the branch
     /// menu): it shows while the menu does.
     in_menu: bool,
-    /// The title over as many lines as it needs (a run tab's whole
-    /// command line).
+    /// The title over as many lines as it needs (a tab's path, a run tab's
+    /// whole command line).
     wrapped: bool,
 }
 
 impl Tooltip {
-    /// A builder for `.tooltip(...)`: one line of text.
+    /// A builder for `.tooltip(...)`: a line of text, or several where it is
+    /// longer than the box is wide (a tab's full path, as Fleet wraps it).
     pub fn text(title: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
         let title = title.into();
         move |window, cx| {
@@ -42,7 +43,7 @@ impl Tooltip {
                 pointer,
                 one_line: false,
                 in_menu: false,
-                wrapped: false,
+                wrapped: true,
             })
             .into()
         }
@@ -115,26 +116,6 @@ impl Tooltip {
         }
     }
 
-    /// The whole of a long text, wrapped in the tooltip's widest box: what
-    /// a row cut at its width says in full (a run tab's command line).
-    pub fn wrapped(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
-        let title = text.into();
-        move |window, cx| {
-            let title = title.clone();
-            let pointer = window.mouse_position();
-            cx.new(|_| Tooltip {
-                title,
-                detail: None,
-                shortcut: None,
-                pointer,
-                one_line: false,
-                in_menu: false,
-                wrapped: true,
-            })
-            .into()
-        }
-    }
-
     /// One line: the name, then the detail dimmed, cut with an ellipsis
     /// (Fleet's terminal tab: "Terminal zsh /tmp/claude-1000/-home-…", a box
     /// 403.5 wide, M10 editor forms, `terminal-linux`).
@@ -192,14 +173,16 @@ impl Tooltip {
                 .map(|s| 2 + Cell::text_cols(s))
                 .unwrap_or(0);
         let viewport = window.viewport_size();
+        // As many cells of text as the Fleet skin's widest box or the
+        // window takes.
+        let most = Cell::fit(px(m.tooltip_max_width), cell.w)
+            .min(Cell::fit(viewport.width, cell.w))
+            .saturating_sub(4)
+            .max(1);
         let (content, cols, rows) = match self.detail.clone() {
             // The whole text on as many rows as it takes, in the box of
-            // several lines, no wider than the Fleet skin's or the window.
-            None if self.wrapped => {
-                let most = Cell::fit(px(m.tooltip_max_width), cell.w)
-                    .min(Cell::fit(viewport.width, cell.w))
-                    .saturating_sub(4)
-                    .max(1);
+            // several lines.
+            None if self.wrapped && first > most => {
                 let lines = skin::wrap(&self.title, most);
                 let cols = lines.iter().map(|l| Cell::text_cols(l)).max().unwrap_or(0) + 4;
                 let rows = lines.len() + 2;

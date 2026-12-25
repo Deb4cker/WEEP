@@ -1500,7 +1500,7 @@ impl Render for RunView {
                 body.push(match whole.clone() {
                     Some(whole) => line
                         .id(ElementId::NamedInteger("run-command".into(), ix as u64))
-                        .tooltip(Tooltip::wrapped(whole))
+                        .tooltip(Tooltip::text(whole))
                         .into_any_element(),
                     None => line.into_any_element(),
                 });
@@ -1654,7 +1654,7 @@ impl RunView {
                     .min_w_0()
                     .overflow_hidden()
                     .text_color(theme.text_secondary)
-                    .when_some(head_whole, |d, whole| d.tooltip(Tooltip::wrapped(whole)))
+                    .when_some(head_whole, |d, whole| d.tooltip(Tooltip::text(whole)))
                     .child(command_text),
             )
             .child(gap())
@@ -1720,7 +1720,7 @@ impl RunView {
                         "run-command".into(),
                         piece.source as u64,
                     ))
-                    .tooltip(Tooltip::wrapped(piece.text.clone()))
+                    .tooltip(Tooltip::text(piece.text.clone()))
                     .into_any_element()
                 } else {
                     line.into_any_element()
