@@ -2244,6 +2244,14 @@ impl EditorView {
                 )
                 .into_any_element();
             out.push(badge);
+            out.extend(self.render_reload_projects(
+                status_top
+                    + px(margin_top + margin_pad + m.file_status_size + 2. * m.file_status_margin),
+                px(m.file_status_right) - shift,
+                &theme,
+                &m,
+                cx,
+            ));
         } else {
             let head = self.with_buffer(cx, |c, _| c.selection.head);
             let at_caret = problems
@@ -5096,7 +5104,13 @@ impl EditorView {
                 );
             }
             children.push(div().child(" ").into_any_element());
+            // Before the badge: a click on the badge stays where it was.
+            let reload = this.tui_reload_projects(cell, theme, cx);
             edges.top_end_cols = cols + 1;
+            if let Some((reload, cols)) = reload {
+                edges.top_end.push(reload);
+                edges.top_end_cols += cols;
+            }
             let open = this.problems_open;
             let e = editor.clone();
             edges.top_end.push(

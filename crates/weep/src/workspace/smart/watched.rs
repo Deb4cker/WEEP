@@ -12,6 +12,10 @@
 //!   file's folder (what a build generates): a look on the disk poll
 //!   (`weep_search::followed`), off the main thread.
 //!
+//! A Gradle file another program changed is not told: JDT LS would run the
+//! build's scripts. It waits for the click on Reload Projects
+//! (`pack::waits_for_reload`, `Workspace::projects_wait`).
+//!
 //! **Only the workspace is followed.** A watcher on a folder outside it (an
 //! SDK, a package cache) is taken and dropped ([`Watchers::new`]); no
 //! folder is walked or looked at because a server asked.
@@ -416,6 +420,7 @@ impl Workspace {
         }
         let mut told = Vec::new();
         let mut back = Vec::new();
+        let mut waits = false;
         for ix in 0..self.smart.servers.len() {
             if self.smart.servers[ix].exited || !self.smart.servers[ix].row.watched_files {
                 continue;
@@ -425,6 +430,12 @@ impl Workspace {
             let taken: Vec<(PathBuf, u32)> = changes
                 .iter()
                 .filter(|(p, kind)| p.starts_with(&server.root) && watchers.take(p, *kind))
+                .filter(|(p, _)| {
+                    let wait = crate::pack::waits_for_reload(server.row, p)
+                        && !crate::document::is_as_saved_here(p);
+                    waits |= wait;
+                    !wait
+                })
                 .cloned()
                 .collect();
             let events: Vec<Value> = taken
@@ -445,6 +456,9 @@ impl Workspace {
                     back.push((ix, path));
                 }
             }
+        }
+        if waits {
+            self.projects_wait(cx);
         }
         for (ix, path) in back {
             if let Some(doc) = self.document_at(&path, cx) {

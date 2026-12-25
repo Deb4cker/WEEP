@@ -108,6 +108,11 @@ pub(super) struct CargoState {
     /// the projects again, so it never counts.
     stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     stale: bool,
+    /// Whether a server waits to import a project again until the user
+    /// asks (`pack::waits_for_reload`), and whether the button that says
+    /// so was dismissed since.
+    waits: bool,
+    dismissed: bool,
     subscriptions: Vec<Subscription>,
     coverage_running: bool,
     /// The names of the rows a build tool's action started whose end reads
@@ -140,11 +145,37 @@ impl Workspace {
                 *at = modified(path);
             }
             self.cargo.stale = false;
+            self.cargo.dismissed = true;
             return;
         }
         if !self.cargo.stale && manifests_changed(&self.cargo.stamps) {
             self.set_projects_stale(true, cx);
         }
+    }
+
+    /// A server was not told of a changed build file, whose import runs
+    /// the build's scripts: Reload Projects shows until it is clicked or
+    /// dismissed.
+    pub(super) fn projects_wait(&mut self, cx: &mut Context<Self>) {
+        self.cargo.waits = true;
+        self.cargo.dismissed = false;
+        self.set_projects_stale(true, cx);
+    }
+
+    /// The projects are imported again by the servers that import them.
+    pub(super) fn import_projects_again(&mut self, cx: &mut Context<Self>) {
+        self.cargo.waits = false;
+        self.set_projects_stale(false, cx);
+        self.servers_import_again();
+    }
+
+    /// The user asked for the projects to be read again: where a build file
+    /// changed by another program's hand the servers import them too.
+    fn reload_projects(&mut self, cx: &mut Context<Self>) {
+        if self.cargo.waits || self.cargo.stale {
+            self.import_projects_again(cx);
+        }
+        self.load_build_projects(cx);
     }
 
     fn set_projects_stale(&mut self, stale: bool, cx: &mut Context<Self>) {
@@ -539,7 +570,9 @@ impl Workspace {
                 (p, at)
             })
             .collect();
-        self.set_projects_stale(false, cx);
+        // Read here, but still to be imported by a server.
+        let waits = self.cargo.waits && !self.cargo.dismissed;
+        self.set_projects_stale(waits, cx);
         self.cargo.read = found
             .iter()
             .map(|m| (m.tool.id.to_string(), m.paths.clone()))
@@ -728,7 +761,7 @@ impl Workspace {
 
     fn on_build_event(&mut self, event: BuildEvent, cx: &mut Context<Self>) {
         match event {
-            BuildEvent::Refresh => self.load_build_projects(cx),
+            BuildEvent::Refresh => self.reload_projects(cx),
             BuildEvent::Toggle { project, node } => {
                 let Some(shown) = self.cargo.model.projects.get(project) else {
                     return;
@@ -857,7 +890,7 @@ impl Workspace {
     fn cargo_refresh(&mut self, _: &CargoRefresh, window: &mut Window, cx: &mut Context<Self>) {
         if self.rung_answers(Rung::BuildTool, cx) {
             self.jump_to_tool(Tool::Cargo, window, cx);
-            self.load_build_projects(cx);
+            self.reload_projects(cx);
         }
     }
 

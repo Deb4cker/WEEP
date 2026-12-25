@@ -175,6 +175,9 @@ as UI), tmux and vim (status line, command line), Neovide (a grid editor on a GP
   "Sort by" menu (Line Number, Severity, the current one checked) under the pointer. The tabs
   end where the badge begins (`Edges::top_end_cols`, `skin::strip_cols`), a docked editor's
   tabs and ` + ` in a panel too: before 2026-12-25 the badge covered the last tab's end.
+- **Reload Projects** (2026-12-25; the tui skin showed nothing before): left of the badge in the
+  same edge, ` Reload Projects ` in `icon_blue` and ` × ` in `text_tertiary`, each filled when
+  hovered; ` Reload ` in an editor under 60 cells wide (an estimate). The font has no `↻`.
 - **Quick fixes (M10):** a box under the caret's row (over it when there is no room), the problem
   as its title (`✗ message`), a row per fix (the selected filled, a disabled one dim), "Preview fix
   Ctrl+P" set into the bottom edge; the preview a second box under it, a row per changed line: its

@@ -964,11 +964,16 @@ inotify watches: none, before and after.
 
 **Looked for as losses:**
 
-- **Imports.** A changed build file is imported by itself, offline and under the network's
-  guard: Gradle runs the project's scripts, as at the server's start (decision 3). A file whose
-  text is as last imported is not imported again, so "Reload project" and the notification do
-  not both import. Fleet's `gradle.autoImportOnSave` off: no import, whoever changed the file;
-  "Reload project" still does.
+- **Imports.** An import runs the project's Gradle scripts (offline and under the network's
+  guard), so since 2026-12-25 (the owner's choice) only the user starts one: a Gradle file
+  **saved in WEEP** is imported by itself (Fleet's `gradle.autoImportOnSave`; off, it is not),
+  one **another program changed** (a branch switched, a revert, a generator) is not told to JDT
+  LS at all (`pack::waits_for_reload`: `*.gradle`, `*.gradle.kts`, `gradle.properties`). Reload
+  Projects shows in the editor's corner instead; its click, and the Gradle tool's Refresh, send
+  `java/projectConfigurationUpdate`, which imports the whole build, a part's file too, also with
+  the setting off. Its ✕ leaves the change unimported until one of these, a save of a Gradle
+  file or the server's next start, which imports as ever (decision 3). A `pom.xml` is still
+  imported by itself. Before this the click read WEEP's own tree again and told JDT LS nothing.
 - **An open file deleted and there again** (a branch switched and back) was a loss: told of the
   deletion JDT LS drops its copy, and no later edit of the file was heard. WEEP now closes and
   opens such a file anew on a server it told of the deletion (`watched.rs`, `came_back`; every
@@ -985,7 +990,8 @@ created, changed, renamed (told 0.1 to 1 s after, right 0.6 s later), `build.gra
 outside, `App.java` deleted, back and typed in. In the tui skin: `build.gradle` saved in WEEP
 (imported, 4.3 s after it was told), `git checkout` of a branch with 400 more classes and another
 `build.gradle` (right after 3.2 s) and back (1.6 s), one import each. The same with
-`gradle.autoImportOnSave` off: the classes followed, nothing imported. The corner's Reload
+`gradle.autoImportOnSave` off: the classes followed, nothing imported. (Since 2026-12-25 an
+outside change waits for the click; see "Imports" above.) The corner's Reload
 Projects still shows for a build file changed outside: it reads WEEP's own tree again.
 
 **Left.** The Kotlin server was not looked at. Not checked: a large project, Maven in the app,

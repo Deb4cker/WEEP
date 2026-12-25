@@ -24,9 +24,11 @@ use crate::breakpoints::{BreakpointStore, Removed, Tracked};
 use crate::run_icons::{Generated, RunIcons};
 use gpui::{AppContext, Context, EventEmitter, Task};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Mutex;
 use weep_lsp::inlay::{Hint, Side};
 use weep_settings::{EditorConfig, EndOfLine, IndentStyle, Settings};
 use weep_syntax::{Fold, Highlighter, InputEdit, Language, Span, Symbol, SyntaxTree};
@@ -301,6 +303,26 @@ pub struct Document {
 
 fn modified_time(path: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
+}
+
+/// The files this process saved, each with its time on disk right after.
+static SAVED: Mutex<BTreeMap<PathBuf, std::time::SystemTime>> = Mutex::new(BTreeMap::new());
+
+/// Whether the file at `path` is on the disk as a save in WEEP left it: no
+/// other program (git among them) wrote it since.
+pub fn is_as_saved_here(path: &std::path::Path) -> bool {
+    let saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    let saved = saved.get(path).copied();
+    saved.is_some() && saved == modified_time(path)
+}
+
+/// `path` was just written by a save, its time on disk now `at`.
+fn saved_here(path: &std::path::Path, at: Option<std::time::SystemTime>) {
+    let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    match at {
+        Some(at) => saved.insert(path.to_path_buf(), at),
+        None => saved.remove(path),
+    };
 }
 
 /// Whether a file last read or written at `then` (none: it was not there)
@@ -740,6 +762,7 @@ impl Document {
         std::fs::write(&path, self.buffer.text_for_file())?;
         self.buffer.mark_saved();
         self.disk_modified = modified_time(&path);
+        saved_here(&path, self.disk_modified);
         self.conflict = false;
         cx.emit(DocumentEvent::Saved);
         cx.notify();

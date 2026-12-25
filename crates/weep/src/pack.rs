@@ -538,6 +538,19 @@ pub fn reimport_notification(
     ))
 }
 
+/// The Java and Kotlin pack: whether a server is told of `path`, changed
+/// by another program (git, say), only once the user clicks Reload
+/// Projects: JDT LS imports a Gradle build again when one of its files
+/// changes, and an import runs the build's scripts. A save in WEEP is the
+/// user's own doing and follows `gradle.autoImportOnSave`; a `pom.xml` is
+/// read, and runs nothing.
+pub fn waits_for_reload(server: &weep_lang::Server, path: &Path) -> bool {
+    server.id == "jdtls"
+        && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n.ends_with(".gradle") || n.ends_with(".gradle.kts") || n == "gradle.properties"
+        })
+}
+
 /// C and C++: the arguments a server is started with beside the user's
 /// own (`lsp.clangd.arguments`): clangd is told of a CMake build folder's
 /// `compile_commands.json` it would not find by itself (a preset's
@@ -2106,11 +2119,22 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         assert!(reimport_notification(jdtls, dir.path()).is_none());
+        for (name, waits) in [
+            ("build.gradle", true),
+            ("app/build.gradle.kts", true),
+            ("settings.gradle", true),
+            ("gradle.properties", true),
+            ("pom.xml", false),
+            ("src/main/java/App.java", false),
+        ] {
+            assert_eq!(waits_for_reload(jdtls, Path::new(name)), waits, "{name}");
+        }
         std::fs::write(dir.path().join("pom.xml"), "<project/>").unwrap();
         let (method, params) = reimport_notification(jdtls, dir.path()).unwrap();
         assert_eq!(method, "java/projectConfigurationUpdate");
         assert!(params["uri"].as_str().unwrap().ends_with("/pom.xml"));
         assert!(reimport_notification(other, dir.path()).is_none());
+        assert!(!waits_for_reload(other, Path::new("build.gradle")));
     }
 
     /// The Go pack's rung 3 (rule 4): the `go-test` rows offered and the

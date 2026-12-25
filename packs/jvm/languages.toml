@@ -128,7 +128,8 @@ roots = "workspace"
 # through edits and saves of the file that uses it, until it is told
 # (`docs/java.md`, "The files JDT LS is told of"). Told of a changed build
 # file it imports the project again, offline, unless Fleet's
-# `gradle.autoImportOnSave` is off.
+# `gradle.autoImportOnSave` is off. A Gradle file another program changed
+# it is not told of: that waits for Reload Projects.
 watched_files = true
 settings = "weep.jdtls"
 section = "java"

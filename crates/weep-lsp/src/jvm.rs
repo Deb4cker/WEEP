@@ -619,6 +619,61 @@ fn jdtls_imports_a_changed_build_file_it_is_told_of() {
     }
 }
 
+/// What Reload Projects sends (`java/projectConfigurationUpdate` for the
+/// root's settings file) imports a part's build file that was changed and
+/// not told of, also with `updateBuildConfiguration` `disabled`; before
+/// it, nothing is imported.
+#[test]
+fn jdtls_imports_a_parts_untold_build_file_when_asked() {
+    let Some(gradle) = gradle_home() else {
+        eprintln!("skipped: no gradle on PATH");
+        return;
+    };
+    const USES: &str =
+        "package demo;\n\nclass Uses {\n    int g() {\n        return Gen.one();\n    }\n}\n";
+    const GEN: &str =
+        "package demo;\n\nclass Gen {\n    static int one() {\n        return 1;\n    }\n}\n";
+    for mode in ["automatic", "disabled"] {
+        let fx = Fixture::new(&[
+            (
+                "settings.gradle",
+                "rootProject.name = 'probe'\ninclude 'app'\n",
+            ),
+            ("app/build.gradle", BUILD_GRADLE),
+            ("app/src/main/java/demo/Uses.java", USES),
+            ("app/gen/demo/Gen.java", GEN),
+        ]);
+        let settings = json!({
+            "weep.jdtls.import.gradle.wrapper.enabled": false,
+            "weep.jdtls.import.gradle.home": gradle.display().to_string(),
+            "weep.jdtls.configuration.updateBuildConfiguration": mode,
+        });
+        let mut h = started!(fx, "jdtls", settings);
+        let uses = fx.uri("app/src/main/java/demo/Uses.java");
+        open(&mut h, &uses, USES);
+        let unknown = |d: &[Diagnostic]| says(d, "Gen cannot be resolved");
+        assert!(!diagnostics(&mut h, &uses, 240, unknown).is_empty());
+        h.settle(4);
+        let text = format!("{BUILD_GRADLE}sourceSets.main.java.srcDir 'gen'\n");
+        std::fs::write(fx.root.join("app/build.gradle"), text).unwrap();
+        let known = |e: &Event| match e {
+            Event::Diagnostics(p) if same_file(&p.uri, &uses) => {
+                (!unknown(&p.diagnostics)).then_some(())
+            }
+            _ => None,
+        };
+        assert!(h.wait(10, known).is_none(), "{mode}: imported unasked");
+        let settings_file = fx.uri("settings.gradle");
+        h.client.notify_raw(
+            "java/projectConfigurationUpdate",
+            json!({ "uri": settings_file }),
+        );
+        assert!(h.wait(120, known).is_some(), "{mode}: not imported");
+        drop(h);
+        stop_daemon(&fx);
+    }
+}
+
 /// Whether a file named `name` is anywhere below `dir`.
 fn read_dir_below(dir: &Path, name: &str) -> bool {
     let mut stack = vec![dir.to_path_buf()];

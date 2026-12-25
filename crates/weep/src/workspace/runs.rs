@@ -605,7 +605,7 @@ impl Workspace {
                     // The Java and Kotlin pack: a reload's or a download's
                     // end is told to the server that imports the project.
                     if installed {
-                        this.servers_import_again();
+                        this.import_projects_again(cx);
                     }
                     // The C# and F# pack: a server that loaded a project
                     // without its packages does not see them come.
