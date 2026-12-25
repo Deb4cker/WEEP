@@ -372,6 +372,8 @@ pub fn checkbox(on: bool) -> &'static str {
 pub struct Edges {
     /// Set into the top edge at its right end, two cells in (a badge).
     pub top_end: Vec<AnyElement>,
+    /// The cells `top_end` takes: the strip ends where it begins.
+    pub top_end_cols: usize,
     /// Set into the bottom edge from the third column (key hints, a summary).
     pub bottom: Vec<AnyElement>,
     /// Laid over the right edge between the corners: one cell wide and
@@ -387,6 +389,19 @@ pub struct Edges {
     /// Vertical rules `(column, row)` in the frame's cells: from the rule
     /// across `row` (`┬`) down to the bottom edge (`┴`).
     pub vrules: Vec<(usize, usize)>,
+}
+
+/// The cells an island's strip has in a top edge of `cols` cells, `end` of
+/// them taken by what stands at its right end: two cells of frame are left
+/// at either end, and a tab never lies under a badge.
+pub fn strip_cols(cols: usize, end: usize) -> usize {
+    cols.saturating_sub(4).saturating_sub(end)
+}
+
+/// The fill of a label set into a frame's edge: a selected tab's colour is
+/// translucent, and the frame's line would run through its text.
+pub fn over_line(fill: Hsla, bg: Hsla) -> Hsla {
+    bg.blend(fill)
 }
 
 /// An island in the tui skin: `frame` round its whole cells (`grid`, read
@@ -479,6 +494,7 @@ pub fn framed_edges(
     let bg = theme.island_background;
     let Edges {
         top_end,
+        top_end_cols,
         bottom,
         right,
         ..
@@ -507,7 +523,7 @@ pub fn framed_edges(
                     .absolute()
                     .top_0()
                     .left(px(2. * cell.w))
-                    .max_w(px((cols - 4) as f32 * cell.w))
+                    .max_w(cell.cols(strip_cols(cols, top_end_cols)))
                     .overflow_hidden()
                     .flex()
                     .children(strip),
@@ -994,6 +1010,13 @@ pub fn section(
         )
 }
 
+/// `text` as the [`title`] of a [`section`] `cols` cells long whose button
+/// takes `end` cells, one from the rule's end: cut with `…` so that the
+/// title's own blank cell stays before the button.
+pub fn section_title(text: &str, cols: usize, end: usize) -> String {
+    fit_text(text, cols.saturating_sub(2 + 2 + end + 1))
+}
+
 /// An option toggle in whole cells, `[Aa]`: filled when on (reverse video),
 /// a hover fills it when off.
 pub fn toggle(
@@ -1210,6 +1233,41 @@ impl FrameBars {
 /// skin's tables (file glyphs, kind marks, empty tools, hints, buttons)
 /// and, more strictly than needed, the Fleet skin's words too, which
 /// today use no char the mono font lacks.
+#[cfg(test)]
+mod narrow_tests {
+    use super::*;
+
+    #[test]
+    fn a_strip_ends_where_the_edges_badge_begins() {
+        assert_eq!(strip_cols(80, 0), 76);
+        // ` ✗ 4 `.
+        assert_eq!(strip_cols(80, 5), 71);
+        assert_eq!(strip_cols(8, 5), 0);
+    }
+
+    #[test]
+    fn a_sections_title_leaves_its_button_a_blank_cell() {
+        let button = Cell::text_cols("[Refresh]");
+        assert_eq!(
+            section_title("1 result in 1 file", 40, button),
+            "1 result in 1 file"
+        );
+        for cols in 10..40 {
+            let shown = Cell::text_cols(&section_title("1 result in 1 file", cols, button));
+            // Two cells of rule, the title with its blanks, the button, a
+            // cell of rule.
+            assert!(shown == 0 || 2 + 1 + shown + 1 + button < cols, "{cols}");
+        }
+        assert_eq!(section_title("1 result in 1 file", 22, button), "1 resul…");
+    }
+
+    #[test]
+    fn a_selected_tabs_fill_hides_the_frames_line() {
+        let fill = over_line(gpui::hsla(0.6, 0.5, 0.5, 0.3), gpui::hsla(0., 0., 0.1, 1.));
+        assert_eq!(fill.a, 1.);
+    }
+}
+
 #[cfg(test)]
 mod glyph_tests {
     use std::collections::BTreeMap;

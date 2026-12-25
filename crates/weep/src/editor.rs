@@ -5083,8 +5083,10 @@ impl EditorView {
                 }
             }
             let mut children: Vec<gpui::AnyElement> = Vec::new();
+            let mut cols = 0;
             for (i, (text, color)) in parts.into_iter().enumerate() {
                 let gap = if i == 0 { " " } else { "  " };
+                cols += Cell::text_cols(gap) + Cell::text_cols(&text);
                 children.push(div().child(gap).into_any_element());
                 children.push(
                     div()
@@ -5094,6 +5096,7 @@ impl EditorView {
                 );
             }
             children.push(div().child(" ").into_any_element());
+            edges.top_end_cols = cols + 1;
             let open = this.problems_open;
             let e = editor.clone();
             edges.top_end.push(

@@ -3931,16 +3931,17 @@ impl Workspace {
                                 })
                                 .child("×"),
                         );
+                    let over_line = |fill| crate::skin::over_line(fill, theme.island_background);
                     let label = div()
                         .h(px(cell.h))
                         .flex()
                         .flex_shrink_0()
                         .map(|d| {
                             if focused {
-                                d.bg(theme.tab_bg_selected_focused)
+                                d.bg(over_line(theme.tab_bg_selected_focused))
                                     .text_color(theme.tab_text_selected)
                             } else if selected {
-                                d.bg(theme.tab_bg_selected)
+                                d.bg(over_line(theme.tab_bg_selected))
                                     .text_color(theme.tab_text_selected)
                             } else {
                                 d.bg(theme.island_background)
@@ -5347,6 +5348,7 @@ impl Workspace {
         // the selected one filled (reverse video while the panel has the
         // focus), the others plain text on the line, one cell of line after
         // each. A closable tab's `×` takes that cell on hover.
+        let over_line = |fill| crate::skin::over_line(fill, theme.island_background);
         let label = |text: String, active: bool, focused: bool| {
             let chars = text.chars().count();
             div()
@@ -5357,10 +5359,10 @@ impl Workspace {
                 .cursor_pointer()
                 .map(|d| {
                     if focused {
-                        d.bg(theme.tab_bg_selected_focused)
+                        d.bg(over_line(theme.tab_bg_selected_focused))
                             .text_color(theme.tab_text_selected)
                     } else if active {
-                        d.bg(theme.tab_bg_selected)
+                        d.bg(over_line(theme.tab_bg_selected))
                             .text_color(theme.tab_text_selected)
                     } else {
                         d.bg(theme.island_background)
@@ -5373,9 +5375,12 @@ impl Workspace {
         };
         // Every tab is in the strip; when they do not fit they scroll by
         // whole cells in the room before the ` + `, which keeps its place
-        // (the frame's top edge less two cells at either end and the
-        // three of the `+`), as Fleet's row does (`workspace/tab_strip.rs`).
-        let room = cols.saturating_sub(4).saturating_sub(3);
+        // (the frame's top edge less two cells at either end, a docked
+        // editor's badge and the three of the `+`), as Fleet's row does
+        // (`workspace/tab_strip.rs`).
+        let tab = panel.tools.get(panel.active).copied();
+        let edges = self.tool_tui_edges(tab, cell, theme, m, cx);
+        let room = crate::skin::strip_cols(cols, edges.top_end_cols).saturating_sub(3);
         let mut tabs: Vec<gpui::AnyElement> = Vec::new();
         for (slot, row) in self.half_row(side, h).into_iter().enumerate() {
             let ix = match row {
@@ -5597,8 +5602,6 @@ impl Workspace {
                 .child(label(" + ".into(), false, false))
                 .into_any_element(),
         );
-        let tab = panel.tools.get(panel.active).copied();
-        let edges = self.tool_tui_edges(tab, cell, theme, m, cx);
         crate::skin::framed_edges(
             cell,
             &panel.tui_grid,
