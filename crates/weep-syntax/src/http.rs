@@ -65,10 +65,29 @@ pub(crate) const INJECTIONS: &str = r#"
 "#;
 
 /// A request over several lines folds from the end of its first line to
-/// its last line of text; a script over several lines between its `{%`
-/// and its `%}`.
+/// its last line of text; a response from its status line to its last
+/// header; a script over several lines between its `{%` and its `%}`.
 pub(crate) fn fold(node: Node<'_>, text: &str) -> Option<Fold> {
     match node.kind() {
+        "request" if is_response(node, text) => {
+            // A response (WEEP's response documents): its headers fold
+            // under the status line, the body stays in view.
+            let mut cursor = node.walk();
+            let last = node
+                .named_children(&mut cursor)
+                .filter(|c| c.kind() == "header")
+                .last()?;
+            let first_line_end = node.start_byte() + slice(node, text).find('\n')?;
+            let start_row = node.start_position().row;
+            let end_row = last.end_position().row;
+            (end_row > start_row).then(|| Fold {
+                start_row,
+                end_row,
+                inner: first_line_end..last.end_byte(),
+                ends: node.start_byte()..last.end_byte(),
+                dashed: false,
+            })
+        }
         "request" => line_region_fold(node, text),
         "response_handler" | "pre_request_script" => {
             let open = node.child(0)?;
@@ -93,6 +112,21 @@ pub(crate) fn fold(node: Node<'_>, text: &str) -> Option<Fold> {
         }
         _ => None,
     }
+}
+
+/// Whether a `request` node is a response: no method, and its first
+/// line a status line (`HTTP/1.1 200 OK`).
+fn is_response(request: Node<'_>, text: &str) -> bool {
+    named_child(request, "method").is_none()
+        && named_child(request, "target").is_some_and(|target| {
+            let mut words = slice(target, text).split_whitespace();
+            words.next().is_some_and(|w| {
+                w.strip_prefix("HTTP/")
+                    .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+            }) && words
+                .next()
+                .is_some_and(|w| w.len() == 3 && w.bytes().all(|b| b.is_ascii_digit()))
+        })
 }
 
 /// A request file's requests, one symbol each: named by the `# @name` tag
@@ -141,9 +175,16 @@ fn first_line(request: Node<'_>, text: &str) -> (std::ops::Range<usize>, String)
         .or(target)
         .map_or(request.start_byte(), |n| n.start_byte());
     let end = target.or(method).map_or(start, |n| n.end_byte());
-    // A target over several lines is one address.
-    let target: String = target
-        .map(|t| slice(t, text).split_whitespace().collect())
+    // A target over several lines is one address; a response's status
+    // line is words.
+    let between = if is_response(request, text) { " " } else { "" };
+    let target = target
+        .map(|t| {
+            slice(t, text)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(between)
+        })
         .unwrap_or_default();
     let name = match method {
         Some(method) if target.is_empty() => slice(method, text).to_string(),

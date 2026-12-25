@@ -2,6 +2,10 @@
 (method) @keyword
 (target) @text.uri
 (http_version) @number
+; A response's status line (`HTTP/1.1 200 OK`, WEEP's response documents)
+; is no address.
+((target) @keyword
+ (#match? @keyword "^HTTP/[0-9.]+[ \t]+[0-9][0-9][0-9]"))
 
 ; Headers.
 (header_name) @property
