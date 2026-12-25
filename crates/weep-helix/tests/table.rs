@@ -7,6 +7,18 @@ mod common;
 
 use common::check;
 
+/// The shell keys: the tests' shell is `sh` with `tr`, `echo` and `grep`
+/// (`common::run_shell`), which a Windows machine need not have.
+#[cfg(unix)]
+#[test]
+fn the_shell_keys_pipe_insert_and_keep() {
+    check(&[
+        ("one two\n", "w|tr a-z A-Z<ret>", "^ONE |two\n"),
+        ("one two\n", "w!echo hi<ret>", "^hi|one two\n"),
+        ("one\ntwo\n", "%<A-s>$grep -q w<ret>", "one\n^two|\n"),
+    ]);
+}
+
 #[test]
 fn keys_give_the_selections_helix_gives() {
     check(&[
@@ -149,9 +161,6 @@ fn keys_give_the_selections_helix_gives() {
         ("one two\n", "wiX<left>", "|Xone two\n"),
         ("c\nb\na\n", "%<A-s>:sort<ret>", "^a|*\n^b|\n^c|\n"),
         ("one\ntwo\nthree\n", ":3<ret>", "one\ntwo\n^t|hree\n"),
-        ("one two\n", "w|tr a-z A-Z<ret>", "^ONE |two\n"),
-        ("one two\n", "w!echo hi<ret>", "^hi|one two\n"),
-        ("one\ntwo\n", "%<A-s>$grep -q w<ret>", "one\n^two|\n"),
         (
             "one\ntwo\nthree\nfour\n",
             "gej<C-o>",
