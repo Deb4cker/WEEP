@@ -56,10 +56,12 @@ departure: Fleet has no Helix mode, so every id and key here is WEEP's own
 7. **Ctrl chords**: by vim mode's rule, a list (`weep.helix.ctrlKeys`), default
    `dufboiaxwr`. Ctrl+C and Ctrl+S stay WEEP's copy and save (Helix's comment toggle is also
    Space `c`; its jumplist save has no other key). A listed chord is taken only where the
-   engine binds it, and every Ctrl chord while a prompt is open. **Alt chords** need no list:
+   engine binds it, and every Ctrl chord while a prompt is open. Since the second pass a chord
+   that goes on with the keys pending (Ctrl+W Ctrl+S, Space `G` Ctrl+C) is the engine's too,
+   listed or not. **Alt chords** need no list:
    one goes to the engine where its keymap binds it (`Alt-s`, `Alt-;`, `Alt-C`...), else on to
-   WEEP's keymap; an Alt chord with Shift is read by the US layout (`Alt-:` is
-   Alt+Shift+`;`). *Confirmed by the owner,
+   WEEP's keymap; an Alt chord with Shift is on Linux the char the layout makes of it, on
+   macOS and Windows read by the US layout (`Alt-:` is Alt+Shift+`;`). *Confirmed by the owner,
    2026-12-24.*
 8. **The IDE's keys are WEEP's actions** by their Fleet ids (below, "Space mode"), not
    pickers of Helix's own: WEEP's Goto panel, tools and popups take over from there with their
@@ -72,27 +74,29 @@ departure: Fleet has no Helix mode, so every id and key here is WEEP's own
 ## What is in
 
 Helix's keymap page, section by section. "Built" is checked against `hx` where an edit can
-show it (`tests/real_hx.rs`, 230 cases) or by the tables (`tests/table.rs`, `tests/app.rs`).
+show it (`tests/real_hx.rs`, 267 cases and 19 on a file with changes against git) or by the
+tables (`tests/table.rs`, `tests/app.rs`). The table is as of the second pass (2026-12-24;
+"The second pass" below says what it added).
 
 | Section | Built | Not built |
 |---|---|---|
-| Movement | `h j k l` and the arrows, `w b e W B E`, `t f T F` (across lines), `G`, `Alt-.`, Home, End, Ctrl+B/F, Page Up/Down, Ctrl+U/D, Ctrl+I/Tab, Ctrl+O, Ctrl+S | `j` and `k` go by text lines, not a wrapped line's rows |
+| Movement | `h j k l` and the arrows, `w b e W B E`, `t f T F` (across lines), `G`, `Alt-.`, Home, End, Ctrl+B/F, Page Up/Down, Ctrl+U/D, Ctrl+I/Tab, Ctrl+O, Ctrl+S; `j`, `k` and the arrows by the rows a wrapped line is drawn in, `gj` and `gk` by text lines | |
 | Changes | `r R ~` `` ` `` `` Alt-` `` `i a I A o O . u U Alt-u Alt-U y p P " > < = d Alt-d c Alt-c Ctrl+A Ctrl+X Q q` | `.` repeats the last insert (as Helix's); `Alt-u`/`Alt-U` are undo and redo steps (WEEP's history is no tree); `=` is `reformat-code` on the file |
 | Shell | `\|`, `Alt-\|`, `!`, `Alt-!`, `$` through the app's shell (10 s, a failure said) | |
-| Selection manipulation | `s S Alt-s Alt-minus Alt-_ & _ ; Alt-; Alt-: , Alt-, C Alt-C ( ) Alt-( Alt-) % x X Alt-x J Alt-J K Alt-K`, Ctrl+C (when listed), `Alt-o Alt-i Alt-p Alt-n` and the Alt arrows, `Alt-e Alt-b` | `Alt-a` (all siblings), `Alt-I` (all children) |
+| Selection manipulation | `s S Alt-s Alt-minus Alt-_ & _ ; Alt-; Alt-: , Alt-, C Alt-C ( ) Alt-( Alt-) % x X Alt-x J Alt-J K Alt-K`, Ctrl+C (when listed), `Alt-o Alt-i Alt-p Alt-n` and the Alt arrows, `Alt-e Alt-b`, `Alt-a` (all siblings), `Alt-I` (all children) | |
 | Search | `/ ? n N * Alt-*`, the register `/`, smart case, wrap around | |
-| View mode `z`, `Z` | `z c t b`, `j k` and the arrows, Ctrl+B/F/U/D, Page Up/Down; `Z` sticky | `m` (sideways), the search keys inside `Z` |
-| Goto mode `g` | `g e f h l s t c b d D y r i a n p . j k \|`, a count before `g` | `w` (the two-char jump labels), `m` (last modified file) |
-| Match mode `m` | `mm`, `ms`, `mr`, `md`, `ma`, `mi` with `w W p`, the pairs `( [ { < ' "` `` ` ``, `m` (closest pair), `a` (argument, from the text), `f t c` (function, type, comment: from the tree) | `T` (test), `g` (change), `e` (entry), `x` (XML element) |
-| Window mode Ctrl+W | `w v s q o h j k l` and the arrows, each also with Ctrl | `f F` (goto file in a split), `H J K L` (swap), `n` (new scratch splits) |
-| Space mode | every row but those right | `'` (last picker), `E` (file explorer at the buffer's folder; `e` opens the Files tool) |
-| Space `G` debug | `l r b c h i o n v t` | `s` (threads), `e E` (exception breakpoints), Ctrl+C/Ctrl+L (conditional and log breakpoints), the sticky menu |
+| View mode `z`, `Z` | `z c t b m`, `j k` and the arrows, Ctrl+B/F/U/D, Page Up/Down, `/ ? n N`; `Z` sticky | |
+| Goto mode `g` | `g e f h l s t c b d D y r i a n p . j k \| w m`, a count before `g` | |
+| Match mode `m` | `mm`, `ms`, `mr`, `md`, `ma`, `mi` with `w W p`, the pairs `( [ { < ' "` `` ` ``, `m` (closest pair), `a` (argument, from the text), `f t c T e x` (function, type, comment, test, entry, element: from the tree), `g` (change) | |
+| Window mode Ctrl+W | `w v s q o h j k l` and the arrows, each also with Ctrl; `f F` (goto file in a split), `H J K L` (swap), `n s`, `n v` (a new file in a split) | |
+| Space mode | every row but that right; `E` opens the Files tool, as `e` | `'` (last picker: Goto keeps no last query to come back to) |
+| Space `G` debug | sticky; `l r b c h i o n v t`, `s t` and `s f` (the Debug tool, which lists threads and frames), `e E`, Ctrl+C, Ctrl+L (the Breakpoints tool, where exception breakpoints, a condition and a log message are edited) | |
 | Popup, completion menu, signature help | WEEP's own popups with their own keys; Ctrl+X in insert mode opens completion | Helix's keys in them |
-| Unimpaired `[` `]` | `d` (problems), `f` `t` `c` (tree), `a` (argument), `p` (paragraph), Space (a line above or below) | `D` (first, last problem), `g G` (changes: WEEP has no next-change action to run), `T` (tests), `e`, `x` |
+| Unimpaired `[` `]` | `d D` (problems), `g G` (changes), `f t c T e x` (tree), `a` (argument), `p` (paragraph), Space (a line above or below) | |
 | Insert mode | Escape, Ctrl+S, Ctrl+X, Ctrl+R, Ctrl+W and Alt+Backspace, Alt+D and Alt+Delete, Ctrl+U, Ctrl+K, Ctrl+H and Backspace, Ctrl+D and Delete, Ctrl+J and Enter, Tab, the arrows, Page Up/Down, Home, End | by default Ctrl+K, Ctrl+H, Ctrl+J and Ctrl+S stay WEEP's (`weep.helix.ctrlKeys`) |
 | Select mode `v` | every movement extends (`h j k l w b e W B E t f T F n N`, Home, End, `g g e h l s j k \|`, `Alt-e Alt-b`), `v` and Escape leave | |
 | Picker | WEEP's Goto panel and tools | Helix's picker and its keys |
-| Prompt | Escape, Enter, the arrows, Ctrl+B/F, Alt+B/F, Ctrl+A/E, Home, End, Ctrl+W, Alt+D, Ctrl+U, Ctrl+K, Ctrl+H, Ctrl+D, Ctrl+S (the word under the cursor), Ctrl+R (a register), Up/Down and Ctrl+P/N (history); a regex prompt shows its result as typed | Tab's completion |
+| Prompt | Escape, Enter, the arrows, Ctrl+B/F, Alt+B/F, Ctrl+A/E, Home, End, Ctrl+W, Alt+D, Ctrl+U, Ctrl+K, Ctrl+H, Ctrl+D, Ctrl+S (the word under the cursor), Ctrl+R (a register), Up/Down and Ctrl+P/N (history), Tab and Shift+Tab (completion); a regex prompt shows its result as typed | |
 
 **The model**: selections with an anchor and a head, every command on every selection, the
 primary selection (`(`, `)`, `,`, `Alt-,`), counts, the registers (`"a`..., `_` the black
@@ -113,13 +117,15 @@ theme's name writes the `theme` setting; none opens the Theme selector),
 `pipe-to`, `run-shell-command`/`sh`, `insert-output`, `append-output`, `earlier`, `later`
 (steps), `clipboard-yank`, `clipboard-paste-after`/`-before`/`-replace`, `yank-join`,
 `clear-register`, `indent-style`, `character-info`, `config-open`, `config-reload`, `echo`,
-`noop`. `lsp-restart` answers that WEEP has no action that restarts a language server. The
+`noop`. `lsp-restart` (`weep/smart/restart-servers`: every language server
+of the workspace stopped and started again). The
 buffers are WEEP's tabs; `:w` saves as `save` does, `:q` closes the tab by `closing.rs`'
 rules.
 
 **Options** (`:set`, `:get`, `:toggle`, a config's `[editor]`): `auto-info`, `scrolloff`,
 `search.smart-case`, `search.wrap-around`, `text-width`, `line-number` (`relative` numbers
-the gutter from the cursor), `cursor-shape.normal`, `.insert`, `.select`. Every other
+the gutter from the cursor), `cursor-shape.normal`, `.insert`, `.select`,
+`jump-label-alphabet` (`gw`'s chars, `a` to `z`). Every other
 `[editor]` key is passed over and listed once a load: WEEP's own settings decide the rest
 (mouse, line numbers' gutter, soft wrap, auto-pairs, auto-format, the status line, themes).
 
@@ -134,7 +140,7 @@ key as it was and is named in the load's notification.
 | Helix | WEEP's action |
 |---|---|
 | Space `f`, `F` | `goto/file` |
-| Space `e` | `files/jump-to-tool` |
+| Space `e`, `E` | `files/jump-to-tool` |
 | Space `b`; `ga` | `goto/recent-file` |
 | Space `j` | `weep/recent-locations` |
 | Space `s`, `S` | `goto/symbol-in-file`, `goto/symbol` |
@@ -150,12 +156,13 @@ key as it was and is named in the load's notification.
 | Space `C` | `comment-block` |
 | Space `y Y p P R` | the system clipboard |
 | Space `w` | window mode |
-| Space `G` | `debug/debug-in-context` (`l`), `run/rerun` (`r`), `debug/toggle-breakpoint` (`b`), `debug/resume` (`c`), `debug/pause` (`h`), `debug/step-into` (`i`), `debug/step-out` (`o`), `debug/step-over` (`n`), `debug/jump-to-tool` (`v`), `debug/stop` (`t`) |
+| Space `G` | `debug/debug-in-context` (`l`), `run/rerun` (`r`), `debug/toggle-breakpoint` (`b`), `debug/resume` (`c`), `debug/pause` (`h`), `debug/step-into` (`i`), `debug/step-out` (`o`), `debug/step-over` (`n`), `debug/jump-to-tool` (`v`, `s t`, `s f`), `debug/stop` (`t`), `debug/breakpoints/jump-to-tool` (`e`, `E`, Ctrl+C, Ctrl+L) |
 | `gd` | Smart Mode's go to declaration (as vim mode's `gd`) |
 | `gD`, `gy` | `go-to-type-declaration` |
 | `gi` | `go-to-sub` |
 | `]d`, `[d` | `editor/go-to-next-problem`, `editor/go-to-previous-problem` |
 | `=`, `:format` | `reformat-code` |
+| `:lsp-restart` | `weep/smart/restart-servers` |
 | `gn`, `gp`, `:bn`, `:bp` | the next and previous tab |
 
 A test (`crates/weep/src/helix.rs`) feeds every default binding to the engine and checks that
@@ -183,10 +190,27 @@ each action it asks for is one WEEP has.
   before a key that may ask (`Helix::wants_syntax`).
 - **Settings**: General has "Helix mode", "Helix key hints" and "Helix config file" after
   vim's rows.
-- **Not done in the app**: the Keymap tab lists nothing of Helix mode (vim's rows are made of
-  the vimrc's mappings and vim's Ctrl chords and did not come apart cheaply: left); lists and
-  fields have no Helix keys (`weep.vim.lists`, `weep.vim.fields` are vim's and rest while
-  Helix mode acts); no state is kept between runs (registers, histories).
+- **The jump labels** (`gw`, `paint_jump_labels` in `editor/vim.rs`): the engine's words and
+  letters (`HelixView::jump_labels`), each letter a cell in bold over the word's first chars, the
+  background colour on `link`; the first typed, the labels it begins keep their second letter.
+- **The prompt's completions** (`HelixView::completions`, `workspace/vim.rs`): a box over the
+  command line's left end, a row each with what a command does, 12 at a time and then "1-12 of
+  n", the one Tab is on lit. Paths are read from the folder typed (from the workspace's root),
+  dot files only once a dot is typed; themes are the bundled ones.
+- **The state between runs** (`weep.helix.persistState`, `helix-state` in WEEP's config folder,
+  `weep-helix`'s `persist.rs`): the registers (one over 1 MiB left out) and the last 100 of each
+  prompt's history, versioned text, by the rules of vim's `vim-state` and the same code
+  (`vim_rc::Kept`): read the first time the mode is on, written whole at the quit and once a
+  minute while it changed, only by a run that read it.
+- **The Keymap tab** (`keymap_view/helix_rows.rs`, the table style): a row per binding with
+  Source "Helix", the config's first with "Helix config"; Helix's words as the title, the
+  command's name as the id, the modes in When (`Editor, helix normal, select`). The keymap's
+  bindings the engine takes with an editor focused end "· Helix takes it", or "· Helix in
+  normal, select mode". Both ask `helix::route`, so a chord `weep.helix.ctrlKeys` leaves out has
+  no row. `@source:helix` and `@source:helixconfig` filter; Enter on a config row opens the
+  config; the shortcut dialog's conflicts name Helix's chords. Vim's rows are as they were.
+- **Lists** (`weep.helix.lists`): vim mode's list keys, by the same code, and `ge` for the last
+  row; Ctrl+W between the panels and the editor.
 
 ## Out, and why
 
@@ -207,7 +231,7 @@ each action it asks for is one WEEP has.
   its selections marked); `tests/app.rs` (effects, key hints, the prompt, modes and shapes, a
   config's remappings and what it passes over, the tree's keys on a toy tree, a selection the
   app made, which keys the engine takes, registers and the clipboard, macros, paging).
-- `tests/real_hx.rs`: 230 cases of text and keys run in the real `hx` 25.07.1 in a PTY and
+- `tests/real_hx.rs`: 230 cases (267 since the second pass) of text and keys run in the real `hx` 25.07.1 in a PTY and
   compared with the engine's text, all equal; skipped with a message when `hx` or `script` is
   not on PATH (run: `nix-shell -p helix`, then the built test). What the oracle corrected
   while building: `J` joins once whatever the count on one line; a word object's "around"
@@ -259,15 +283,73 @@ hidden with the mode on (vim's `nonumber` rule reached it); they follow `editor.
 now.
 
 With the mode off (the default settings, the same file, `wd` typed): no pill, the keys typed
-as text, the gutter and caret as before. `quiet.py` against a build of the base commit was not
-run: no such build was at hand (the main checkout's binary is older than the base).
+as text, the gutter and caret as before. `quiet.py` against a build of the base commit was run
+in the second pass, below.
+
+## The second pass (2026-12-24)
+
+What the first pass left, taken up the same day: the keys the table then had as not built (all
+but Space `'`), Tab in the prompt, the state between runs, the Keymap tab's rows, Helix's keys in
+lists, `:lsp-restart`, and the probe scene, which had tested nothing under `quiet.py`.
+
+**From the real editor** (`hx` 25.07.1 in a PTY):
+
+- `gw` puts its labels on the words after and before the cursor in turn, nearest first (`aa`
+  the next word, `ab` the one before), on words of two or more letters, digits or underscores;
+  the jump selects the word and is a jumplist entry; in select mode it extends to the word's far
+  end; a letter no label has ends it.
+- `]g`, `[g`, `mig` select a run of changed rows whole; where rows were deleted, the first char
+  of the line after; on a row with no change they do nothing.
+- `Alt-a` from a keyword takes the named nodes beside it; `Alt-I` on a node with no children
+  does nothing.
+- An entry is a `pair` or a list's element; `mi` on a pair takes the key or the value under the
+  cursor; `[e` goes to the entry whose end is nearest before the cursor.
+
+27 results of the tree keys (siblings, children, entries in JSON and TOML, tests in Rust, Python
+and Go) were recorded from `hx` and are a test on real trees
+(`helix.rs`, `the_trees_keys_do_as_the_real_helix_did`).
+
+**Where WEEP goes its own way**: `hx` 25.07.1 as nixpkgs ships it has no query for `x` in
+HTML, XML or TSX and none for `T` in JavaScript, where its keys do nothing; WEEP takes the
+elements of HTML and JSX from the tree and the tests `weep-syntax` knows (JavaScript, Python, Go,
+Java, Kotlin, C#, F#, C++, Rust). In Rust `hx` takes the function after a tested one for a test
+too (`]T]T` on a plain `fn b` below a `#[test]`); WEEP takes only functions under a `test`
+attribute. `]T` in `hx` leaves the attribute out, WEEP as well.
+
+**Seen on the screens** (release build, `xprobe.py`, Linux, both skins unless said; the scene
+`helix.json` and scratch scenes):
+
+- `gw`'s labels over every word in view, the second letters alone after `a`, the word selected
+  by the jump; the completions of `:wri`, Tab's choice lit and typed, `:theme`'s three, `:o`'s
+  files and folders; Space `G`'s hints; a split swapped by Ctrl+W `H`; `Ctrl+W n s` with a
+  scratch file.
+- `]g` and `mag` on a README with two rows added select both; `jj` in a wrapped line stands on
+  its second row, `gj` on the next text line.
+- In Files: `jj`, `ge` and `gg` move the row, Ctrl+W `l` goes back to the editor.
+- `:lsp-restart`: rust-analyzer's process ended and another started, the hints back after.
+- The Keymap tab: Helix's rows, `@source:helix goto`; Ctrl+F's row marked "· Helix in normal,
+  s...", Ctrl+U's "· Helix takes it" (the marks in the Fleet skin only).
+- `helix-state` written within the minute; put into a fresh run's config folder, its register
+  is pasted by `P` and its last command comes back with `:` Up (Fleet skin only).
+
+Not looked at: the debug keys in a live debug session, and anything on macOS or Windows.
+
+**Off changes nothing**: `quiet.py` with a build of 28486327 beside this one, the setting absent,
+on `splits`, `tabs`, `spell`, `smart`, `editor`, `find` and `surface`: both start the same
+programs, and of 50 shots a build 46 are equal to the pixel (within 8 of 255). The four others,
+opened: the caret's blink in three (`smart` declaration, `splits` saved and undone-left) and in
+`tabs`' tooltip the path of the run's own folder, which carries the build's name.
 
 ## Left
 
-- The Keymap tab's rows for Helix mode; Helix keys in lists and fields.
-- `gw`, `Alt-a`, `Alt-I`, `]g`/`[g` (needs a next-change action in WEEP), `]T`/`[T`, the
-  `x`, `e`, `T` and `g` objects, window swaps, the debug submenu's rest, Tab completion in
-  the prompt, a `:lsp-restart`.
-- `j`/`k` by wrapped rows; `=` on the selection alone; an undo tree for `:earlier 5m`.
-- Registers and histories kept between runs, as vim mode's `vim-state`.
-- A layout other than US for Alt+Shift chords.
+- Space `'` (last picker): Goto keeps no last query.
+- Helix's keys in single-line fields: a field's normal mode (`weep.vim.fields`) runs vim's engine
+  on a caret, and Helix's keys act on selections; Helix's own prompts have no normal mode either,
+  Escape closing them, which is what a field does with Helix mode on.
+- `=` on the selection alone; an undo tree for `:earlier 5m`.
+- `Ctrl+W n` and `Ctrl+W f` open the new split as Ctrl+W `s` does, with a second view of the
+  file in it, the new file's tab beside that; Helix's holds the new file alone.
+- `]D` and `[D` go to the last and first problem by going round from the end, through WEEP's
+  next and previous problem actions.
+- An Alt+Shift chord of another layout than US on macOS and Windows, where gpui gives the key and
+  Shift only.

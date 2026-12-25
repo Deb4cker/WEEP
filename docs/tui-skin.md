@@ -405,6 +405,12 @@ Vim mode's forms, drawn by the same code (`workspace/vim.rs`), with Helix's word
   while a key is pending, on `popup_bg` with a `popup_border` frame: the menu's name in bold,
   then a row per key that may follow, the key in `link`, two cells, what it does in
   `popup_text`. Gone with the next key.
+- **The prompt's completions**: the same box over the command line's left end: a completion per
+  row in `link`, two cells, what it does; the one Tab is on on `list_bg_focused`; `1-12 of n` in
+  `text_tertiary` below once they do not all show.
+- **The jump labels** (`gw`): the two letters over the first two cells of each word in view, in
+  bold in the editor's background on `link`; after the first letter only those it begins, their
+  second letter alone.
 - **Carets and selections**: every selection is drawn as a selection, its head's cell as the
   mode's caret: a block in normal mode (a filled cell, the char inverted, never blinking), an
   underline in select mode, the bar in insert mode.
@@ -578,6 +584,8 @@ Vim mode's forms, drawn by the same code (`workspace/vim.rs`), with Helix's word
   ending ` · Vim takes it`; one vim takes in some modes ends ` · Vim in normal, visual mode`,
   one it hears first ` · Vim first`, the note and its dot in `text_tertiary`, a cell either side
   of the dot; the When comes first, the note giving way to `…`.
+- With Helix mode on, its rows the same way: Source `Helix` or `Helix config`, the modes as
+  `helix normal, select`, the notes ` · Helix takes it` and ` · Helix in normal, select mode`.
 
 ### Prompts (popup under the toolbar), recent workspaces
 - Boxes, as Goto.
