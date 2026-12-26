@@ -388,7 +388,10 @@ expired and a not-yet-valid certificate have words but no test (rustls' error ki
 
 **Cancel** (`send.rs`; `tests/server.rs`). `Call::cancel` shuts the agent down
 (`ureq::Agent::shutdown`), which breaks a handshake, a sent request's wait and a body's read
-at once: tested, the worker thread ends within 2 s of a cancel during a hung answer. A DNS
+at once: tested, the worker thread ends within 2 s of a cancel during a hung answer. **Not on
+Windows**: the caller is answered at once there too, but the thread was seen to wait on after
+the shutdown (the CI run of 25 December 2026), and ends at the request's time limit (60 s
+unless set), which is what the test asks for there. A DNS
 lookup or TCP connect in progress cannot be interrupted through `ureq`: there the caller gets
 "Cancelled" at once (under 500 ms in the test) and the **worker is abandoned**, its result
 dropped; the agent refuses the connection when it does complete, so nothing of the request is
@@ -635,7 +638,8 @@ private file with unsaved text (tested by its path only).
 ## Left
 
 - A cancel while the name is looked up or the TCP connect is on its way leaves a thread
-  until that ends (step 5); nothing is sent.
+  until that ends (step 5); nothing is sent. On Windows a cancel during the wait for the
+  answer leaves one until the time limit.
 - The response document is made from the run tab's text: a body the tab cut at its limit is
   cut in the document, a binary body is its size line, JSON is as the tab laid it out. No
   saving of a response, no diff of two.

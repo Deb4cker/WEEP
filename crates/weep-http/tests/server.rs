@@ -481,8 +481,9 @@ fn a_server_that_never_answers_ends_at_the_time_limit_or_a_cancel() {
     );
     assert!(started.elapsed() < Duration::from_secs(10));
 
-    // A cancel answers at once.
-    let file = parse(&format!("GET {}/hang\n", server.base));
+    // A cancel answers at once, long before the request's own limit.
+    let limit = Duration::from_secs(6);
+    let file = parse(&format!("# @timeout 6 s\nGET {}/hang\n", server.base));
     let root = Path::new("/nowhere");
     let path = root.join("a.http");
     let source = Source {
@@ -504,11 +505,15 @@ fn a_server_that_never_answers_ends_at_the_time_limit_or_a_cancel() {
     assert!(call.poll().is_none());
     assert!(started.elapsed() < Duration::from_secs(1));
     // The wait for the answer is broken, not sat out: the thread is gone.
+    // On Windows the shut socket does not wake the read, and the thread
+    // ends at the time limit instead (`send.rs`' head).
+    let gone = if cfg!(windows) {
+        limit + Duration::from_secs(10)
+    } else {
+        Duration::from_secs(2)
+    };
     while !call.ended() {
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "the thread waits on"
-        );
+        assert!(started.elapsed() < gone, "the thread waits on");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
