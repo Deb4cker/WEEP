@@ -14,11 +14,13 @@
 //! A cancelled call answers [`Outcome::Cancelled`] at once and shuts its
 //! agent down (`ureq::Agent::shutdown`): a wait for the TLS handshake,
 //! the response's head or the body's next piece ends there, and so does
-//! the thread. A name being resolved and a TCP connect on its way cannot
-//! be broken (the socket is ureq's): that worker is abandoned, its result
-//! dropped, and it ends at the connection's time limit, or when the
-//! connection is made, which the shut agent then refuses, so nothing of
-//! the request is sent.
+//! the thread. Not on Windows, where the shut socket was seen not to wake
+//! the read: the caller is answered at once there too, and the thread ends
+//! at the request's time limit, its result dropped. A name being resolved
+//! and a TCP connect on its way cannot be broken (the socket is ureq's):
+//! that worker is abandoned, its result dropped, and it ends at the
+//! connection's time limit, or when the connection is made, which the
+//! shut agent then refuses, so nothing of the request is sent.
 
 use crate::resolve::Resolved;
 use std::io::Read;
@@ -145,8 +147,8 @@ impl Call {
     /// Stops waiting: the next [`Call::poll`] answers
     /// [`Outcome::Cancelled`], and the response, if one comes, is dropped.
     /// The agent is shut down, which ends a wait on its connection at
-    /// once and keeps a connection still being made from carrying the
-    /// request.
+    /// once (on Windows at the time limit) and keeps a connection still
+    /// being made from carrying the request.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         let agent = self.agent.lock().ok().and_then(|mut slot| slot.take());
