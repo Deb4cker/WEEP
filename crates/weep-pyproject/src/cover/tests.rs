@@ -311,8 +311,18 @@ fn a_missing_coverage_module_is_said_with_its_install_line() {
             "targets": ["test_a.py"], "workingDir": root.to_string_lossy(),
         })
     };
-    let pytest = (COVERER.run)(&root, None, &(COVERER.args)(&row("pytest")).unwrap(), &Unwatched);
-    let unittest = (COVERER.run)(&root, None, &(COVERER.args)(&row("unittest")).unwrap(), &Unwatched);
+    let pytest = (COVERER.run)(
+        &root,
+        None,
+        &(COVERER.args)(&row("pytest")).unwrap(),
+        &Unwatched,
+    );
+    let unittest = (COVERER.run)(
+        &root,
+        None,
+        &(COVERER.args)(&row("unittest")).unwrap(),
+        &Unwatched,
+    );
     weep_toolchain::deactivate(&root);
     let pytest = pytest.unwrap_err();
     assert!(pytest.contains("pytest-cov is not installed"), "{pytest}");

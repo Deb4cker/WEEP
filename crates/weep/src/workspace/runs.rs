@@ -693,11 +693,7 @@ impl Workspace {
     }
 
     /// Its id.
-    pub(super) fn add_run_tab(
-        &mut self,
-        view: Entity<RunView>,
-        cx: &mut Context<Self>,
-    ) -> usize {
+    pub(super) fn add_run_tab(&mut self, view: Entity<RunView>, cx: &mut Context<Self>) -> usize {
         let id = self.next_run;
         self.next_run += 1;
         cx.subscribe(

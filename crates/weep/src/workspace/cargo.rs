@@ -1088,13 +1088,18 @@ impl Workspace {
             } = job;
             let result = cx
                 // M10: with the toolchain chosen for the workspace.
-                .background_spawn(async move {
-                    (coverer.run)(&root, output.as_deref(), &args, &worker)
-                })
+                .background_spawn(
+                    async move { (coverer.run)(&root, output.as_deref(), &args, &worker) },
+                )
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // Another was started over it.
-                if this.cargo.coverage.as_ref().is_some_and(|j| j.number == number) {
+                if this
+                    .cargo
+                    .coverage
+                    .as_ref()
+                    .is_some_and(|j| j.number == number)
+                {
                     this.coverage_done(&view, result, cx);
                 }
             });
