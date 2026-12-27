@@ -1074,6 +1074,7 @@ pub const GO_TEST: Runner = Runner {
         Some(Box::new(GoPlan::new(command)) as Box<dyn Plan>)
     }),
     debug_one,
+    debug_ask: None,
     claims_source,
     from_source,
 };

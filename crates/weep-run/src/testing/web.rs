@@ -975,6 +975,7 @@ macro_rules! runner {
                 )
             }),
             debug_one: |origin, test| debug_one($kind, origin, test),
+            debug_ask: None,
             claims_source: |file| claims_source($kind, file),
             from_source: |file, dir, tests| from_source($kind, file, dir, tests),
         };
