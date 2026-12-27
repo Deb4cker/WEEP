@@ -78,6 +78,8 @@ mod pack_live; // packs taking effect while WEEP runs: loaded again when the set
 mod pack_shown; // what a pack shows (`weep:pack@0.2.0`): its tool, status items, settings page, code vision, Goto group as WEEP's rows (plain)
 mod pack_tool; // a pack's tool in a panel, drawn from its model
 mod packages_tool; // the C# and F# pack's rung 6: a .NET target's vulnerable, deprecated and outdated packages
+mod params_form; // the databases pack: a statement's parameters asked for before it runs
+mod plan_view; // the databases pack: a query plan in the Query Output tool
 mod plugins_view; // the Plugins tab: the installed packs (`docs/plugins.md`, step 4)
 mod popup;
 mod problem_store; // M12: every problem of the workspace (the Problems tool's store)

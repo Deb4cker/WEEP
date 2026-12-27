@@ -612,6 +612,9 @@ actions!(
         // Step 5, the SQL console (`workspace/console.rs`).
         DatabaseRun,
         DatabaseRunFile,
+        // Step 18, the query plan.
+        DatabaseExplain,
+        DatabaseExplainAnalyze,
         DatabaseAttach,
         DatabaseCommit,
         DatabaseRollback,
