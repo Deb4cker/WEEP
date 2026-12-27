@@ -1810,7 +1810,9 @@ mod tests {
 
     /// What WEEP's own actions are bound to in the `intellij` preset, on
     /// each platform: the list before M12's two mechanisms became one.
-    fn intellij_own_expected() -> Vec<(Platform, String, String)> {
+    /// `breakpoint_moved`: the preset takes `debug/toggle-breakpoint` off
+    /// Ctrl+9, as Fleet's own file does, which frees it for bookmark 9.
+    fn intellij_own_expected(breakpoint_moved: bool) -> Vec<(Platform, String, String)> {
         let mut out = Vec::new();
         for (platform, ret, recent, toggle, tool, chooser) in [
             (
@@ -1869,6 +1871,9 @@ mod tests {
             ] {
                 push(chord.to_string(), action.to_string());
             }
+            if breakpoint_moved && platform != Platform::Mac {
+                push("ctrl-digit9".into(), "weep/bookmarks/goto-9".into());
+            }
         }
         out
     }
@@ -1886,7 +1891,7 @@ mod tests {
             {"key": "shift-f8", "action": "debug/step-out"},
             {"mac": "cmd-return", "key": "ctrl-return", "action": "split-line"}
         ]}"#;
-        assert_eq!(intellij_own_bindings(preset), intellij_own_expected());
+        assert_eq!(intellij_own_bindings(preset), intellij_own_expected(false));
         for platform in [Platform::Linux, Platform::Mac] {
             let mut keymap = Keymap::parse(crate::assets::DEFAULT_KEYMAP).unwrap();
             merge_preset(
@@ -2028,7 +2033,7 @@ mod tests {
             eprintln!("skipped: no intellij.json in {}", dir.display());
             return;
         };
-        assert_eq!(intellij_own_bindings(&text), intellij_own_expected());
+        assert_eq!(intellij_own_bindings(&text), intellij_own_expected(true));
     }
 
     #[test]
