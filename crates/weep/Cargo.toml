@@ -58,6 +58,8 @@ weep-maven.workspace = true
 weep-cmake.workspace = true
 # The HTTP client (`docs/http.md`): the launcher a `weep.http` row starts, a request file's places.
 weep-http.workspace = true
+# jig: a jigfile's recipes as a build tool (rung 2).
+weep-jig.workspace = true
 weep-vim.workspace = true
 weep-helix.workspace = true
 weep-spell.workspace = true
