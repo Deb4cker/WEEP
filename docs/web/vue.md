@@ -236,4 +236,4 @@ Nothing was written to the scratch homes.
   `summary`…): vtsls answers at a tag's place too and the base lane's gathering shows both
   servers' items; the components of a Vue 2 `components` option.
 - Out: Vue 2.6 and older; Nuxt's auto-imports beyond what the servers do; `vue-tsc`
-  (decision 10).
+  (decision 10; built since, `docs/web/checkers.md`).
