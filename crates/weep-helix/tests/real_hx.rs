@@ -41,6 +41,8 @@ fn bytes(keys: &str) -> Vec<Vec<u8>> {
                 Enter => out.push(b'\r'),
                 Tab => out.push(b'\t'),
                 Backspace => out.push(0x7f),
+                // xterm's own form of the chord: two escapes are two keys.
+                Delete if k.alt => out = b"\x1b[3;3~".to_vec(),
                 Delete => out.extend(b"\x1b[3~"),
                 Up => out.extend(b"\x1b[A"),
                 Down => out.extend(b"\x1b[B"),
@@ -231,6 +233,58 @@ const THIRTY: &str =
 
 /// A text (its first char under the cursor) and the keys.
 const CASES: &[(&str, &str)] = &[
+    // Several carets delete into the same word: it goes once.
+    ("\n\nkeep this line\n", "Ci<A-d>"),
+    ("foobar baz qux\n", "xs[fb]<ret>i<A-d>"),
+    ("foo bar\n", "xs.<ret>i<A-d>"),
+    ("foo bar\n", "xs.<ret>i<A-del>"),
+    ("ab cd\n", "2O<A-d>"),
+    ("ab cd\n", "3O<A-d>"),
+    ("one\n\n\n\ntwo three\n", "jCCi<A-d>"),
+    // A case of several chars.
+    ("straße x\n", "x<A-`>"),
+    ("straße x\n", "x~"),
+    ("ﬁn x\n", "x<A-`>"),
+    ("İX x\n", "x`"),
+    ("ŉ x\n", "x<A-`>"),
+    ("aß b\n", "wb~d"),
+    // A char of several code points is one.
+    ("e\u{301}xy\n", "d"),
+    ("e\u{301}xy\n", "lix"),
+    ("e\u{301}xy\n", "lhd"),
+    ("e\u{301}xy\n", "ax<esc>"),
+    ("e\u{301}xy\n", "2ld"),
+    ("e\u{301}xy\n", "vlrq"),
+    ("ae\u{301}\n", "gld"),
+    ("ae\u{301}", "gea-"),
+    ("ae\u{301}\nbcd\n", "ljd"),
+    ("xe\u{301}y\n", "fyhd"),
+    ("xe\u{301}y\n", "tyd"),
+    ("xe\u{301}y\n", "glTxd"),
+    ("👨\u{200d}👩xy\n", "d"),
+    ("👨\u{200d}👩xy\n", "lrq"),
+    ("👍\u{1f3fd}xy\n", "rq"),
+    ("🇫🇷🇩🇪x\n", "ld"),
+    // (`xrq` over flags: hx counts one char too many.)
+    ("🇫🇷🇩🇪🇫🇷x\n", "glhd"),
+    ("e\u{301} one two\n", "wd"),
+    ("one e\u{301} two\n", "wwbd"),
+    ("e\u{301}x\ne\u{301}y\n", "Cd"),
+    ("e\u{301}x\n", "ypd"),
+    ("e\u{301}x\n", "<A-;>d"),
+    ("e\u{301}x\n", "x<A-;>;d"),
+    ("e\u{301}x\n", "se<ret>d"),
+    // `:reflow` parts words at spaces alone and keeps them in a line.
+    ("a\u{a0}b c\n", "x:reflow 80<ret>"),
+    ("a\u{a0}b   c\td\n", "x:reflow 3<ret>"),
+    ("a  b c\n", "x:reflow 80<ret>"),
+    ("a\tb c\td\ne\n", "%:reflow 80<ret>"),
+    ("a b  \nc\t\nd\n", "%:reflow 80<ret>"),
+    ("a  b  c  d\n", "x:reflow 4<ret>"),
+    ("a  b  c  d\n", "x:reflow 5<ret>"),
+    ("  a  b  \n  c  d\n", "%:reflow 6<ret>"),
+    ("  a  b  \n  c  d\n", "%:reflow 60<ret>"),
+    ("a b c   \n", "x:reflow 60<ret>"),
     // `gw`: the labels go on the words after and before the cursor in
     // turn, nearest first, `aa`, `ab`...; the jump selects the word.
     ("aa bb cc dd ee ff\n", "gwaad"),

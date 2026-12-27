@@ -12,6 +12,7 @@ use crate::text::{
     self, ch, first_non_blank, indent_of, line_after, line_end, line_start, mapped, row_of, Range,
 };
 use std::ops::Range as Span;
+use unicode_segmentation::UnicodeSegmentation;
 use weep_vim::{Effect, Focus, Key, KeyCode, ScrollTo};
 
 pub struct Command {
@@ -495,12 +496,26 @@ impl Exec<'_> {
     fn horizontal(&mut self, forward: bool, extend: bool) {
         let n = self.count();
         let max = self.len();
+        // One step looks at the text, a count of them only where a char may
+        // be several code points; past the time a key has, by those.
+        let plain = n.saturating_mul(self.view.sel.len()) > 1024 && text::is_plain(self.buf);
+        let began = self.began;
         self.map_sel(|b, r| {
-            let c = r.cursor();
-            let pos = if forward {
-                (c + n).min(max)
-            } else {
-                c.saturating_sub(n)
+            let mut pos = r.cursor(b);
+            let mut left = n;
+            while !plain && left > 0 && pos != if forward { max } else { 0 } {
+                pos = match forward {
+                    true => text::next(b, pos),
+                    false => text::prev(b, pos),
+                };
+                left -= 1;
+                if left % 1024 == 1023 && began.elapsed() > KEY_TIME {
+                    break;
+                }
+            }
+            let pos = match forward {
+                true => (pos + left).min(max),
+                false => pos.saturating_sub(left),
             };
             r.put_cursor(b, pos, extend)
         });
@@ -513,7 +528,7 @@ impl Exec<'_> {
     }
     fn vertical_to(&mut self, rows: isize, extend: bool, end_row: bool) {
         self.map_sel(|b, r| {
-            let c = r.cursor();
+            let c = r.cursor(b);
             let row = row_of(b, c);
             let col = r.goal.unwrap_or(c - line_start(b, row));
             let last = text::end_row(b) as isize;
@@ -564,7 +579,7 @@ impl Exec<'_> {
             return self.vertical(rows, extend);
         }
         self.map_sel(|b, r| {
-            let Some((pos, column)) = visual(b, r.cursor(), rows, r.goal) else {
+            let Some((pos, column)) = visual(b, r.cursor(b), rows, r.goal) else {
                 return r;
             };
             if extend && rows > 0 && text::on_end_row(b, pos) {
@@ -634,7 +649,7 @@ impl Exec<'_> {
         self.map_sel(|b, r| {
             let word = movement::word_move(b, r, n, target, long);
             if extend {
-                r.put_cursor(b, word.cursor(), true)
+                r.put_cursor(b, word.cursor(b), true)
             } else {
                 word
             }
@@ -720,9 +735,9 @@ impl Exec<'_> {
     pub(crate) fn find(&mut self, c: char, forward: bool, till: bool, extend: bool) {
         let n = self.count();
         self.map_sel(
-            |b, r| match movement::find_char(b, r.cursor(), c, forward, till, n) {
+            |b, r| match movement::find_char(b, r.cursor(b), c, forward, till, n) {
                 Some(pos) if extend => r.put_cursor(b, pos, true),
-                Some(pos) => Range::point(r.cursor()).put_cursor(b, pos, true),
+                Some(pos) => Range::point(r.cursor(b)).put_cursor(b, pos, true),
                 None => r,
             },
         );
@@ -796,7 +811,7 @@ impl Exec<'_> {
         self.go_line_start(true);
     }
     fn go_line_start(&mut self, extend: bool) {
-        self.map_sel(|b, r| r.put_cursor(b, line_start(b, row_of(b, r.cursor())), extend));
+        self.map_sel(|b, r| r.put_cursor(b, line_start(b, row_of(b, r.cursor(b))), extend));
     }
 
     fn goto_line_end(&mut self) {
@@ -821,7 +836,7 @@ impl Exec<'_> {
     }
     fn go_line_end(&mut self, extend: bool, newline: bool) {
         self.map_sel(|b, r| {
-            let row = row_of(b, r.cursor());
+            let row = row_of(b, r.cursor(b));
             let (start, end) = (line_start(b, row), line_end(b, row));
             let pos = if newline || end == start {
                 end
@@ -840,7 +855,7 @@ impl Exec<'_> {
         self.go_first_nonwhitespace(true);
     }
     fn go_first_nonwhitespace(&mut self, extend: bool) {
-        self.map_sel(|b, r| r.put_cursor(b, first_non_blank(b, row_of(b, r.cursor())), extend));
+        self.map_sel(|b, r| r.put_cursor(b, first_non_blank(b, row_of(b, r.cursor(b))), extend));
     }
 
     fn go_row(&mut self, row: usize, extend: bool) {
@@ -900,7 +915,7 @@ impl Exec<'_> {
     fn go_column(&mut self, extend: bool) {
         let n = self.count() - 1;
         self.map_sel(|b, r| {
-            let row = row_of(b, r.cursor());
+            let row = row_of(b, r.cursor(b));
             let pos = line_start(b, row) + n.min(b.line_len(row).saturating_sub(1));
             r.put_cursor(b, pos, extend)
         });
@@ -950,7 +965,7 @@ impl Exec<'_> {
             let stop = |c: char| {
                 c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | ')' | '<' | '>')
             };
-            let at = r.cursor();
+            let at = r.cursor(self.buf);
             let mut from = at;
             while from > 0 && ch(self.buf, from - 1).is_some_and(|c| !stop(c)) {
                 from -= 1;
@@ -1045,7 +1060,7 @@ impl Exec<'_> {
         let n = self.count();
         let e = self.extend();
         self.map_sel(|b, r| {
-            let c = r.cursor();
+            let c = r.cursor(b);
             let found = if forward {
                 objects.iter().filter(|o| o.start > c).nth(n - 1)
             } else {
@@ -1169,7 +1184,7 @@ impl Exec<'_> {
             .sel
             .iter()
             .map(|r| {
-                let row = row_of(self.buf, r.cursor());
+                let row = row_of(self.buf, r.cursor(self.buf));
                 let hunk = if forward {
                     changes.iter().filter(|h| h.start > row).nth(n - 1)
                 } else {
@@ -1243,7 +1258,7 @@ impl Exec<'_> {
                 _ => {}
             }
         }
-        let c = self.primary().cursor();
+        let c = self.primary().cursor(self.buf);
         let mut after = words.iter().filter(|w| w.start > c);
         let mut before = words.iter().rev().filter(|w| w.end <= c);
         let mut out = Vec::new();
@@ -1308,7 +1323,7 @@ impl Exec<'_> {
         let r = self.primary();
         let to = if !extend {
             Range::new(word.start, word.end)
-        } else if word.start < r.cursor() {
+        } else if word.start < r.cursor(self.buf) {
             Range::new(r.to(), word.start)
         } else {
             Range::new(r.from(), word.end)
@@ -1394,7 +1409,7 @@ impl Exec<'_> {
         let new_top = (top as isize + rows).clamp(0, last);
         // By what the top can move: at the text's start not at all.
         let new_bottom = (bottom as isize + new_top - top as isize).clamp(new_top, last);
-        let row = row_of(self.buf, self.primary().cursor()) as isize;
+        let row = row_of(self.buf, self.primary().cursor(self.buf)) as isize;
         let delta = if row < new_top {
             new_top - row
         } else if row > new_bottom {
@@ -1506,7 +1521,11 @@ impl Exec<'_> {
             // One before the cursor after the final line break stays on its
             // own char; that cursor has none to stay behind.
             let at_end = !r.is_empty() && r.to() == len && !breaks;
-            let caret = if at_end { len - 1 } else { r.to() };
+            let caret = if at_end {
+                text::prev(self.buf, len)
+            } else {
+                r.to()
+            };
             if touched == Some(r.from()) && !r.is_empty() {
                 // Selections that touch are one.
                 *carets.last_mut().expect("one touched") = caret;
@@ -1532,7 +1551,7 @@ impl Exec<'_> {
             .view
             .sel
             .iter()
-            .map(|r| first_non_blank(b, row_of(b, r.cursor())))
+            .map(|r| first_non_blank(b, row_of(b, r.cursor(b))))
             .collect();
         let anchors = vec![None; carets.len()];
         let depth = self.buf.undo_depth();
@@ -1545,7 +1564,7 @@ impl Exec<'_> {
             .view
             .sel
             .iter()
-            .map(|r| line_end(b, row_of(b, r.cursor())))
+            .map(|r| line_end(b, row_of(b, r.cursor(b))))
             .collect();
         let anchors = vec![None; carets.len()];
         let depth = self.buf.undo_depth();
@@ -1582,7 +1601,7 @@ impl Exec<'_> {
             let row = if below { last } else { first };
             // The row after the final line break becomes the new line, which
             // `o` indents by the row before it.
-            let on_end = below && row > 0 && text::on_end_row(self.buf, r.cursor());
+            let on_end = below && row > 0 && text::on_end_row(self.buf, r.cursor(self.buf));
             let row = if on_end { row - 1 } else { row };
             let indent = indent_of(self.buf, row);
             let deeper = below
@@ -1689,29 +1708,38 @@ impl Exec<'_> {
             .sel
             .iter()
             .map(|r| {
-                let text: String = r
-                    .text(self.buf)
-                    .chars()
-                    .map(|x| if x == '\n' { '\n' } else { c })
-                    .collect();
+                let mut text = String::new();
+                for g in r.text(self.buf).graphemes(true) {
+                    // A char for each, a line break left as it is.
+                    match g.strip_suffix('\n') {
+                        Some(before) => {
+                            text.extend(before.chars().map(|_| c));
+                            text.push('\n');
+                        }
+                        None => text.push(c),
+                    }
+                }
                 (r.from()..r.to(), text)
             })
             .collect();
-        let old = self.view.sel.clone();
-        self.edit(edits);
-        let p = self.view.primary;
-        self.set_sel(old, p);
+        self.replace_sel(edits);
     }
 
     /// Each selection's text replaced by `f` of it, the new text selected.
     fn replace_each(&mut self, f: impl Fn(usize, &str) -> String) {
-        let edits: Vec<(Span<usize>, String)> = self
+        let edits = self
             .view
             .sel
             .iter()
             .enumerate()
             .map(|(i, r)| (r.from()..r.to(), f(i, &r.text(self.buf))))
             .collect();
+        self.replace_sel(edits);
+    }
+
+    /// The selections' texts replaced (`edits`: each one's range and new
+    /// text), the new texts selected.
+    fn replace_sel(&mut self, edits: Vec<(Span<usize>, String)>) {
         let forward: Vec<bool> = self.view.sel.iter().map(Range::forward).collect();
         // The new lengths of them all: `edit` leaves out one that does
         // nothing (the cursor after the final line break has no text).
@@ -1761,29 +1789,23 @@ impl Exec<'_> {
     fn switch_case(&mut self) {
         self.replace_each(|_, t| {
             t.chars()
-                .map(|c| {
-                    if c.is_uppercase() {
-                        c.to_lowercase().next().unwrap_or(c)
-                    } else {
-                        c.to_uppercase().next().unwrap_or(c)
-                    }
+                .flat_map(|c| {
+                    // One of the two is empty; a case may be several chars.
+                    let lower = c.is_uppercase().then(|| c.to_lowercase());
+                    let upper = (!c.is_uppercase()).then(|| c.to_uppercase());
+                    lower
+                        .into_iter()
+                        .flatten()
+                        .chain(upper.into_iter().flatten())
                 })
                 .collect()
         });
     }
     fn switch_to_uppercase(&mut self) {
-        self.replace_each(|_, t| {
-            t.chars()
-                .map(|c| c.to_uppercase().next().unwrap_or(c))
-                .collect()
-        });
+        self.replace_each(|_, t| t.chars().flat_map(char::to_uppercase).collect());
     }
     fn switch_to_lowercase(&mut self) {
-        self.replace_each(|_, t| {
-            t.chars()
-                .map(|c| c.to_lowercase().next().unwrap_or(c))
-                .collect()
-        });
+        self.replace_each(|_, t| t.chars().flat_map(char::to_lowercase).collect());
     }
 
     fn undo(&mut self) {
@@ -2329,7 +2351,7 @@ impl Exec<'_> {
     }
 
     fn collapse_selection(&mut self) {
-        self.map_sel(|_, r| Range::point(r.cursor()));
+        self.map_sel(|b, r| Range::point(r.cursor(b)));
     }
     fn flip_selections(&mut self) {
         self.map_sel(|_, r| r.flip());
@@ -2389,9 +2411,9 @@ impl Exec<'_> {
         'all: for (i, r) in self.view.sel.iter().enumerate() {
             // The cells the anchor and the cursor stand on.
             let (head, anchor) = if r.anchor < r.head {
-                (r.head - 1, r.anchor)
+                (text::prev(b, r.head), r.anchor)
             } else {
-                (r.head, r.anchor.saturating_sub(1))
+                (r.head, text::prev(b, r.anchor))
             };
             let cell = |p: usize| {
                 let row = row_of(b, p);
@@ -2591,7 +2613,7 @@ impl Exec<'_> {
                 .collect();
             if i == self.view.primary {
                 // The primary stays on the node its cursor was in.
-                let c = r.cursor();
+                let c = r.cursor(self.buf);
                 let own = found.iter().position(|f| f.from() <= c && c < f.to());
                 primary = out.len() + own.unwrap_or(0);
             }
@@ -2650,7 +2672,7 @@ impl Exec<'_> {
     fn match_brackets(&mut self) {
         let e = self.extend();
         self.map_sel(|b, r| {
-            let c = r.cursor();
+            let c = r.cursor(b);
             let here = ch(b, c);
             let on = PAIRS
                 .iter()
@@ -2711,10 +2733,10 @@ impl Exec<'_> {
         let mut edits: Vec<(Span<usize>, String)> = Vec::new();
         for r in &self.view.sel {
             let found = if from == 'm' {
-                closest_pair(b, r.cursor(), n)
+                closest_pair(b, r.cursor(b), n)
             } else {
                 let (o, c) = pair_of(from);
-                surround_pair(b, r.cursor(), o, c, n)
+                surround_pair(b, r.cursor(b), o, c, n)
             };
             let Some((left, right)) = found else {
                 self.err("Surround pair not found around all cursors");
@@ -2776,7 +2798,7 @@ impl Exec<'_> {
                     .sel
                     .iter()
                     .map(|r| {
-                        let row = row_of(self.buf, r.cursor());
+                        let row = row_of(self.buf, r.cursor(self.buf));
                         match changes.iter().find(|h| h.start <= row && row < h.end) {
                             Some(h) => self.change_range(h),
                             None => *r,
@@ -2789,7 +2811,7 @@ impl Exec<'_> {
             _ => None,
         };
         self.map_sel(|b, r| {
-            let c = r.cursor();
+            let c = r.cursor(b);
             let span: Option<Span<usize>> = match name {
                 'w' | 'W' => word_object(b, c, name == 'W', around),
                 'a' => weep_vim::object::object(b, c, name, !around, n).map(|s| s.range),
@@ -2931,7 +2953,12 @@ impl Exec<'_> {
         };
         self.view.jump_at = to;
         if !file.is_empty() && Some(file.as_str()) != self.ctx.file {
-            let offset = sel.get(primary).map_or(0, Range::cursor);
+            // The other file's text is not at hand: the last code point of
+            // a char of several, which the jump there takes whole.
+            let offset = sel.get(primary).map_or(0, |r| match r.forward() {
+                true => r.head.saturating_sub(1).max(r.anchor),
+                false => r.head,
+            });
             self.out.push(Effect::OpenAt { path: file, offset });
             return;
         }

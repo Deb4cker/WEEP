@@ -74,7 +74,7 @@ departure: Fleet has no Helix mode, so every id and key here is WEEP's own
 ## What is in
 
 Helix's keymap page, section by section. "Built" is checked against `hx` where an edit can
-show it (`tests/real_hx.rs`, 267 cases and 19 on a file with changes against git) or by the
+show it (`tests/real_hx.rs`, some 380 cases and 19 on a file with changes against git) or by the
 tables (`tests/table.rs`, `tests/app.rs`). The table is as of the second pass (2026-12-24;
 "The second pass" below says what it added).
 
@@ -230,8 +230,11 @@ each action it asks for is one WEEP has.
   notation and the default keymaps; `tests/table.rs` (some 175 rows of text, keys and the text with
   its selections marked); `tests/app.rs` (effects, key hints, the prompt, modes and shapes, a
   config's remappings and what it passes over, the tree's keys on a toy tree, a selection the
-  app made, which keys the engine takes, registers and the clipboard, macros, paging).
-- `tests/real_hx.rs`: some 330 cases, and the last empty row's by combination (two fifths of them unless `WEEP_HX_ALL=1`), of text and keys run in the real `hx` 25.07.1 in a PTY and
+  app made, which keys the engine takes, registers and the clipboard, macros, paging);
+  `tests/random.rs` (random keys on awkward texts, 400 rounds a test with a fixed seed:
+  no panic, selections apart and in the text, `u` back to the start and `U` to the end;
+  `WEEP_HX_ROUNDS` and `WEEP_HX_SEED` set others).
+- `tests/real_hx.rs`: some 380 cases, and the last empty row's by combination (two fifths of them unless `WEEP_HX_ALL=1`), of text and keys run in the real `hx` 25.07.1 in a PTY and
   compared with the engine's text, all equal; skipped with a message when `hx` or `script` is
   not on PATH (run: `nix-shell -p helix`, then the built test). What the oracle corrected
   while building: `J` joins once whatever the count on one line; a word object's "around"
@@ -392,6 +395,8 @@ elements and a condition in parentheses are none; the selection takes the comma,
 **`:reflow`** takes from each line its own indent only. A comment mark is a prefix only where
 every line has the same one, else it is a word. The first line keeps its indent, the others take
 the second line's, as in `hx`; a one-line comment's new lines keep its mark (`hx` drops it).
+Words are parted by spaces alone, which stay as they are inside a line: a tab or a no-break
+space is part of a word (since 2026-12-27; `hx` too).
 
 **The tree** is asked only for what a key names (`Helix::wants_syntax`): `miw` builds nothing.
 
@@ -455,7 +460,54 @@ of three functions (the old build formatted all), on three selections, with no s
 Prettier 3.8 on a line of JavaScript; `j` through a wrapped last line and `k` back; the same file
 in vim mode and with both modes off, as before. Not looked at: macOS and Windows.
 
+## The second review (2026-12-27)
+
+Five defects, each now a test; the cases with an answer from `hx` 25.07.1 are in
+`tests/real_hx.rs`.
+
+- **Alt+D in insert mode with several carets in one word** deleted text past the word, or
+  panicked: the carets' ranges overlapped. They are joined now (`weep_text::union`). The edits
+  below it (`Cursor::replace_ranges` and its two sisters) are safe in themselves: ranges that
+  overlap or leave the text are cut to what is left of them (`apart`), and a debug build asserts.
+  Vim mode had the same with several carets in insert mode's Ctrl+W and Ctrl+U, `>`, `<`, `gq`,
+  and `r` and Ctrl+A on whole lines: what carets share is changed once. A plugin's edit whose
+  parts overlap is refused with a notification; a completion's extra edit over the word itself is
+  left out.
+- **A case of several chars**: `~`, `` ` `` and `` Alt-` `` give `STRASSE` for `straße`, as `hx`.
+  Vim mode follows Vim 9.2 and Neovim 0.12, a char for a char: `gU` makes `ß` `ẞ` and leaves `ﬁ`
+  and `ŉ`; `:s` with `\U` leaves `ß`.
+- **A char of several code points is one**: an accent over its letter, a joined emoji, a flag
+  (Unicode's extended grapheme clusters, the crate `unicode-segmentation`). Every selection of
+  normal and select mode ends between two such chars, a movement steps over one and `r` puts one
+  char in its place (`text.rs`: `next`, `prev`, `widened`).
+- **`:reflow`** kept no no-break space (above, "The fixes").
+- **A state file of a format this WEEP does not know** (`helix-state`, `vim-state`; a newer
+  WEEP's) was written over at the first save. It is left as it is, and nothing is kept in it that
+  run; standard error says so.
+
+**Limits.** In insert mode the arrows, Backspace and Delete are the editor's own, a code point at
+a time. A `\r` and a `\n` side by side, which only a paste can bring, are two chars. The drawn
+block has the width it always had, on the first code point of a char.
+
+**Where WEEP goes its own way**: Alt+D, Delete and Ctrl+K up to the text's end after `a` or `o`
+take the last line break with them, where `hx` puts one back and can move the caret; `r` over
+flags puts one char for each, `hx` one more in all; `:reflow` counts a tab's columns, fills each
+line as far as it goes and keeps an empty line, where `hx` counts a tab as none and evens the
+lines out.
+
+**Seen on the screens** (release builds of c475862f and of the fixes, `xprobe.py`, Linux):
+`foobar baz qux` with carets before `f`, `b` and `b`, then Alt+D: the old build leaves `ux` with a
+selection, the new one two blanks and `qux` (both skins). In the Fleet skin, `l` onto a joined
+emoji selects all of it where the old build stood on its first code point, and one more `l` is
+past it. A `helix-state` and a `vim-state` with a header `2`: the old build had written its own
+over each after a minute, the new one left both; a `helix-state` of this format is still written.
+Tested in the engines alone: the cases, `:reflow`, vim mode's carets. Not looked at: macOS and
+Windows.
+
 ## Left
+
+- Edits at 100,000 selections take some 10 s (`~`, `r`, `d`; release build), as before the
+  second review.
 
 - Space `'` (last picker): Goto keeps no last query.
 - Helix's keys in single-line fields: a field's normal mode (`weep.vim.fields`) runs vim's engine

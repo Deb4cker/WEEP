@@ -476,14 +476,14 @@ fn page_keys_scroll_by_the_viewport() {
     let row = run
         .editor
         .buffer
-        .offset_to_point(run.view.selections().0[0].cursor())
+        .offset_to_point(run.view.selections().0[0].cursor(&run.editor.buffer))
         .row;
     assert_eq!(row, 10);
     run.keys_with("<C-f>", None, 0, 20);
     let row = run
         .editor
         .buffer
-        .offset_to_point(run.view.selections().0[0].cursor())
+        .offset_to_point(run.view.selections().0[0].cursor(&run.editor.buffer))
         .row;
     assert_eq!(row, 30);
     run.keys_with("zz", None, 0, 20);

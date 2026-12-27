@@ -594,7 +594,7 @@ impl Exec<'_> {
             _ if ctrl('r') => p.wait_register = true,
             _ if ctrl('s') => {
                 // The word under the document's cursor.
-                let at = p.origin.0[p.origin.1.min(p.origin.0.len() - 1)].cursor();
+                let at = p.origin.0[p.origin.1.min(p.origin.0.len() - 1)].cursor(self.buf);
                 if let Some(span) = weep_vim::object::object(self.buf, at, 'w', true, 1) {
                     for c in self.buf.slice(span.range).chars() {
                         p.text.insert(p.caret, c);
@@ -1216,7 +1216,7 @@ impl Exec<'_> {
                 self.buf.set_indent(indent);
             }
             "character-info" => {
-                if let Some(c) = ch(self.buf, self.primary().cursor()) {
+                if let Some(c) = ch(self.buf, self.primary().cursor(self.buf)) {
                     self.msg(format!(
                         "\"{}\" (U+{:04x}) Dec {}",
                         c.escape_debug(),
@@ -1334,24 +1334,30 @@ pub fn reflow(text: &str, width: usize, tab: usize) -> String {
         };
         let mut head = prefix(first);
         let mut line = String::new();
+        // The columns of `line`, and the blanks between it and the next
+        // word: kept, but where the line is broken. Only a space parts
+        // words; a tab or a no-break space is in one.
         let mut used = 0;
-        for word in para
-            .iter()
-            .flat_map(|l| l[prefix(l).len()..].split_whitespace())
-        {
-            let wide = cols(word);
-            if !line.is_empty() && cols(head) + used + 1 + wide > width {
-                out.push(format!("{head}{line}"));
-                line.clear();
-                head = rest;
-                used = 0;
+        let mut gap = 0;
+        for (i, l) in para.iter().enumerate() {
+            gap += usize::from(i > 0);
+            for word in l[prefix(l).len()..].split_inclusive(' ') {
+                let text = word.strip_suffix(' ').unwrap_or(word);
+                if !text.is_empty() {
+                    let wide = cols(text);
+                    if !line.is_empty() && cols(head) + used + gap + wide > width {
+                        out.push(format!("{head}{line}"));
+                        line.clear();
+                        head = rest;
+                        (used, gap) = (0, 0);
+                    }
+                    line.extend(std::iter::repeat_n(' ', gap));
+                    line.push_str(text);
+                    used += gap + wide;
+                    gap = 0;
+                }
+                gap += word.len() - text.len();
             }
-            if !line.is_empty() {
-                line.push(' ');
-                used += 1;
-            }
-            line.push_str(word);
-            used += wide;
         }
         out.push(format!("{head}{line}").trim_end().to_string());
         para.clear();

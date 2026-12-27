@@ -2,7 +2,7 @@
 //! motions (which select the word they pass, with the blanks after it),
 //! the finds that cross lines, the paragraphs.
 
-use crate::text::{ch, line_start, row_of, Range};
+use crate::text::{ch, line_start, next, prev, row_of, Range};
 use weep_text::Buffer;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,14 +119,14 @@ pub fn word_move(b: &Buffer, range: Range, count: usize, target: Word, long: boo
     // The scan starts from the block cursor's char.
     let mut at = if back {
         if range.anchor < range.head {
-            Range::new(range.head, range.head - 1)
+            Range::new(range.head, prev(b, range.head))
         } else {
-            Range::new((range.head + 1).min(len), range.head)
+            Range::new(next(b, range.head), range.head)
         }
     } else if range.anchor < range.head {
-        Range::new(range.head - 1, range.head)
+        Range::new(prev(b, range.head), range.head)
     } else {
-        Range::new(range.head, (range.head + 1).min(len))
+        Range::new(range.head, next(b, range.head))
     };
     for _ in 0..count.max(1) {
         let next = step(b, target, long, at);
@@ -152,7 +152,7 @@ pub fn find_char(
     let len = b.len_chars();
     let mut n = count.max(1);
     if forward {
-        let from = (pos + 1).min(len);
+        let from = next(b, pos);
         if till && ch(b, from) == Some(c) {
             n += 1;
         }
@@ -177,7 +177,7 @@ pub fn find_char(
             if ch(b, p) == Some(c) {
                 n -= 1;
                 if n == 0 {
-                    return Some(if till { (p + 1).min(len) } else { p });
+                    return Some(if till { next(b, p) } else { p });
                 }
             }
         }
@@ -192,7 +192,7 @@ fn row_empty(b: &Buffer, row: usize) -> bool {
 /// `]p`: from the cursor to the start of the `count`th paragraph after it.
 pub fn next_paragraph(b: &Buffer, range: Range, count: usize, extend: bool) -> Range {
     let rows = b.line_count();
-    let cursor = range.cursor();
+    let cursor = range.cursor(b);
     let mut row = row_of(b, cursor);
     let at_end = cursor >= line_start(b, row) + b.line_len(row);
     let hop = row_empty(b, row) && row + 1 < rows && !row_empty(b, row + 1) && at_end;
@@ -226,7 +226,7 @@ pub fn next_paragraph(b: &Buffer, range: Range, count: usize, extend: bool) -> R
 /// `[p`: from the cursor back to the start of the paragraph it is in (the
 /// one before, from a paragraph's first char).
 pub fn prev_paragraph(b: &Buffer, range: Range, count: usize, extend: bool) -> Range {
-    let cursor = range.cursor();
+    let cursor = range.cursor(b);
     let mut row = row_of(b, cursor);
     let first = cursor == line_start(b, row);
     let hop = row > 0 && row_empty(b, row - 1) && !row_empty(b, row) && first;
@@ -249,11 +249,7 @@ pub fn prev_paragraph(b: &Buffer, range: Range, count: usize, extend: bool) -> R
         let r = range.put_cursor(b, head, true);
         Range::new(r.anchor, head)
     } else {
-        let anchor = if hop {
-            cursor
-        } else {
-            (cursor + 1).min(b.len_chars())
-        };
+        let anchor = if hop { cursor } else { next(b, cursor) };
         Range::new(anchor, head)
     }
 }

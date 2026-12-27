@@ -378,3 +378,50 @@ fn a_macro_stopped_by_its_limit_leaves_a_whole_view() {
         assert!(run.text().len() < 4 * MAX_MADE, "{keys}");
     }
 }
+
+/// Alt+D at carets that reach into one word took text past it, or had a
+/// range that began after its end.
+#[test]
+fn delete_word_forward_at_carets_in_one_word() {
+    for (text, keys, want) in [
+        ("\n\nkeep this line\n", "Ci<A-d>", " this line\n"),
+        ("foo bar\n", "xs.<ret>i<A-d>", ""),
+        ("ab cd\n", "2O<A-d>", " cd\n"),
+        ("one\n\n\n\ntwo three\n", "jCCi<A-d>", "one\n three\n"),
+        // hx puts a break back at the text's end here.
+        ("ab cd\n", "2o<A-d>", "ab cd\n"),
+        ("\n", "2O<A-d>", ""),
+    ] {
+        let mut run = Run::new("");
+        run.editor.buffer.set_text(text);
+        run.keys(keys);
+        assert_eq!(run.text(), want, "{text:?} {keys}");
+        run.keys("<esc>u");
+        assert_eq!(run.text(), text, "{text:?} {keys}<esc>u");
+    }
+}
+
+/// A char of several code points is one to a selection, and one the app
+/// makes over half of it takes it whole.
+#[test]
+fn a_selection_never_cuts_a_char() {
+    let family = "👨\u{200d}👩\u{200d}👧";
+    let text = format!("e\u{301}x{family}y\n");
+    let mut run = Run::new("");
+    run.editor.buffer.set_text(&text);
+    run.view.set_selections(vec![Range::new(1, 1)], 0);
+    let mut at = |keys: &str| {
+        run.keys(keys);
+        let (sel, _) = run.view.selections();
+        (sel[0].anchor, sel[0].head)
+    };
+    assert_eq!(at("h"), (0, 2));
+    assert_eq!(at("l"), (2, 3));
+    assert_eq!(at("l"), (3, 8));
+    assert_eq!(at("vh"), (8, 2));
+    assert_eq!(at("<esc>3l"), (9, 10));
+    assert_eq!(at("2h"), (3, 8));
+    run.editor.cursor.select(&run.editor.buffer, 4, 6);
+    run.keys("rq");
+    assert_eq!(run.text(), "e\u{301}xqy\n");
+}
