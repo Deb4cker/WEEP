@@ -2577,7 +2577,10 @@ Docker is built too (`lane/docker`, 2026-12-27, `docs/docker.md`: the crate
 `docker-build`, `docker-run` and `docker-compose-up` rows, the pack
 `docker`; macOS and Windows not run). **YAML** is a pack beside them (`lane yaml`, 2026-12-27,
 `docs/yaml.md`: the grammar, Fleet's colours, yaml-language-server kept from
-the network and from files outside the workspace; rungs 0 and 1). C and C++ (CLion), PHP and Ruby
+the network and from files outside the workspace; rungs 0 and 1). **Shell**
+is another (`lane/shell`, 2026-12-27, `docs/shell.md`: Bash, fish and
+PowerShell with Fleet's colours, bash-language-server on Bash; no server for
+the other two; Zsh a pack of its own, hosted by weep.cc and not bundled). C and C++ (CLion), PHP and Ruby
 are not in the order; PHP and Ruby wait for an install to probe.
 
 **C and C++, rungs 0 to 5** (rungs 0, 1 and 4 a contribution, pull

@@ -176,7 +176,7 @@ pub(crate) fn marks<S: crate::Source + ?Sized>(
 }
 
 /// The bytes `range` of `source`.
-fn bytes<S: crate::Source + ?Sized>(source: &S, range: Range<usize>) -> Vec<u8> {
+pub(crate) fn bytes<S: crate::Source + ?Sized>(source: &S, range: Range<usize>) -> Vec<u8> {
     let mut out = Vec::with_capacity(range.len());
     let mut at = range.start;
     while at < range.end {

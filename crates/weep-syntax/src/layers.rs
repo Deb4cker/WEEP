@@ -199,6 +199,11 @@ impl Language {
             "jig" => Language::Jig,
             "http" => Language::Http,
             "yaml" | "yml" => Language::Yaml,
+            // Zsh's own grammar is a pack's, which is never a layer; what a
+            // fence shows is mostly what Bash has too.
+            "bash" | "sh" | "shell" | "shellscript" | "ksh" | "zsh" => Language::Bash,
+            "fish" => Language::Fish,
+            "powershell" | "pwsh" | "ps1" => Language::PowerShell,
             "dockerfile" | "docker" | "containerfile" => Language::Dockerfile,
             _ => return None,
         })

@@ -472,6 +472,9 @@ mod corpus {
                     | Language::GoWork
                     | Language::Http
                     | Language::Dockerfile
+                    | Language::Bash
+                    | Language::Fish
+                    | Language::PowerShell
             );
             assert_eq!(language.reports_syntax_errors(), !silent, "{language:?}");
         }

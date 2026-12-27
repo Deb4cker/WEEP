@@ -55,6 +55,10 @@ tree-sitter-http-request.workspace = true
 tree-sitter-yaml.workspace = true
 # The Docker pack's grammar for Dockerfiles.
 tree-sitter-containerfile.workspace = true
+# The shell pack's grammars.
+tree-sitter-bash.workspace = true
+tree-sitter-fish.workspace = true
+tree-sitter-pwsh.workspace = true
 ropey.workspace = true
 
 [dev-dependencies]

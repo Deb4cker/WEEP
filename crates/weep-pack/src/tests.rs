@@ -817,6 +817,9 @@ fn the_bundled_grammars_are_unchanged() {
             "http",
             "yaml",
             "dockerfile",
+            "bash",
+            "fish",
+            "powershell",
             "markdown_inline"
         ]
     );

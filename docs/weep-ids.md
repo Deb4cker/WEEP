@@ -602,6 +602,23 @@ action, so these are WEEP's own.
 | `WEEP_READS` | environment variable of that process | What it may read, a JSON list of paths |
 | `after_initialized` | key of a pack's `[[server]]` | Notifications sent after the handshake |
 
+## Shell (`docs/shell.md`)
+
+Fleet 1.48 has no key, action or theme key for a shell, so these are WEEP's own.
+
+| Id | Kind | What |
+|---|---|---|
+| `shell` | bundled pack id | `packs/shell`; `weep.packs.disabled` takes it out whole |
+| `shellscript`, `powershell` | language row ids (VS Code's) | Bash and its kin; PowerShell |
+| `fish` | language row id | fish |
+| `zsh` | pack, language row and grammar id | The Zsh pack, not bundled: hosted by weep.cc, installed by the user |
+| `bash`, `fish`, `powershell` | grammar names | A pack's row names one by `grammar` |
+| `bash` | server row id | bash-language-server |
+| `weep.bash.*` | settings, a prefix | The server's `bashIde` section under its own names (`weep.bash.shfmt.caseIndent`, ...), over WEEP's defaults (`shellcheckExternalSources` false, `shellcheckArguments` `["--exclude=SC1091"]`). `shellcheckPath`, `shellcheckArguments`, `shellcheckExternalSources`, `shfmt.path`, `shfmt.additionalArguments`, `explainshellEndpoint` and `globPattern` are read from the user's own settings only |
+| `interpreters` | key of a pack's `[[language]]` | The programs of a `#!` line that make a file with no extension the language's |
+| `syntax_errors` | key of a pack's `[[language]]` | `false`: what the pack's grammar cannot read is no problem of the file |
+| `path.only` | environment name (a server row's `environment`) | A server whose programs are looked for on `PATH` alone, not in the workspace (Windows) |
+
 ## The HTTP client (`docs/http.md`)
 
 Fleet 1.48 has nothing for request files (no plugin, action, key, run.json type, file type or

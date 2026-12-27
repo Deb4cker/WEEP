@@ -148,6 +148,10 @@ mod fsharp;
 #[cfg(test)]
 mod go;
 
+// The shell pack's server: bash-language-server against the real server.
+#[cfg(test)]
+mod bash;
+
 // The YAML pack's rung 1: yaml-language-server against the real server.
 #[cfg(test)]
 mod yaml;

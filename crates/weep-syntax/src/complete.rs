@@ -154,6 +154,9 @@ fn inside_string_or_comment(
             | Language::GoWork
             | Language::Http
             | Language::Dockerfile
+            | Language::Bash
+            | Language::Fish
+            | Language::PowerShell
             | Language::Yaml => false,
             Language::Java => matches!(kind, "string_literal" | "character_literal"),
             Language::Kotlin => matches!(
@@ -450,6 +453,9 @@ fn container_around(language: Language, tree: &SyntaxTree, first: usize) -> Opti
         | Language::GoWork
         | Language::Http
         | Language::Dockerfile
+        | Language::Bash
+        | Language::Fish
+        | Language::PowerShell
         | Language::Yaml => return None,
         Language::Groovy | Language::Properties => return None,
         Language::C
@@ -541,6 +547,9 @@ fn statement_start(
             | Language::GoWork
             | Language::Http
             | Language::Dockerfile
+            | Language::Bash
+            | Language::Fish
+            | Language::PowerShell
             | Language::Yaml => return None,
             Language::Groovy | Language::Properties => return None,
             Language::C
@@ -831,6 +840,9 @@ fn several_lines(
         | Language::Http
         | Language::Yaml
         | Language::Dockerfile
+        | Language::Bash
+        | Language::Fish
+        | Language::PowerShell
         | Language::GoWork
         | Language::Groovy
         | Language::Properties
@@ -1067,6 +1079,9 @@ fn complete_line(
         | Language::Http
         | Language::Yaml
         | Language::Dockerfile
+        | Language::Bash
+        | Language::Fish
+        | Language::PowerShell
         | Language::GoWork
         | Language::Groovy
         | Language::Properties
@@ -1131,7 +1146,13 @@ fn is_block_opener(language: Language, open: char, code: &str) -> bool {
                     ))
         }
         Language::GoMod | Language::GoWork => open == '(',
-        Language::GoSum | Language::Http | Language::Dockerfile | Language::Yaml => false,
+        Language::GoSum
+        | Language::Http
+        | Language::Dockerfile
+        | Language::Bash
+        | Language::Fish
+        | Language::PowerShell
+        | Language::Yaml => false,
         Language::Json => open == '{' || open == '[',
         Language::Toml => code.contains('='),
         Language::Sql => open == '(',
@@ -1238,6 +1259,9 @@ fn takes_body(language: Language, tree: Option<&SyntaxTree>, first: usize, code:
         | Language::GoWork
         | Language::Http
         | Language::Dockerfile
+        | Language::Bash
+        | Language::Fish
+        | Language::PowerShell
         | Language::Yaml => false,
         Language::Groovy | Language::Properties => false,
         Language::C
@@ -1625,6 +1649,10 @@ fn scan_from(line: &str, language: Language, open: Vec<(char, usize)>, base: usi
             // as a request file's.
             Language::Properties | Language::Http | Language::Dockerfile | Language::Yaml => {
                 b == b'#' && line[..i].trim().is_empty()
+            }
+            // A shell's starts a word (`a#b` and `$#` are text).
+            Language::Bash | Language::Fish | Language::PowerShell => {
+                b == b'#' && !line[..i].ends_with(|c: char| !c.is_whitespace())
             }
             Language::Toml | Language::Jig | Language::Python => b == b'#',
             Language::Sql => rest.starts_with("--"),

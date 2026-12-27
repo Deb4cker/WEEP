@@ -343,6 +343,7 @@ mod tests {
                 "http",
                 "yaml",
                 "docker",
+                "shell",
                 "zig",
                 "gone"
             ]

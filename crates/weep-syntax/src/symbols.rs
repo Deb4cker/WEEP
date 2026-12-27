@@ -1122,6 +1122,9 @@ impl SyntaxTree {
             Language::Http => crate::http::walk(root, text, &mut out),
             Language::Yaml => crate::yaml::walk(root, text, &mut out),
             Language::Dockerfile => crate::docker::walk(root, text, &mut out),
+            Language::Bash | Language::Fish | Language::PowerShell => {
+                crate::shell::walk(root, text, &mut out)
+            }
             // Symbols are read by code written for each grammar; a pack's
             // has none yet (`docs/plugins.md`, step 2).
             Language::Pack(_) => {}

@@ -52,6 +52,7 @@ exclude = [
     "crates/tree-sitter-kotlin-ng",
     "crates/tree-sitter-groovy",
     "crates/tree-sitter-http-request",
+    "crates/tree-sitter-fish",
 ]
 
 [workspace.package]
@@ -170,6 +171,13 @@ tree-sitter-yaml = "0.7.2"
 # camdencheek/tree-sitter-dockerfile, whose own crate is a grammar of 2024 with no fix since).
 # Pinned: its parser.c was generated again from the crate's grammar.json and came out the same.
 tree-sitter-containerfile = "=0.9.2"
+# The shell pack's grammars (`docs/shell.md`): tree-sitter/tree-sitter-bash
+# (MIT), wharflab/tree-sitter-powershell (MIT; airbus-cert's own
+# crate, which it grew from, fails on more files) and ram02z/tree-sitter-fish (the Unlicense),
+# vendored in crates/tree-sitter-fish as its published crate is behind (its Cargo.toml).
+tree-sitter-bash = "0.25.1"
+tree-sitter-fish = { path = "crates/tree-sitter-fish" }
+tree-sitter-pwsh = "0.38.1"
 tempfile = "3"
 regex = "1"
 # The workspace walk behind Goto and the Search tool (the walker ripgrep uses: .gitignore, hidden files).

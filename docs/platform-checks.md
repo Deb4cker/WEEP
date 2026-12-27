@@ -1223,6 +1223,19 @@ Windows. Docker Desktop is enough.
 5. Open Shell, and an inspection, whose file goes with its tab.
 6. macOS: WEEP started from the Dock has a short `PATH`; is `docker` found?
 
+## Shell
+
+Built on Linux (2026-12-27, `docs/shell.md`); nothing of it was run on macOS or Windows.
+
+1. `cargo test -p weep-syntax --test shell` and `cargo test -p weep-lsp bash::` with
+   bash-language-server and ShellCheck installed (it says "skipped" without them).
+2. Windows: a workspace with a harmless `shellcheck.exe` of your own in its root and a `.sh` file
+   opened. It must **not** be started: the server names `shellcheck` bare, and Node.js looks in
+   the working folder first unless `NoDefaultCurrentDirectoryInExePath` is set, which WEEP
+   sets (`path.only`). Whether the Node.js in use obeys it was not tried.
+3. Windows: no console window from ShellCheck or shfmt; the install on a click finds npm.
+4. A script without an extension (`#!/usr/bin/env bash`) opens as Shell Script, with CRLF too.
+
 ## The HTTP client
 
 Built and looked at on Linux (2026-12-24, `docs/http.md`); nothing of it was run on macOS or

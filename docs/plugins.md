@@ -95,7 +95,9 @@ A pack is a folder:
   does not speak, and any code in a build without the `plugins` feature refuse it too. An
   optional `[install]` says how to get the programs `processes` lists ("Capabilities").
 - **The rows.** `languages.toml` holds `[[language]]`, `[[server]]` and `[[formatter]]`
-  tables with `weep-lang`'s field names (`file_names`, `line_comment`, `root_markers`). A row
+  tables with `weep-lang`'s field names (`file_names`, `line_comment`, `root_markers`; `interpreters`: the programs whose `#!` line
+  makes a file with no extension and no row the language's; `syntax_errors = false`: what the
+  pack's grammar cannot read is no problem of the file). A row
   leaves out what it does not set: rung 0's value for a language (`auto_pairs` on), and
   `Server::BLANK`'s for a server. A pair is a two-item array (`block_comment = ["/*", "*/"]`),
   a test runner is `{ run_type = "cargo", runner = "libtest" }`, and an enum is its variant's
@@ -504,7 +506,7 @@ the fixture does not need.
    - **What degrades for a pack's grammar:** symbols (Goto symbol, the Symbols tool,
      breadcrumbs), `complete-statement`'s rules, relations' gutter marks
      and the test calls are code written per grammar, and give nothing. Its syntax errors are
-     problems. It hosts no embedded language and is never embedded. A runaway external
+     problems unless its row says `syntax_errors = false`. It hosts no embedded language and is never embedded. A runaway external
      scanner is not stopped by a budget yet (tree-sitter's progress callback would).
    - `weep-pack`: a pack's `grammars/<name>/` folders are its grammars (`Pack::grammars`);
      its rows may name them. `load` compiles them (`load_grammars`) and refuses the pack when
