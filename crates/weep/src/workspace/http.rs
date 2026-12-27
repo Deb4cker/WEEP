@@ -95,6 +95,33 @@ const IN_USE: &str = ".in-use";
 /// The file in the documents' folder locked while a document's folder is
 /// made, and while the left ones are deleted.
 const MAKING: &str = ".making";
+
+/// [`MAKING`], locked, and unlocked in so many words when dropped. Closing
+/// the file is not enough on Unix: a process another thread starts at that
+/// moment has a copy of every open file until its `exec`, and the lock
+/// stays as long as the last copy.
+struct Making(File);
+
+impl Making {
+    /// Waits for the lock; `None` where the disk knows none.
+    fn wait(base: &Path) -> Option<Making> {
+        let file = File::create(base.join(MAKING)).ok()?;
+        file.lock().is_ok().then_some(Making(file))
+    }
+
+    /// `None` as well while another WEEP holds it.
+    fn now(base: &Path) -> Option<Making> {
+        let file = File::create(base.join(MAKING)).ok()?;
+        file.try_lock().is_ok().then_some(Making(file))
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// How old a folder without [`IN_USE`] must be to count as left: a WEEP
 /// from before 2026-12-25, which locked nothing, may still show it.
 const UNMARKED: Duration = Duration::from_secs(24 * 60 * 60);
@@ -113,9 +140,7 @@ fn written() -> std::sync::MutexGuard<'static, Vec<(PathBuf, Option<File>)>> {
 pub(super) fn is_response(path: &Path) -> bool {
     // Asked of every file: the disk only for a path that names the folder.
     let named = path.components().any(|c| c.as_os_str() == RESPONSES);
-    named
-        && (written().iter().any(|(p, _)| p == path)
-            || responses_dir().is_some_and(|dir| really_in(path, &dir)))
+    named && (is_written(path) || responses_dir().is_some_and(|dir| really_in(path, &dir)))
 }
 
 /// Whether the file `path` names lies in `dir` once links and `..` are
@@ -183,10 +208,7 @@ fn write_response(base: &Path, name: &str, text: &str) -> std::io::Result<PathBu
     // Held to the end of this function, so that no other WEEP's start
     // takes the folder for a left one before it is marked. Where the disk
     // knows no locks nothing is deleted at a start either.
-    let making = File::create(base.join(MAKING)).ok();
-    if let Some(making) = &making {
-        let _ = making.lock();
-    }
+    let _making = Making::wait(base);
     let folder = loop {
         // An earlier process of the same id may have left its own.
         let number = RESPONSE.fetch_add(1, Ordering::SeqCst);
@@ -232,6 +254,26 @@ fn delete_response(path: &Path) -> bool {
     true
 }
 
+/// Whether this process wrote the response document at `path`, and has not
+/// deleted it.
+fn is_written(path: &Path) -> bool {
+    written().iter().any(|(p, _)| p == path)
+}
+
+/// WEEP quits: the response documents of all its windows are deleted.
+pub(super) fn delete_responses() {
+    let paths: Vec<PathBuf> = written().iter().map(|(p, _)| p.clone()).collect();
+    for path in paths {
+        delete_response(&path);
+    }
+}
+
+/// What `tabs/reopen-closed-tab` gets back of a closed tab of the file at
+/// `path`: nothing for a response document, whose file goes with its tab.
+pub(super) fn reopens(path: PathBuf) -> Option<Closed> {
+    (!is_response(&path)).then_some(Closed::File(path))
+}
+
 /// At WEEP's start, before a window opens: the response documents a WEEP
 /// that was killed left in the cache are deleted. One another running WEEP
 /// shows stays.
@@ -250,12 +292,9 @@ fn sweep(base: &Path, unmarked: Duration) {
         return;
     };
     // Another WEEP is writing or sweeping: the next start's turn.
-    let Ok(making) = File::create(base.join(MAKING)) else {
+    let Some(_making) = Making::now(base) else {
         return;
     };
-    if making.try_lock().is_err() {
-        return;
-    }
     for folder in folders.flatten() {
         // A link is no folder here: nothing is followed out of the cache.
         let is_folder = folder.file_type().is_ok_and(|t| t.is_dir());
@@ -767,22 +806,25 @@ impl Workspace {
         self.focus_active_editor(cx);
     }
 
-    /// A document no tab shows any more: a response document's file goes
-    /// with its tab, and its folder.
-    pub(super) fn http_document_closed(&mut self, path: &Path) {
-        delete_response(path);
+    /// A document no tab of this window shows any more: a response
+    /// document's file goes with its last tab, and its folder. Another
+    /// window may show it: the tab was moved or copied there.
+    pub(super) fn http_document_closed(&mut self, path: &Path, cx: &Context<Self>) {
+        if is_written(path) && !closing::shown_elsewhere(path, cx.entity_id(), cx) {
+            delete_response(path);
+        }
     }
 
-    /// The window closes or WEEP quits: its response documents' files go
-    /// as if their tabs had closed.
-    pub(super) fn http_drop_responses(&mut self, cx: &App) {
+    /// The window closes: its response documents' files go as if their tabs
+    /// had closed.
+    pub(super) fn http_drop_responses(&mut self, cx: &Context<Self>) {
         let open: Vec<PathBuf> = self
             .documents
             .iter()
             .filter_map(|d| d.read(cx).path.clone())
             .collect();
         for path in open {
-            self.http_document_closed(&path);
+            self.http_document_closed(&path, cx);
         }
     }
 
@@ -1280,6 +1322,32 @@ mod tests {
         // A second time there is nothing of WEEP's there.
         std::fs::write(&written, "the user's").unwrap();
         assert!(!delete_response(&written) && written.exists());
+    }
+
+    /// What made `a_start_deletes_what_a_killed_weep_left_and_nothing_else`
+    /// fail now and then: a process started by
+    /// another thread holds a copy of the locked file until its `exec`.
+    #[test]
+    fn the_making_lock_ends_with_its_holder_not_with_the_last_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let making = Making::now(dir.path()).unwrap();
+        assert!(Making::now(dir.path()).is_none());
+        let copy = making.0.try_clone().unwrap();
+        drop(making);
+        assert!(Making::now(dir.path()).is_some());
+        assert!(Making::wait(dir.path()).is_some());
+        drop(copy);
+    }
+
+    #[test]
+    fn a_closed_response_is_not_reopened() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join(RESPONSES);
+        let written = write_response(&base, "a response.http", "x").unwrap();
+        assert!(is_written(&written) && reopens(written.clone()).is_none());
+        let own = dir.path().join("own.http");
+        assert_eq!(reopens(own.clone()).unwrap().path(), Some(&own));
+        assert!(delete_response(&written) && !is_written(&written));
     }
 
     #[test]
