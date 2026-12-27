@@ -2742,10 +2742,10 @@ only where a seam had no place for it.
   CMake writes no `compile_commands.json`, so clangd likely has no flags
   there (to be seen); `docs/platform-checks.md` lists what to look at.
 
-**jig, rungs 0 and 1** (2026-12-13). jig is a command runner of the
+**jig, rungs 0 to 2** (2026-12-13; rung 2 on 2026-12-27). jig is a command runner of the
 owner's (its own repository, beside this one); its files are `jigfile`,
-`Jigfile`, `.jigfile` and `*.jig`. Rows in the table and no app code, as
-for C and C++; no IDE has jig, so nothing was probed.
+`Jigfile`, `.jigfile` and `*.jig`. Rungs 0 and 1 are rows in the table and
+no app code; no IDE has jig, so nothing was probed.
 
 - Rung 0: tree-sitter-jig (MIT), the grammar kept in jig's repository
   (`editors/tree-sitter-jig`, with an external scanner for the two places
@@ -2768,9 +2768,45 @@ for C and C++; no IDE has jig, so nothing was probed.
   once on a machine as information, with no install line. Loading
   evaluates only constants: no recipe and no backtick runs while a file
   is checked. Tested in jig's repository against the real binary.
-- Not there: a file icon of its own; the body's shell highlighted (it
-  would need a shell grammar, and a body may be any interpreter's);
-  `jig` run types and run icons (rung 2). Not yet looked at on a screen.
+- Rung 2, running (`crates/weep-jig`, no gpui). jig is a `BuildTool`: a
+  tree of each jigfile's groups, modules and recipes, in the order and with
+  the summaries of `jig --list`, private recipes left out; run icons on the
+  recipes of a jigfile (`places`) and of its modules and imports
+  (`pack::file_places`), private ones too; the listed recipes in the Run &
+  Debug popup (`offered_runs`), of the first 8 jigfiles. All start WEEP's
+  own `weep.jig` row (`docs/weep-ids.md`), written into run.json on Edit.
+  - Reading runs nothing: WEEP reads jigfiles with its own tree-sitter
+    grammar and starts no `jig`, so the tree and icons show without jig
+    too. (jig's own `--list`, `--dump` and `--lsp` evaluate constants
+    alone, by its source and by a jigfile whose every backtick and recipe
+    would leave a file; `--dry-run`, completion and a `choices(…)` check
+    can run commands, and WEEP calls none of them.) The live tests hold
+    the reading against `jig --dump`.
+  - A recipe runs from its root jigfile's folder, `--file` said only where
+    jig would find another; a module's recipe is `db::migrate` of the root
+    that reaches it, and jig itself runs it in the module's folder. A
+    `*.jig` file no jigfile above it reaches is its own root.
+  - A recipe with a parameter that has no default asks for its arguments
+    in WEEP's prompt, the usage line under the field (`pack::run_asks`);
+    they go to that run and its Rerun. A `[confirm]` recipe, or one that
+    depends on one, asks in Fleet's confirm dialog with the recipe's own
+    question, Cancel focused, at each start and each Rerun, since jig
+    refuses to ask where there is no terminal; `yes` in the row answers.
+  - The icon `weep/file-jig`, `j` in the tui skin.
+  - Tested: plain tests, live ones against the real `jig` (skipped without
+    it), `pack.rs`' that nothing comes without a jigfile. Seen on Linux in
+    both skins (`xprobe.py`): icons, tree, popup, prompt, confirm. In the
+    fleet skin alone: an empty answer refused, Edit, Rerun asking again,
+    a module's run in its folder, and a folder without a jigfile showing
+    nothing of jig. In the tui skin alone: a start from the tree, and a
+    saved module read again.
+- Not there: the body's shell highlighted (it would need a shell grammar,
+  and a body may be any interpreter's); a terminal for `[interactive]`
+  recipes (a run tab is none); completion of arguments (jig's own may run
+  commands). A run reads the file on disk, as jig does, not unsaved text.
+  A module changed by another program is read again at Refresh. A row
+  started by another's `dependsOn` is asked nothing: jig says what it
+  lacks. Arguments show in the run tab's command line, a secret too.
 
 ### When a phase 2 milestone ends
 

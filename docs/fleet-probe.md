@@ -8535,6 +8535,19 @@ Looked for and not found here: Fleet's Processes list with one session ended and
 running (with its one session it empties, "empty Debug tool" above, as WEEP's does), and
 Fleet's run tab while its debuggee is stopped. Both stay as they were.
 
+## jig, rung 2 (WEEP's own, 2026-12-27)
+
+`docs/roadmap.md`, "jig, rungs 0 to 2". No IDE has jig; all of it is an estimate.
+
+| What | Value | Where |
+|---|---|---|
+| The icon | `weep/file-jig`, a j and a prompt's chevron, 1 px outlines on the 16 grid; `j` in `icon_yellow` in the tui skin | `assets.rs`, `skin.rs` |
+| The build tool's words | "jig", "Recipes" | `weep_jig::project::WORDS` |
+| Files read for one jigfile, and the size of one | 200, 1 MiB | `FILE_LIMIT`, `SIZE_LIMIT` |
+| Jigfiles whose recipes the Run & Debug popup offers | 8 | `OFFER_LIMIT` |
+| The prompt's words | "Run with Arguments", "Arguments", the usage line, "deploy needs env" | `popup.rs`, `weep_jig::rows` |
+| The confirm's | "Run ‘jig clean’?", the recipe's question, "Run", "Cancel" (focused) | `workspace/runs.rs` |
+
 ## The HTTP client's second pass (WEEP's own, 2026-12-24)
 
 Fleet has no HTTP client, so nothing was measured; every value is an estimate.
