@@ -2210,8 +2210,8 @@ Rust, databases and the web first, then C#, Python, Go and Java.
      root, the status item for a `.sql` file from outside, the two-second
      look for the connection files, actions answering from a keymap), and,
      from the probe's tiers, what was not taken yet: native export and
-     restore, joins across connections through DuckDB, parameters,
-     the query plan, schema compare, diagrams.
+     restore, joins across connections through DuckDB, schema compare,
+     diagrams. (Parameters and the query plan: step 18, 2026-12-27.)
    - Revisited 2026-12-20 with JetBrains' DataGrip extension for VS Code
      as the reference (the owner's): steps 9 to 15 in `docs/databases.md`,
      "The revisit": Open DDL and Reveal, the run outside a statement and

@@ -5248,6 +5248,8 @@ estimate, and every size and colour that could be is an existing metric or token
 | The table button on a CSV file | the Markdown layout button's place and box (`md_layout_*`) | existing metrics |
 | Query Output | the Breakpoints header's row for its strip, chips in the file tree's wash and radius, the Run tool's text for the log | existing metrics |
 | `TIME_COLUMNS`, `LONG_LINE`, `TITLE_CHARS` | 14 mono chars for a log entry's time (a char taken as 0.6 of the font size), 60 chars from which a line gets a tooltip, 24 chars of a result tab's title | estimate |
+| A plan's tab (step 18) | `FIGURE_WIDTH` 84 a column of figures, `DETAILS_WIDTH` 300 for a step's details, shown where the tool is three times as wide; in the tui skin 11 and 40 cells, 2 a level; the rows are the Symbols tool's, the text the Run tool's | estimate |
+| The parameters' form (step 18) | the prompt's frame, field and width; half of it for the names, a char of the mono font taken as 0.6 of its size | existing metrics, the half an estimate |
 | Marks in a SQL file | the running statement as an Info problem, an error's place as an Error problem one char wide | estimate |
 | SQL in the editor | the names "SQL", "CSV", "TSV", `.ddl`, which key each construct takes, the outline's kinds, `complete-statement`'s form | not probed against Fleet |
 | SQL completion (step 8) | Fleet's completion popup as it is; `.` the one trigger char; a table's row as `STRUCT` (a view's `INTERFACE`), a column's `FIELD`, a routine's `FUNCTION`, a schema's `MODULE`, an alias's `VARIABLE`, a join's condition `SNIPPET`, which only picks the glyph; a column's type at the row's right, `type (alias)` with more than one table; the keyword lists and the common functions per dialect | estimate |
