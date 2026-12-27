@@ -8665,3 +8665,41 @@ tool's rows, the Tests tool's title row, the empty tool) and adds no constant. E
 | A container's icon | running `icon.green`; paused, restarting, removing `icon.yellow`; unhealthy, dead `icon.red`; else `icon.secondary`; tui `●` up, `○` not |
 | Other tui glyphs | `≡` project, `◆` image, `■` volume, `◇` network; a Dockerfile and a Compose file `D` in `icon.blue` |
 | A Dockerfile's colours (`weep-syntax`'s `docker.rs`) | instructions `keyword`, an image's name `type`, its tag and digest `string`, a stage's name `variable`, `--options` `attribute`, `ARG` and `ENV` names and `$name` `variable`, label keys `property`, ports `number`, strings and heredocs `string`; Fleet's not measured |
+
+## Shell: the colours of a file (Linux, `xprobe.py` displays 680 to 687, scale 2, 2026-12-27)
+
+The shell pack (`docs/shell.md`). Fleet 1.48, Smart Mode off, the dark theme, colours read off
+the shots per token; the keys are inferred from the colour, as Fleet's themes have none for a
+shell. `crates/weep-syntax/tests/shell.rs` asserts WEEP's (but Zsh's, a pack weep.cc hosts). Fleet's status bar says "Shell" for
+`.sh`, Bash, Zsh, fish and a file whose `#!` line names a shell, "PowerShell" for `.ps1`; the icons
+are a white and a blue `>_`.
+
+| Token (sh, Bash, Zsh) | Fleet (dark) | WEEP's key |
+| --- | --- | --- |
+| `if then … esac select function`, `;;`, `[[ ]]`, `!`, `test`, `let`, `eval`; the `$` of `${x}`, `$(x)`, `$((x))` | `#82D2CE` | `keyword` |
+| a function's name where declared | `#FFFFFF`, semi-bold | `identifier.function.declaration` |
+| a command, a builtin, `declare`, `local`, `export` | `#EBC88D` | `identifier.function.call` |
+| a whole number, a file descriptor | `#EBC88D` | `number` |
+| `source`, `.`, an option, an argument, `1.5`, `-7`, a test's operators | `#E0E1E4` | none |
+| a variable, set or used | `#E0E1E4` | `identifier.variable` |
+| a string with its escapes; a here-document's text with all it expands | `#E394DC` | `string` |
+| `| && ; > <<` and a here-document's marks | `#E0E1E4` | `punctuation.operator` or none |
+| a comment, the `#!` line | `#909191` | `comment` |
+
+| Token (PowerShell) | Fleet (dark) | WEEP's key |
+| --- | --- | --- |
+| `if … return param using begin process end`; the operators (`=`, `-eq`, `|`, `,`); `%` and `?`; the `-` of a parameter, the `@` of `@{` and `@(`; `1kb` | `#82D2CE` | `keyword` |
+| `function filter workflow class hidden static`; a type | `#87C3FF` | `identifier.type` |
+| a function's or class's name where declared | `#E0E1E4`, bold | `markup.bold` |
+| a Verb-Noun command; an attribute's name | `#EBC88D` | `identifier.function.call` |
+| any other command, a parameter's name, `enum`, a member, a key | `#E0E1E4` | none |
+| a number; `$true`, `$false`, `$null` | `#AF9CFF` | `identifier.constant` |
+| a string or here-string with all it expands | `#E394DC` | `string` |
+| `#`, `<# #>`, `#requires` | `#909191` | `comment` |
+
+**Folds, Symbols**: none in Fleet, in any of them. **Enter**: a level in after `then` and `do`, with
+`fi` or `done` added below at the file's end; none after a pattern's `)`, in PowerShell or in fish.
+**Ctrl+/**: a bare `#` in column 0 in the shells, `# ` in PowerShell.
+
+**Estimates**: every fold, symbol and Enter beyond `then` and `do` (WEEP's own); fish's words in the
+shell's scheme; the tui glyphs, `$` in green and `>` in blue for PowerShell. No size was added.
