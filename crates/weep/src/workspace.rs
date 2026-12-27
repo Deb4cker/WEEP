@@ -3031,8 +3031,14 @@ impl Workspace {
     /// `files/delete`: Fleet removes a file at once, no dialog (ninth pass),
     /// and asks first for a folder ("Delete Folder", M10 pass); WEEP sends
     /// them to the system trash (every selected row when the tree has the
-    /// focus) and closes their tabs.
+    /// focus) and closes their tabs. With another tool of a panel focused it
+    /// does nothing: the key is that tool's, and the editor's file is not
+    /// what the user is at (the file went to the trash without a word).
     fn delete_file(&mut self, _: &DeleteFile, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.file_tree.read(cx).focus_handle(cx);
+        if !tree.contains_focused(window, cx) && self.focused_panel(window, cx).is_some() {
+            return;
+        }
         let paths = self.target_files(window, cx);
         let folders = paths.iter().filter(|p| p.is_dir()).count();
         if folders == 0 {
