@@ -1070,10 +1070,20 @@ impl RunView {
                     }
                 }
             }
+            let plain = |line: String| match &self.text_messages {
+                Some((reader, _)) if reader.colours() => cargo_messages::strip_ansi(&line),
+                _ => line,
+            };
             match event {
                 Event::Line(line) if self.json => self.json_line(line),
-                Event::Line(line) => self.lines.push(OutLine::Text(line.into(), false)),
-                Event::Stderr(line) => self.lines.push(OutLine::Text(line.into(), true)),
+                Event::Line(line) => {
+                    let line = plain(line);
+                    self.lines.push(OutLine::Text(line.into(), false))
+                }
+                Event::Stderr(line) => {
+                    let line = plain(line);
+                    self.lines.push(OutLine::Text(line.into(), true))
+                }
                 Event::Exited(code) => {
                     self.ended(code, cx);
                     go_on = false;

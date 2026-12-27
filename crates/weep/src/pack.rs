@@ -105,6 +105,9 @@ pub enum TextMessages {
     /// (`file(line,col): error CODE: message [project]`), each finding
     /// once though the build's summary says it again.
     Msbuild(weep_dotnet::messages::Reader),
+    /// The web pack: a project's own checker (`tsc`, `vue-tsc`,
+    /// `svelte-check`, `astro check`), each in its own form.
+    WebCheck(weep_npm::check::Reader),
 }
 
 impl TextMessages {
@@ -114,6 +117,7 @@ impl TextMessages {
             TextMessages::Cmake(reader) => reader.feed(line),
             TextMessages::Lines(lines, cwd) => lines.read(line, cwd).into_iter().collect(),
             TextMessages::Msbuild(reader) => reader.feed(line).into_iter().collect(),
+            TextMessages::WebCheck(reader) => reader.feed(line),
         }
     }
 
@@ -122,7 +126,14 @@ impl TextMessages {
         match self {
             TextMessages::Cmake(reader) => reader.finish(),
             TextMessages::Lines(..) | TextMessages::Msbuild(_) => Vec::new(),
+            TextMessages::WebCheck(reader) => reader.finish(),
         }
+    }
+
+    /// Whether the step colours its lines whatever it writes to (`astro
+    /// check` has no option against it): the run tab shows them plain.
+    pub fn colours(&self) -> bool {
+        matches!(self, TextMessages::WebCheck(_))
     }
 }
 
@@ -130,7 +141,9 @@ impl TextMessages {
 /// before the code itself (`<who>::<code>`): the Problems tool shows the
 /// two apart.
 pub fn is_message_source(who: &str) -> bool {
-    weep_cmake::messages::SOURCES.contains(&who) || who == weep_dotnet::messages::SOURCE
+    weep_cmake::messages::SOURCES.contains(&who)
+        || who == weep_dotnet::messages::SOURCE
+        || weep_npm::check::SOURCES.contains(&who)
 }
 
 /// The reader of a run step's findings printed as text: a CMake row's
@@ -141,7 +154,8 @@ pub fn is_message_source(who: &str) -> bool {
 /// row's step, or a `command` row's that runs `dotnet build` and its kin,
 /// is read as MSBuild prints, while the table has the .NET build tool; a
 /// `java <file>.java` step's as `javac` prints, while the table has
-/// Fleet's `java-source-run`. `None` for any other step.
+/// Fleet's `java-source-run`; a web project's checker as that prints.
+/// `None` for any other step.
 pub fn text_messages(kind: &str, command: &Command) -> Option<TextMessages> {
     let own = build_tool_of_run_type(kind);
     if own.as_ref().is_some_and(|t| t.id == weep_cmake::CMAKE.id) {
@@ -159,6 +173,15 @@ pub fn text_messages(kind: &str, command: &Command) -> Option<TextMessages> {
             .any(|row| row.build_tool == Some(weep_dotnet::DOTNET.id.as_ref()))
     {
         return Some(TextMessages::Msbuild(weep_dotnet::messages::Reader::new(
+            &command.cwd,
+        )));
+    }
+    // The web pack's checks, and a `command` row's that names a checker
+    // itself, while the table has the row type.
+    if (weep_run::web_check::is_row(kind) || (untyped && weep_npm::check::reads(&command.program)))
+        && weep_lang::of_run_type(weep_run::web_check::TYPE).is_some()
+    {
+        return Some(TextMessages::WebCheck(weep_npm::check::Reader::new(
             &command.cwd,
         )));
     }
@@ -857,6 +880,9 @@ fn is_beside(row: &weep_lang::Language, path: &Path) -> bool {
 /// known language. `None`: WEEP cannot debug the type.
 pub fn adapter_name(kind: &str) -> Option<&'static str> {
     match weep_lang::of_run_type(kind) {
+        // A check of the project (`weep.web-check`) runs the checker,
+        // nothing of the project's.
+        Some(_) if weep_run::web_check::is_row(kind) => None,
         Some(row) => row.adapter,
         None => (kind == COMMAND).then_some(weep_dap::NATIVE_ADAPTER),
     }
@@ -1284,6 +1310,7 @@ impl Present {
                 })
             })
             .flat_map(|row| row.run_types.iter().copied())
+            .filter(|kind| debuggable(kind))
             .collect();
         types.push(COMMAND);
         let quoted: Vec<String> = types.iter().map(|t| format!("'{t}'")).collect();
@@ -2691,6 +2718,25 @@ mod tests {
                 "{kind}"
             );
         }
+        // A package's own checker (`docs/web/checkers.md`): npm's too, its
+        // lines read; and those of a `command` row that names one.
+        let check = weep_run::web_check::TYPE;
+        assert_eq!(
+            build_tool_of_run_type(check).map(|t| t.id.to_string()),
+            Some("npm".to_string())
+        );
+        for (kind, program) in [(check, "node"), (COMMAND, "tsc")] {
+            let mut reader = text_messages(kind, &command(program, &[])).unwrap();
+            assert!(reader.colours());
+            assert!(reader
+                .feed("a.ts(1,2): error TS1005: ';' expected.")
+                .is_empty());
+            let found = reader.finish();
+            assert_eq!(found[0].code.as_deref(), Some("ts::1005"));
+        }
+        assert!(text_messages("node", &command("node", &["main.js"])).is_none());
+        assert!(!debuggable(check) && debuggable("node"));
+        assert!(is_message_source("ts") && is_message_source("svelte"));
         // Coverage through the project's test runner (the web pack's
         // merge); no checker of its own, so that tool stays away.
         let here = present(&["package.json", "src/app.ts"]);
