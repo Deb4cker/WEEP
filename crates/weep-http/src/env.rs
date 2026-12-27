@@ -347,6 +347,13 @@ pub fn places(file: &Path, root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether the file at the real path `real` is what the name of one of the
+/// request file's private environment files leads to: that name may be a
+/// link to a file of any other.
+pub fn is_really_private(real: &Path, file: &Path, root: &Path) -> bool {
+    identity(real).is_some_and(|id| Files::of(file, root).privates.contains(&id))
+}
+
 /// Where a variable of an environment is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Declared {
