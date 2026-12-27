@@ -98,6 +98,7 @@ pub(crate) fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::GoSum => tree_sitter_go_modules::LANGUAGE_GOSUM.into(),
         Language::GoWork => tree_sitter_go_modules::LANGUAGE_GOWORK.into(),
         Language::Http => tree_sitter_http_request::LANGUAGE.into(),
+        Language::Dockerfile => tree_sitter_containerfile::LANGUAGE.into(),
         Language::Pack(grammar) => grammar.language().clone(),
     })
 }
@@ -954,6 +955,10 @@ fn region_fold(language: Language, node: Node<'_>, text: &str) -> Option<Fold> {
             line_region_fold(node, text)
         }
         (Language::Toml, "table" | "table_array_element") => line_region_fold(node, text),
+        // A Dockerfile's instruction over several lines.
+        (Language::Dockerfile, kind) if kind.ends_with("_instruction") => {
+            line_region_fold(node, text)
+        }
         // A request file's requests and its scripts over several lines.
         (Language::Http, _) => crate::http::fold(node, text),
         // The Go pack: a `go.mod`'s or `go.work`'s directive block between

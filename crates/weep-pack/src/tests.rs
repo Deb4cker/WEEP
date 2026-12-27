@@ -784,6 +784,7 @@ fn the_bundled_grammars_are_unchanged() {
             "groovy",
             "properties",
             "http",
+            "dockerfile",
             "markdown_inline"
         ]
     );

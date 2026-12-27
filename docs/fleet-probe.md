@@ -8621,3 +8621,16 @@ colour was added.
 | Between a Catch2 case and its section in a test's name | ` › ` (`catch2::SECTION`) |
 | Coverage's words | "all the project's tests"; "gcov", "llvm-cov" (the status line's "through"); "The instrumented build failed:" with its errors, 6 at most, else its last 12 lines; "No instrumented program of the project ran, so nothing was counted" |
 | Databases that could not be joined | "The compilation databases were not read" titles the notification |
+
+## Docker (2026-12-27): no new size, estimates of place and colour
+
+Fleet's Docker tool was never seen with a daemon, so the tool uses measured forms (the Symbols
+tool's rows, the Tests tool's title row, the empty tool) and adds no constant. Estimates:
+
+| What | Value |
+|---|---|
+| Where the tool opens | the right panel, as the Database tool |
+| Action titles | "Jump to Docker Tool", "New Docker Tool", in the form of Fleet's other tools; "Delete Docker Item" |
+| A container's icon | running `icon.green`; paused, restarting, removing `icon.yellow`; unhealthy, dead `icon.red`; else `icon.secondary`; tui `●` up, `○` not |
+| Other tui glyphs | `≡` project, `◆` image, `■` volume, `◇` network; a Dockerfile and a Compose file `D` in `icon.blue` |
+| A Dockerfile's colours (`weep-syntax`'s `docker.rs`) | instructions `keyword`, an image's name `type`, its tag and digest `string`, a stage's name `variable`, `--options` `attribute`, `ARG` and `ENV` names and `$name` `variable`, label keys `property`, ports `number`, strings and heredocs `string`; Fleet's not measured |

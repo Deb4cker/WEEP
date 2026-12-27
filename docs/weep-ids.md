@@ -618,6 +618,27 @@ text-attribute key: `docs/http.md`, "Sources"), so every name is WEEP's own. The
 | `jig` | build tool name | jigfiles as a tree of recipes (`weep_jig::JIG`) |
 | `weep/file-jig` | icon name | WEEP's own outline, a j and a prompt's chevron (`crates/weep/assets/icons/weep/`) |
 
+## Docker (`docs/docker.md`)
+
+No action and no setting of WEEP's own: the actions `docker/jump-to-tool`, `docker/new-tool` and
+`docker/item-context-menu/delete`, the run.json types `docker-build`, `docker-run` and
+`docker-compose-up` and the setting `docker.executable.path` (here the user's own settings alone)
+are Fleet's.
+
+| Id | Kind | What |
+|---|---|---|
+| `docker` | bundled pack id | The pack, "Docker" in the Plugins tab, `packs/docker`; `weep.packs.disabled` takes it out whole |
+| `dockerfile` | language row id, grammar name | `Dockerfile`, `Containerfile`, `Dockerfile.*`, `*.dockerfile` (VS Code's id) |
+| `dockercompose` | language row id | `compose.yaml`, `docker-compose.yml` and their overrides by name (VS Code's id); no other `.yaml` |
+| `dockerfile-language-server` | server row id | `docker-langserver --stdio`, optional |
+| `weep.dockerfile.*` | settings prefix | The server's own `docker.languageserver` section |
+| `docker/` | folder in WEEP's cache | The id of the container a `docker-run` row started, one file a run, gone with it |
+| `weep/docker`, `weep/layers` | icon names | WEEP's own drawings: the tool and a container, an image |
+| `WEEP_TEST_DOCKER`, `WEEP_TEST_BUSYBOX` | environment variables | Let `weep-docker`'s live tests use the daemon; the static busybox their image is made of |
+
+`http-responses/` in WEEP's cache also holds the tool's inspections (`<name> inspect.json`), gone
+with their tabs.
+
 ## The Java and Kotlin pack (`docs/java.md`)
 
 Rungs 0 and 1 add no action. Fleet's `java.runtimes`, `gradle.*`, `maven.*`, the action

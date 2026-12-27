@@ -14,6 +14,7 @@ use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter 
 mod cc;
 mod cctests;
 pub mod complete;
+mod docker;
 mod dotnet;
 mod dotnetrelations;
 mod dotnettests;
@@ -114,6 +115,8 @@ pub enum Language {
     /// The HTTP client's request files (`.http`, `.rest`; `docs/http.md`), on
     /// WEEP's own grammar: a host, its bodies and scripts layers ([`layers`]).
     Http,
+    /// Dockerfiles (the Docker pack, `docs/docker.md`).
+    Dockerfile,
     /// Markdown's inline grammar (tree-sitter-md's second): emphasis, links,
     /// code spans and inline HTML inside a paragraph or a heading. Never a
     /// file's own grammar: a layer of a Markdown file per `inline` node
@@ -126,7 +129,7 @@ pub enum Language {
 }
 
 /// How many grammars WEEP ships ([`Language::all`]).
-pub(crate) const LANGUAGES: usize = 33;
+pub(crate) const LANGUAGES: usize = 34;
 
 impl Language {
     /// The grammar a file is parsed with: its language's in the language
@@ -213,6 +216,7 @@ impl Language {
             Language::Groovy => "groovy",
             Language::Properties => "properties",
             Language::Http => "http",
+            Language::Dockerfile => "dockerfile",
             Language::MarkdownInline => "markdown_inline",
             Language::Pack(grammar) => grammar.name(),
         }
@@ -339,6 +343,9 @@ impl Language {
     /// typed; what is wrong with a request is said when it is sent. Its
     /// bodies' layers say none either (`{{variables}}` in JSON), its
     /// scripts' JavaScript does.
+    ///
+    /// A Dockerfile's are not: BuildKit's frontends add to the language
+    /// (`# syntax=`), and Docker says what is wrong when it builds.
     pub fn reports_syntax_errors(self) -> bool {
         !matches!(
             self,
@@ -364,6 +371,7 @@ impl Language {
                 | Language::Groovy
                 | Language::Properties
                 | Language::Http
+                | Language::Dockerfile
         )
     }
 
@@ -401,6 +409,7 @@ impl Language {
             Language::Groovy,
             Language::Properties,
             Language::Http,
+            Language::Dockerfile,
             Language::MarkdownInline,
         ]
     }
@@ -839,6 +848,13 @@ fn compile(language: Language) -> Option<Compiled> {
             "",
             "",
         ),
+        Language::Dockerfile => HighlightConfiguration::new(
+            tree_sitter_containerfile::LANGUAGE.into(),
+            "dockerfile",
+            crate::docker::HIGHLIGHTS,
+            "",
+            "",
+        ),
         Language::Http => HighlightConfiguration::new(
             tree_sitter_http_request::LANGUAGE.into(),
             "http",
@@ -1025,6 +1041,7 @@ fn injections(language: Language) -> &'static str {
         | Language::MarkdownInline
         | Language::Http => layers::embeds(language),
         Language::Json
+        | Language::Dockerfile
         | Language::C
         | Language::Cpp
         | Language::Toml

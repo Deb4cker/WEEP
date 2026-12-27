@@ -60,6 +60,7 @@ weep-cmake.workspace = true
 weep-http.workspace = true
 # jig: a jigfile's recipes as a build tool (rung 2).
 weep-jig.workspace = true
+weep-docker.workspace = true
 weep-vim.workspace = true
 weep-helix.workspace = true
 weep-spell.workspace = true

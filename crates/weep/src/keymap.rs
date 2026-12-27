@@ -42,6 +42,8 @@ const DATA_GRID: Option<&str> = Some("DataGrid");
 /// The Files tree (`file_tree.rs`): its Alt+Left and Alt+Right step through
 /// a compact folder's names there, and are `back` and `forward` elsewhere.
 const FILE_TREE: Option<&str> = Some("FileTree");
+/// The Docker tool's tree (`docker_tool.rs`).
+const DOCKER_TOOL: Option<&str> = Some("DockerTool");
 /// A list's element (`list.rs`): every tool's rows.
 const LIST: Option<&str> = Some(crate::list::CONTEXT);
 /// A button, chip or check box that takes the focus (`focus_cycle.rs`).
@@ -472,6 +474,10 @@ action_table! {
     "weep/fsharp/interactive/send" => FsharpInteractiveSend, EDITOR;
     "weep/fsharp/interactive/interrupt" => FsharpInteractiveInterrupt, WORKSPACE;
     "weep/fsharp/interactive/restart" => FsharpInteractiveRestart, WORKSPACE;
+    // Docker (`docs/docker.md`): Fleet's three ids.
+    "docker/jump-to-tool" => DockerJumpToTool, WORKSPACE;
+    "docker/new-tool" => DockerNewTool, WORKSPACE;
+    "docker/item-context-menu/delete" => DockerDelete, DOCKER_TOOL;
     // The C# and F# pack's rung 6: the packages' check, EF Core's commands.
     "weep/dotnet/packages/jump-to-tool" => DotnetPackagesJumpToTool, WORKSPACE;
     "weep/dotnet/packages/check" => DotnetPackagesCheck, WORKSPACE;
@@ -950,6 +956,12 @@ pub fn action_title(id: &str) -> String {
         // Fleet 1.48's Actions list (seen 2026-12-22, `docs/fleet-probe.md`).
         "python/console/jump-to-tool" => Some("Jump to Python REPL Tool"),
         "python/console/new-tool" => Some("New Python REPL Tool"),
+        // Fleet's descriptions are "Opens a new Docker tool" and "Opens the
+        // Docker tool if hidden and moves the application focus there"; the
+        // titles in the form of its other tools' (estimates).
+        "docker/jump-to-tool" => Some("Jump to Docker Tool"),
+        "docker/new-tool" => Some("New Docker Tool"),
+        "docker/item-context-menu/delete" => Some("Delete Docker Item"),
         // The C# and F# pack's rung 5: Fleet's ids, whose titles were not
         // seen (Fleet's .NET plugin does not load in the probe): WEEP's
         // words, estimates.

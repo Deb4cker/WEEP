@@ -39,6 +39,7 @@ members = [
     "crates/weep-pack-index",
     "crates/weep-http",
     "crates/weep-jig",
+    "crates/weep-docker",
 ]
 exclude = [
     "crates/tree-sitter-scss",
@@ -93,6 +94,7 @@ weep-maven = { path = "crates/weep-maven" }
 weep-cmake = { path = "crates/weep-cmake" }
 weep-http = { path = "crates/weep-http" }
 weep-jig = { path = "crates/weep-jig" }
+weep-docker = { path = "crates/weep-docker" }
 weep-vim = { path = "crates/weep-vim" }
 weep-helix = { path = "crates/weep-helix" }
 weep-spell = { path = "crates/weep-spell" }
@@ -161,6 +163,10 @@ tree-sitter-go-modules = { path = "crates/tree-sitter-go-modules" }
 # The HTTP client's request files (`.http`, `.rest`; MIT): WEEP's own grammar, written in
 # crates/tree-sitter-http-request with its generated parser; not on crates.io.
 tree-sitter-http-request = { path = "crates/tree-sitter-http-request" }
+# The Docker pack's Dockerfiles (MIT; wharflab/tree-sitter-containerfile 1df9124, grown from
+# camdencheek/tree-sitter-dockerfile, whose own crate is a grammar of 2024 with no fix since).
+# Pinned: its parser.c was generated again from the crate's grammar.json and came out the same.
+tree-sitter-containerfile = "=0.9.2"
 tempfile = "3"
 regex = "1"
 # The workspace walk behind Goto and the Search tool (the walker ripgrep uses: .gitignore, hidden files).

@@ -22,6 +22,7 @@ pub mod cargo;
 pub mod chain;
 pub mod cmake;
 pub mod config;
+pub mod docker;
 pub mod dotnet;
 pub mod go;
 pub mod go_test;

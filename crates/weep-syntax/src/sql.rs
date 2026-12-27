@@ -471,6 +471,7 @@ mod corpus {
                     | Language::GoSum
                     | Language::GoWork
                     | Language::Http
+                    | Language::Dockerfile
             );
             assert_eq!(language.reports_syntax_errors(), !silent, "{language:?}");
         }

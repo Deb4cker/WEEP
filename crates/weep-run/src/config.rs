@@ -405,6 +405,9 @@ impl RunConfig {
                 display = Some(shown);
                 (program, args)
             }
+            // Fleet's `docker-build`, `docker-run` and `docker-compose-up`
+            // rows (`docker.rs`).
+            kind if crate::docker::is_row(kind) => crate::docker::row_line(self, root, &x)?,
             // The HTTP client: a request file's request, through the launcher.
             kind if crate::http::is_row(kind) => {
                 let (program, args, shown) = crate::http::row_command(self, root, &x)?;

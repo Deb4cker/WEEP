@@ -28,6 +28,8 @@ mod debug_go; // the Go pack: Delve installed by `go install` on the click
 pub(crate) mod debug_jvm; // the Java and Kotlin pack: java-debug inside JDT LS, its plans
 mod debug_tools; // M9: the dap lane
 mod desktop; // Linux: the desktop entry's actions and its one offer
+mod docker; // Docker: the tool's look at the daemon, its acts, logs, shells and inspections
+pub(crate) use docker::run_folder as docker_run_folder;
 mod dotnet; // the C# and F# pack's rung 5: the active solution, Fleet's dotnet/solution/* builds, Restore
 mod dotnet_views; // the C# and F# pack's rung 6: IL and decompiled C# (ilspycmd), JSON as C# types
 mod drag; // tab dragging: the live gap, the drop zones, splits and halves, crossing
@@ -167,6 +169,9 @@ pub enum Tool {
     Debug,
     DebuggerConsole,
     Disassembly,
+    /// Fleet's Docker tool (`docker_tool.rs`, `docs/docker.md`): offered
+    /// where a Dockerfile or a Compose file is (`pack::LANGUAGE_TOOLS`).
+    Docker,
     Files,
     /// The C# and F# pack's F# Interactive (`repl_tool.rs`, rung 6): many,
     /// as the Python console; offered only where an F# file is
@@ -216,7 +221,7 @@ pub enum Tool {
 impl Tool {
     /// Alphabetical, as Fleet's chooser lists them, ignoring case
     /// ("Terminal", "Tests", "TODO").
-    pub const ALL: [Tool; 30] = [
+    pub const ALL: [Tool; 31] = [
         Tool::Bookmarks,
         Tool::Breakpoints,
         Tool::BuildOutput,
@@ -226,6 +231,7 @@ impl Tool {
         Tool::Debug,
         Tool::DebuggerConsole,
         Tool::Disassembly,
+        Tool::Docker,
         // "F# Interactive" before "Files" ('#' sorts before 'i').
         Tool::FsharpConsole,
         Tool::Files,
@@ -263,6 +269,7 @@ impl Tool {
             Tool::Debug => "Debug",
             Tool::DebuggerConsole => "Debugger Console",
             Tool::Disassembly => "Disassembly",
+            Tool::Docker => "Docker",
             Tool::Files => "Files",
             // Rider's tool's name (live probe), WEEP's own here.
             Tool::FsharpConsole => "F# Interactive",
@@ -308,6 +315,7 @@ impl Tool {
             Tool::Debug => "debug",
             Tool::DebuggerConsole => "debuggerConsole",
             Tool::Disassembly => "disassembly",
+            Tool::Docker => "docker",
             Tool::Files => "files",
             Tool::Gallery => "gallery",
             Tool::Git => "git",
@@ -351,6 +359,7 @@ impl Tool {
             Tool::Debug => "expui/run/debug",
             Tool::DebuggerConsole => "weep/console",
             Tool::Disassembly => "weep/disassembly",
+            Tool::Docker => "weep/docker",
             Tool::Files => "expui/nodes/folder",
             Tool::Gallery => "expui/general/layout",
             Tool::Git => "expui/toolwindows/vcs",
@@ -1253,7 +1262,8 @@ pub struct Workspace {
     panels: [Panel; 3],
     /// Paths of closed tabs, most recent last, for `tabs/reopen-closed-tab`.
     closed: Vec<Closed>,
-    /// M13: the terminal that had the focus when the dialog took it.
+    /// M13: the terminal that had the focus when the dialog took it, or the
+    /// Docker tool's tree that asked: a cancel gives it back.
     dialog_terminal: Option<FocusHandle>,
     /// M13: what each terminal last sent a system notification for, and when.
     status_notified:
@@ -1358,8 +1368,8 @@ pub struct Workspace {
     /// The terminals (M5), by the id their panel tab carries.
     terminals: Vec<(usize, Entity<TerminalView>)>,
     next_terminal: usize,
-    /// The terminals that ran a debuggee, not a shell: not kept over a
-    /// restart.
+    /// The terminals that ran a debuggee or a container's shell, not one of
+    /// the machine's: not kept over a restart.
     debuggee_terminals: Vec<usize>,
     /// The Python pack's consoles, by their tabs' instance, and the one
     /// used last (where the editor's code goes).
@@ -1385,6 +1395,8 @@ pub struct Workspace {
     main_icons: main_icons::State,
     /// The HTTP client's chosen environment (`workspace/http.rs`).
     http: http::State,
+    /// The Docker tool (`workspace/docker.rs`).
+    docker: docker::DockerState,
     /// M8: the debug sessions this workspace started, the last one debugged.
     debug: debug::DebugState,
     /// M8: the Debug, Breakpoints and Debugger Console tools' views.
@@ -1604,6 +1616,7 @@ impl Workspace {
         let bookmarks = bookmarks::new_tool(root.clone(), window, cx);
         let databases = databases::DatabasesState::new(root.clone(), cx);
         let console = console::ConsoleState::new(&root, cx);
+        let docker = docker::DockerState::new(cx);
         let todo = todo::TodoState::new(root.clone(), cx); // M12
                                                            // M10: the mute is kept with the workspace's layout.
         let muted = Layout::load_notifications_muted(&root);
@@ -1720,6 +1733,7 @@ impl Workspace {
             bookmarks_seen: false,
             databases,
             console,
+            docker,
             mcp: mcp::McpState::new(),
             todo,
             window: window.window_handle(),
@@ -5144,6 +5158,7 @@ impl Workspace {
             Tool::DotnetPackages => self.dotnet.packages.clone().into_any_element(),
             Tool::Database => self.databases.tool.clone().into_any_element(),
             Tool::Structure => self.structure.clone().into_any_element(),
+            Tool::Docker => self.docker.tool.clone().into_any_element(),
             Tool::QueryOutput => self.console.output.clone().into_any_element(),
             Tool::PythonConsole | Tool::FsharpConsole => match self.repl_view(tab.instance) {
                 Some(view) => view.clone().into_any_element(),
@@ -5711,6 +5726,7 @@ impl Workspace {
             Some(Tool::DotnetPackages) => Some(self.dotnet.packages.read(cx).shell().tui_bars()),
             Some(Tool::Database) => Some(self.databases.tool.read(cx).shell().tui_bars()),
             Some(Tool::Structure) => Some(self.structure.read(cx).shell().tui_bars()),
+            Some(Tool::Docker) => Some(self.docker.tool.read(cx).shell().tui_bars()),
             Some(Tool::QueryOutput) => Some(self.console.output.read(cx).shell().tui_bars()),
             Some(Tool::Pack(ix)) => self
                 .pack_tool_view(ix)
@@ -7626,6 +7642,7 @@ impl Render for Workspace {
             .map(|d| connection_forms::actions(d, cx))
             .map(|d| console::actions(d, cx))
             .map(|d| mcp::actions(d, cx))
+            .map(|d| docker::actions(d, cx))
             .on_drag_move(
                 cx.listener(|this, e: &DragMoveEvent<SplitterDrag>, window, cx| {
                     let side = e.drag(cx).side;

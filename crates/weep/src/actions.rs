@@ -633,6 +633,10 @@ actions!(
     ]
 );
 
+// Docker (`docs/docker.md`): Fleet's `docker/new-tool`,
+// `docker/jump-to-tool` and `docker/item-context-menu/delete`.
+actions!(docker, [DockerNewTool, DockerJumpToTool, DockerDelete]);
+
 // M12, the locations lane: WEEP's own `weep/recent-locations` and
 // `weep/recent-changed-locations` (`workspace/recent_locations.rs`).
 actions!(locations, [RecentLocations, RecentChangedLocations]);
