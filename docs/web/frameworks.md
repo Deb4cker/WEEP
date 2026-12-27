@@ -67,7 +67,7 @@ lane's own record goes in `docs/web/<lane>.md` (`vue.md`, `tailwind.md`, `svelte
 9. **Template expressions as layers or semantic tokens only**: the Vue lane measures, then
    decides, and records it.
 10. **Project checkers** (`vue-tsc`, `svelte-check`, `astro check`) are out of step 7 (with
-    `tsc --noEmit`, later).
+    `tsc --noEmit`, later). Built 2026-12-27: `docs/web/checkers.md`.
 
 ## The facts each lane stands on
 
@@ -414,7 +414,8 @@ Across the step:
   no Astro. Vue's are measured.
 - Several servers on one file: rename, links and inlay hints still go to the first server that
   answers; the template's completion of a tag shows vtsls' names beside Vue's (`vue.md`).
-- The project checkers (`vue-tsc`, `svelte-check`, `astro check`): decision 10, out of the step.
+- The project checkers (`vue-tsc`, `svelte-check`, `astro check`): decision 10, out of the step;
+  built since (`docs/web/checkers.md`).
 - macOS and Windows: nothing of the step run there.
 
 ## The closing pass (Linux, `xprobe.py`, 2026-12-09)

@@ -411,6 +411,12 @@ impl RunConfig {
                 display = Some(shown);
                 (program, args)
             }
+            // The web pack: a project's own checker (`web_check.rs`).
+            kind if crate::web_check::is_row(kind) => {
+                let (program, args, shown) = crate::web_check::row_command(self, root, &x)?;
+                display = Some(shown);
+                (program, args)
+            }
             "" => {
                 return Err(format!("'{}' has no type", self.name));
             }
