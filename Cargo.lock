@@ -8193,6 +8193,7 @@ dependencies = [
  "ignore",
  "regex",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
