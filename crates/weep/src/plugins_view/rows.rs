@@ -341,6 +341,7 @@ mod tests {
                 "go",
                 "jvm",
                 "http",
+                "docker",
                 "zig",
                 "gone"
             ]

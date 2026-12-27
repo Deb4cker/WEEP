@@ -36,10 +36,15 @@ struct Sink {
     stderr: Vec<u8>,
 }
 
+/// What stops a run in place of a signal: `true` when it saw to it.
+pub type Stopper = Box<dyn Fn() -> bool + Send + Sync>;
+
 /// What stopping a run needs.
 struct Process {
     pid: u32,
     state: Mutex<State>,
+    /// [`Run::set_stopper`]'s.
+    stopper: Mutex<Option<Stopper>>,
     /// What the run started, its process included; none where Windows gave
     /// no job, and the tree under `pid` is then looked for.
     #[cfg(windows)]
@@ -207,6 +212,7 @@ impl Run {
         let process = Arc::new(Process {
             pid,
             state: Mutex::default(),
+            stopper: Mutex::new(None),
             #[cfg(windows)]
             job,
         });
@@ -226,6 +232,8 @@ impl Run {
                 state.reaped = true;
                 let status = child.wait();
                 drop(child);
+                let stopper = lock(&ended.stopper).take();
+                drop(stopper);
                 if let Some(left) = state.left.upgrade() {
                     lock(&left).retain(|p| !Arc::ptr_eq(p, &ended));
                 }
@@ -266,6 +274,15 @@ impl Run {
         self.process.pid
     }
 
+    /// Has `stopper` asked first whenever the run is stopped, by
+    /// [`Run::kill`] or by [`LeftRuns::stop`]: for a client whose work goes
+    /// on elsewhere when it ends (`docker run`). The process is ended as
+    /// ever where it says `false`, and left to end by itself where it says
+    /// `true`. Dropped once the process was reaped.
+    pub fn set_stopper(&self, stopper: Stopper) {
+        *lock(&self.process.stopper) = Some(stopper);
+    }
+
     /// Stops the process and everything it started: SIGTERM to its process
     /// group on Unix, then SIGCONT for what is stopped there and would not
     /// act on it (nothing stronger follows); its Job Object on Windows,
@@ -288,6 +305,9 @@ impl Process {
         // Windows, and neither is let go while this lock is held.
         let state = lock(&self.state);
         if state.reaped {
+            return;
+        }
+        if lock(&self.stopper).as_ref().is_some_and(|stop| stop()) {
             return;
         }
         #[cfg(unix)]
@@ -1126,5 +1146,40 @@ mod tests {
             let want = ["one", "", "two \u{1F600}", "last"].map(|l| Event::Line(l.into()));
             assert_eq!(lines, want, "{size}");
         }
+    }
+
+    /// A stopper is asked in the signal's place, by a left run too; the
+    /// signal follows where it says it did nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopper_is_asked_before_the_signal() {
+        let command = Command::shell("exec sleep 30", Path::new("/"));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut run = Run::spawn(&command, || {}).unwrap();
+        let count = asked.clone();
+        run.set_stopper(Box::new(move || count.fetch_add(1, Ordering::SeqCst) == 0));
+        run.kill();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!run.poll().iter().any(|e| matches!(e, Event::Exited(_))));
+        run.kill();
+        assert_eq!(drain(&mut run).last(), Some(&Event::Exited(None)));
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        // Let go with the process.
+        assert_eq!(Arc::strong_count(&asked), 1);
+
+        let run = Run::spawn(&command, || {}).unwrap();
+        let count = asked.clone();
+        run.set_stopper(Box::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            false
+        }));
+        let left = LeftRuns::default();
+        left.take(run);
+        left.stop();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while left.count() > 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!((left.count(), asked.load(Ordering::SeqCst)), (0, 3));
     }
 }

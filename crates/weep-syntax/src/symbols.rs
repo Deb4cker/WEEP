@@ -1120,6 +1120,7 @@ impl SyntaxTree {
             // not seen on them).
             Language::GoMod | Language::GoSum | Language::GoWork => {}
             Language::Http => crate::http::walk(root, text, &mut out),
+            Language::Dockerfile => crate::docker::walk(root, text, &mut out),
             // Symbols are read by code written for each grammar; a pack's
             // has none yet (`docs/plugins.md`, step 2).
             Language::Pack(_) => {}

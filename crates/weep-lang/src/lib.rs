@@ -66,7 +66,7 @@ pub struct Language {
     pub name: &'static str,
     /// Extensions without the dot, lower case.
     pub extensions: &'static [&'static str],
-    /// Whole file names, which win over an extension.
+    /// Whole file names, which win over an extension. One may hold a `*` ([`name_matches`]).
     pub file_names: &'static [&'static str],
     /// The grammar that parses it, by `weep-syntax`'s name for it; several
     /// languages may share one (`json` and `jsonc`).
@@ -660,12 +660,34 @@ pub fn language(id: &str) -> Option<&'static Language> {
     LANGUAGES.iter().find(|l| l.id == id)
 }
 
-/// The language a file is in: by its whole name, else by its extension
-/// (without regard to case).
+/// Whether a file name is one a row's `file_names` entry stands for: the
+/// name itself, or with one `*` in the entry any that has at least a char
+/// in its place (`docker-compose.*.yaml`).
+pub fn name_matches(entry: &str, name: &str) -> bool {
+    match entry.split_once('*') {
+        None => entry == name,
+        Some((before, after)) => {
+            name.len() > before.len() + after.len()
+                && name.starts_with(before)
+                && name.ends_with(after)
+        }
+    }
+}
+
+/// The language a file is in: by its whole name, else by a name with a `*`
+/// ([`name_matches`]), else by its extension (without regard to case).
 pub fn of_path(path: &Path) -> Option<&'static Language> {
     let name = path.file_name()?.to_str()?;
     if let Some(by_name) = LANGUAGES.iter().find(|l| l.file_names.contains(&name)) {
         return Some(by_name);
+    }
+    let starred = |l: &&Language| {
+        l.file_names
+            .iter()
+            .any(|entry| entry.contains('*') && name_matches(entry, name))
+    };
+    if let Some(by_pattern) = LANGUAGES.iter().find(starred) {
+        return Some(by_pattern);
     }
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     LANGUAGES
@@ -1365,6 +1387,25 @@ mod tests {
         assert_eq!(id("x.jsonc"), Some("jsonc"));
         assert_eq!(id("README.markdown"), Some("markdown"));
         assert_eq!(id("x.txt"), None);
+        // The Docker pack: whole names, and names with a part of one's own.
+        assert_eq!(id("api/Dockerfile"), Some("dockerfile"));
+        assert_eq!(id("Dockerfile.dev"), Some("dockerfile"));
+        assert_eq!(id("Containerfile"), Some("dockerfile"));
+        assert_eq!(id("api.Dockerfile"), Some("dockerfile"));
+        assert_eq!(id("Dockerfile."), None);
+        for compose in [
+            "compose.yaml",
+            "compose.yml",
+            "docker-compose.yaml",
+            "docker-compose.yml",
+            "docker-compose.override.yml",
+            "compose.prod.yaml",
+        ] {
+            assert_eq!(id(compose), Some("dockercompose"), "{compose}");
+        }
+        // No other YAML is a Compose file.
+        assert_ne!(id("decompose.yaml"), Some("dockercompose"));
+        assert_ne!(id("docker-compose..yaml"), Some("dockercompose"));
         assert_eq!(id("rs"), None);
         assert_eq!(id("src/app.tsx"), Some("typescriptreact"));
         assert_eq!(id("src/app.mts"), Some("typescript"));
@@ -1771,6 +1812,7 @@ mod tests {
                 s.optional,
                 [
                     "clangd",
+                    "dockerfile-language-server",
                     "jig",
                     "html",
                     "css",

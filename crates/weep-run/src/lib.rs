@@ -22,6 +22,7 @@ pub mod config;
 pub mod dotnet;
 pub mod go;
 pub mod go_test;
+pub mod docker;
 pub mod http;
 pub mod jvm;
 pub mod node;

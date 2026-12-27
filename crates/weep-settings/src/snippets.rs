@@ -124,6 +124,16 @@ pub fn parse_snippets(text: &str) -> Result<Vec<SnippetDef>> {
 /// The language id a snippet file is named by, from a file's name: VS
 /// Code's ids, which Fleet's bundles use in their `snippets` lists.
 pub fn language_id(path: &Path) -> Option<&'static str> {
+    // The Docker pack's files are told by their names (`packs/docker`).
+    let name = path.file_name()?.to_str()?;
+    let compose = name.starts_with("compose.") || name.starts_with("docker-compose.");
+    if compose && (name.ends_with(".yaml") || name.ends_with(".yml")) {
+        return Some("dockercompose");
+    }
+    let stem = name.split('.').next().unwrap_or_default();
+    if matches!(stem, "Dockerfile" | "dockerfile" | "Containerfile") && !name.ends_with('.') {
+        return Some("dockerfile");
+    }
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
         "rs" => "rust",
@@ -162,6 +172,7 @@ pub fn language_id(path: &Path) -> Option<&'static str> {
         "yaml" | "yml" => "yaml",
         // The HTTP client's request files (`packs/http`): VS Code's id.
         "http" | "rest" => "http",
+        "dockerfile" | "containerfile" => "dockerfile",
         _ => return None,
     })
 }
@@ -258,6 +269,10 @@ mod tests {
         assert_eq!(errors.len(), 1);
         assert_eq!(language_id(Path::new("src/main.rs")), Some("rust"));
         assert_eq!(language_id(Path::new("README")), None);
+        assert_eq!(language_id(Path::new("Dockerfile.dev")), Some("dockerfile"));
+        let compose = language_id(Path::new("docker-compose.override.yml"));
+        assert_eq!(compose, Some("dockercompose"));
+        assert_eq!(language_id(Path::new("app.yaml")), Some("yaml"));
         // C and C++ by VS Code's ids, the rarer C++ extensions too.
         for (file, id) in [
             ("main.c", "c"),

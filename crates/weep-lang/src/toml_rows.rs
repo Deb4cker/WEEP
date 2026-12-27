@@ -976,7 +976,8 @@ mod tests {
                 "dotnet",
                 "go",
                 "jvm",
-                "http"
+                "http",
+                "docker"
             ]
         );
         for pack in crate::bundled_packs() {
@@ -1176,6 +1177,8 @@ mod tests {
                 "groovy",
                 "java-properties",
                 "http",
+                "dockerfile",
+                "dockercompose",
             ]
         );
         let order: Vec<&str> = crate::SERVERS.iter().map(|s| s.id).collect();
@@ -1199,6 +1202,7 @@ mod tests {
                 "gopls",
                 "jdtls",
                 "kotlin-lsp",
+                "dockerfile-language-server",
             ]
         );
     }
