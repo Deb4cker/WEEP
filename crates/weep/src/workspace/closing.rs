@@ -13,7 +13,7 @@
 //! (its app delegate has no `applicationShouldTerminate:`). Nothing in it
 //! tells a logout apart either. Read in gpui's source, not tried.
 
-use super::terminal_close::with_running;
+use super::terminal_close::{with_running, Ending};
 use super::*;
 use crate::dialog::DialogButton;
 use crate::start_page::{session_after, SessionChange};
@@ -430,7 +430,10 @@ impl Workspace {
             _ => (SOME_UNSAVED.into(), "Save All"),
         };
         // One question for both.
-        let running = self.terminals_running(Some(&terminals), cx);
+        let running = Ending {
+            terminals: self.terminals_running(Some(&terminals), cx),
+            ..Ending::default()
+        };
         let message = with_running(message, &running);
         self.confirm_unsaved(
             Asking::Other,
@@ -479,12 +482,13 @@ impl Workspace {
             // The databases pack: a transaction is open, and closing rolls
             // it back (`workspace/console.rs` asks).
             // The same for a result grid's pending changes
-            // (`workspace/grid_edits.rs`), and for a program running in a
-            // terminal (`workspace/terminal_close.rs`).
+            // (`workspace/grid_edits.rs`), and for what the close would end:
+            // a program running in a terminal, a test or a coverage run
+            // (`Workspace::ending`, `workspace/terminal_close.rs`).
             CloseRequest::Close
                 if self.transactions_hold(cx)
                     || self.grid_edits_hold(cx)
-                    || !self.terminals_running(None, cx).is_empty() =>
+                    || !self.ending(cx).is_empty() =>
             {
                 cx.spawn(async move |this, cx| {
                     let _ = this.update(cx, |this, cx| this.request_close(cx));
@@ -516,7 +520,7 @@ impl Workspace {
         }
         match close_request(self.has_unsaved(cx), self.asking) {
             CloseRequest::Close => {
-                let running = self.terminals_running(None, cx);
+                let running = self.ending(cx);
                 if running.is_empty() {
                     self.close_now(cx);
                     return;
@@ -546,12 +550,11 @@ impl Workspace {
     pub(super) fn close_window_command(&mut self, cx: &mut Context<Self>) {
         let request = close_request(self.has_unsaved(cx), self.asking);
         let quits = closing_last_quits(cx) && open_windows(cx).len() == 1;
-        // A program running in a terminal is asked about anyway: once is
-        // enough.
+        // What runs in the window is asked about anyway: once is enough.
         if request == CloseRequest::Close
             && quits
             && Self::settings(cx).warn_before_quitting()
-            && self.terminals_running(None, cx).is_empty()
+            && self.ending(cx).is_empty()
         {
             // Once this dialog has given the focus back: the next one may
             // take it.
@@ -576,7 +579,7 @@ impl Workspace {
         let window = self.window.window_id();
         self.confirm_unsaved(
             Asking::Close,
-            with_running(SOME_UNSAVED.into(), &self.terminals_running(None, cx)),
+            with_running(SOME_UNSAVED.into(), &self.ending(cx)),
             "Save All",
             asked.clone(),
             cx,
@@ -614,8 +617,8 @@ impl Workspace {
         cx.defer(move |cx| quit(Some(window), cx));
     }
 
-    /// `running`: every window's programs, which end too.
-    fn ask_quit(&mut self, running: &[String], cx: &mut Context<Self>) {
+    /// `running`: every window's programs and runs, which end too.
+    fn ask_quit(&mut self, running: &Ending, cx: &mut Context<Self>) {
         self.confirm_unsaved(
             Asking::Quit,
             with_running(SOME_UNSAVED.into(), running),
@@ -929,7 +932,8 @@ impl Workspace {
 /// quit stops it later): yes for a configuration's own run; no for a
 /// `dependsOn` step with more to start after it (`chain_pending`), which
 /// only ran for what can no longer start, so it is stopped and nothing
-/// after it starts. A quit stops every run and starts nothing either
+/// after it starts; no for a coverage run, whose result had only this
+/// window's Coverage tool to go to. A quit stops every run and starts nothing either
 /// (`RunView::stop_process`). WEEP's rule: Fleet's close was not probed.
 fn left_going(chain_pending: bool) -> bool {
     !chain_pending
@@ -1034,14 +1038,15 @@ pub fn quit(from: Option<WindowId>, cx: &mut App) {
     let warn = Workspace::settings(cx).warn_before_quitting();
     let find = |id| open.iter().find(|(w, _)| w.window_id() == id);
     let request = quit_request(asked, from, active, &ids, unsaved, warn);
-    // M13: programs running in terminals, asked about in the place of the
-    // plain warning; with something unsaved, that question names them.
+    // M13: programs running in terminals, test and coverage runs, asked
+    // about in the place of the plain warning; with something unsaved, that
+    // question names them.
     let running = every_running(&open, cx);
     if matches!(request, QuitRequest::Quit | QuitRequest::Warn(_)) && !running.is_empty() {
         let host = [from, active].into_iter().flatten();
         let host = host.filter_map(find).next().or(open.iter().find(|(_, w)| {
             let workspace = w.read(cx);
-            !workspace.terminals_running(None, cx).is_empty()
+            !workspace.ending(cx).is_empty()
         }));
         if let Some((window, workspace)) = host {
             let id = window.window_id();
@@ -1088,12 +1093,13 @@ fn quit_warned(host: WindowId, cx: &mut App) {
     }
 }
 
-/// The programs that quitting would end and asks about, in every window
-/// (M13).
-fn every_running(open: &[(AnyWindowHandle, Entity<Workspace>)], cx: &App) -> Vec<String> {
-    open.iter()
-        .flat_map(|(_, w)| w.read(cx).terminals_running(None, cx))
-        .collect()
+/// What quitting would end and asks about, in every window (M13).
+fn every_running(open: &[(AnyWindowHandle, Entity<Workspace>)], cx: &App) -> Ending {
+    let mut all = Ending::default();
+    for (_, workspace) in open {
+        all.extend(workspace.read(cx).ending(cx));
+    }
+    all
 }
 
 /// A terminal's notification was clicked (M13, `terminal_status.rs`): its

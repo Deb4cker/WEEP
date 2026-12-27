@@ -1568,6 +1568,8 @@ all WEEP's own:
   time as `12 ms`, `1.25 s`, `2 m 05 s`; "Not run yet", "Ignored: why", "No output".
 - A single package's row is left out of the tree; everything starts unfolded; a finished run
   with failures selects the first failed test; a run does not take the focus.
+- Since 2026-12-27: a running test's time in tenths (`2.9 s`) where its duration goes; the
+  tree's right-click menu, "Expand All" and "Collapse All" (the build tool's tool's words).
 
 Looked at on a virtual X display (1300x820, dark theme) in both skins with a workspace of two
 packages and failing tests: a run from the Run & Debug popup, the line filling, Stop, the
@@ -1603,6 +1605,11 @@ Estimates, all WEEP's own:
   coverage…", "X, through cargo llvm-cov / -C instrument-coverage", "Tests failed; the table
   covers what ran."); the empty tool's "Coverage cannot run" with the reason and a "Run with
   Coverage" button; a row opens its file at the first missed line.
+- A coverage run's tab (2026-12-27): a run tab as measured, its icon WEEP's coverage mark, its
+  title "Coverage: <what>"; the reason of a failed run under the output in `text.dangerous`, as
+  a chain's end row; over the table "X was stopped". The question before closing or quitting is
+  Fleet's confirm dialog with WEEP's sentences ("The test run ‘unit’ is still running and will
+  be stopped."; the dialog about terminals' programs, `docs/rust-tools.md`).
 - Apply fix: a row `Apply fix: <help>` in `link` under the diagnostic (RustRover puts a chip at
   the end of the help line), `Fix applied: …` in `text.positive`, `Fix not applied: <why>` in
   `text.dangerous`; the header keeps the configured command line, without the

@@ -37,7 +37,7 @@ struct Sink {
 }
 
 /// What stopping a run needs.
-struct Process {
+pub(crate) struct Process {
     pid: u32,
     state: Mutex<State>,
     /// What the run started, its process included; none where Windows gave
@@ -266,6 +266,11 @@ impl Run {
         self.process.pid
     }
 
+    /// What stops it from another thread, as [`Run::kill`] does.
+    pub(crate) fn process(&self) -> Arc<Process> {
+        self.process.clone()
+    }
+
     /// Stops the process and everything it started: SIGTERM to its process
     /// group on Unix, then SIGCONT for what is stopped there and would not
     /// act on it (nothing stronger follows); its Job Object on Windows,
@@ -281,7 +286,7 @@ impl Run {
 }
 
 impl Process {
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         // The id cannot have been reused: an unreaped process keeps it
         // even after it exits (`restore_sigchld` sees to it that the
         // kernel does not reap by itself), as an open handle does on

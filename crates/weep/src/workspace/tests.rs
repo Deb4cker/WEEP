@@ -254,7 +254,7 @@ impl Workspace {
 
     /// Shows the Tests tool without taking the focus: in the panel holding
     /// it, else in its own (`workbench::tool_side`).
-    fn reveal_tests_tool(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reveal_tests_tool(&mut self, cx: &mut Context<Self>) {
         // Dragged among the editor's tabs: shown there.
         if let Some((p, ix)) = self.hosted_tool(|t| t.tool == Tool::Tests) {
             self.panes[p].active = Some(ix);

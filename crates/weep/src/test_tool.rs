@@ -45,7 +45,8 @@ use crate::assets::icon;
 use crate::editor::problems::text_width;
 use crate::empty_state::EmptyState;
 use crate::git_tool::tui_list;
-use crate::run_tool::{link_parts, wrap_spans};
+use crate::menu::MenuEntry;
+use crate::run_tool::{link_parts, next_start, wrap_spans};
 use crate::rust_tools::{header_form, measure_width, HeaderForm, ToolEvent, ToolShell};
 use crate::settings::AppSettings;
 use crate::skin::{self, Cell, RowScroll, Skin};
@@ -55,7 +56,7 @@ use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use futures::StreamExt;
 use gpui::{
     div, prelude::*, px, relative, AnyElement, App, Context, ElementId, EventEmitter, FocusHandle,
-    Focusable, Hsla, Render, ScrollHandle, SharedString, Task, Window,
+    Focusable, Hsla, MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Task, Window,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -118,6 +119,18 @@ pub struct Row {
     pub time: Option<Duration>,
 }
 
+impl Row {
+    /// The time as the row shows it: a running test's own clock in tenths,
+    /// as the header's.
+    fn time_text(&self) -> Option<String> {
+        let time = self.time?;
+        Some(match self.state {
+            State::Running if time.as_secs() < 60 => format!("{:.1} s", time.as_secs_f64()),
+            _ => format_duration(time),
+        })
+    }
+}
+
 /// The rows to show: the run's own row named `title`, and under it the
 /// tree without the rows inside a collapsed one. A single row above the
 /// suites (libtest: the one package) is left out: its suites stand right
@@ -140,7 +153,7 @@ pub fn tree_rows(tree: &TestTree, title: &str, collapsed: &HashSet<NodeId>) -> V
             expanded: (!leaf).then_some(open),
             name: node.name.clone(),
             state: node.state,
-            time: tree.duration(id),
+            time: tree.running_for(id).or_else(|| tree.duration(id)),
         });
         if !leaf && open {
             for child in tree.children(id) {
@@ -162,7 +175,7 @@ pub fn tree_rows(tree: &TestTree, title: &str, collapsed: &HashSet<NodeId>) -> V
         } else {
             tree.node(root).state
         },
-        time: tree.duration(root),
+        time: tree.running_for(root).or_else(|| tree.duration(root)),
     }];
     if !open {
         return out;
@@ -174,6 +187,21 @@ pub fn tree_rows(tree: &TestTree, title: &str, collapsed: &HashSet<NodeId>) -> V
         walk(tree, *child, 1, collapsed, &mut out);
     }
     out
+}
+
+/// The folds of "Collapse All": every row with rows inside but the run's
+/// own ("Expand All" has none).
+pub fn all_folds(tree: &TestTree) -> HashSet<NodeId> {
+    let mut folds = HashSet::new();
+    let mut open = tree.children(tree.root()).to_vec();
+    while let Some(id) = open.pop() {
+        let children = tree.children(id);
+        if !children.is_empty() {
+            folds.insert(id);
+            open.extend(children);
+        }
+    }
+    folds
 }
 
 /// A time as a row shows it: `0 ms`, `12 ms`, `1.25 s`, `2 m 05 s`.
@@ -415,6 +443,9 @@ struct Session {
 
 pub struct TestTool {
     shell: ToolShell,
+    /// The user's last start of it, among all runs (`run_tool::next_start`;
+    /// a run falling back to another form is none).
+    start: u64,
     tree: TestTree,
     session: Option<Session>,
     run: Option<Proc>,
@@ -491,6 +522,7 @@ impl TestTool {
         .detach();
         TestTool {
             shell: ToolShell::new(cx),
+            start: 0,
             tree: TestTree::new(Dialect::PLAIN),
             session: None,
             run: None,
@@ -686,7 +718,19 @@ impl TestTool {
             chained,
         });
         self.fell_back = false;
+        self.start = next_start();
         self.begin(Rerun::All, cx);
+    }
+
+    /// When a run was last started here (`run_tool::next_start`).
+    pub fn started(&self) -> u64 {
+        self.start
+    }
+
+    /// The configuration's name, while its run goes on.
+    pub fn running_name(&self) -> Option<&str> {
+        let session = self.session.as_ref()?;
+        self.running().then_some(session.name.as_str())
     }
 
     /// The whole configuration again; one with `dependsOn` through the
@@ -703,6 +747,7 @@ impl TestTool {
         session.other = None;
         session.partial = false;
         self.fell_back = false;
+        self.start = next_start();
         self.begin(Rerun::All, cx);
     }
 
@@ -719,6 +764,7 @@ impl TestTool {
         };
         session.plan = plan;
         session.partial = true;
+        self.start = next_start();
         self.begin(Rerun::Failed, cx);
     }
 
@@ -1074,6 +1120,36 @@ impl TestTool {
             self.collapsed.insert(id);
         }
         cx.notify();
+    }
+
+    /// "Expand All" and "Collapse All" (the build tool's tool has the two
+    /// as well). A selected row folded away gives the selection to the
+    /// nearest row above it that shows.
+    fn fold_all(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.collapsed = match open {
+            true => HashSet::new(),
+            false => all_folds(&self.tree),
+        };
+        let rows = self.rows();
+        let mut at = self.selected;
+        while let Some(id) = at.filter(|id| !rows.iter().any(|r| r.id == *id)) {
+            at = self.tree.node(id).parent;
+        }
+        self.select(at.unwrap_or(self.tree.root()), cx);
+    }
+
+    /// The tree's menu, `at` a right click or the menu key's row.
+    fn menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let entries = [("Expand All", true), ("Collapse All", false)]
+            .into_iter()
+            .map(|(label, open)| {
+                let entity = cx.entity();
+                MenuEntry::custom(label, move |_, cx| {
+                    entity.update(cx, |this, cx| this.fold_all(open, cx));
+                })
+            })
+            .collect();
+        cx.emit(ToolEvent::menu(at, entries));
     }
 
     /// Enter and the double click: a test's place, a group's fold.
@@ -1461,6 +1537,10 @@ impl crate::list::ListKeys for TestTool {
             self.open(selected, cx);
         }
     }
+    fn list_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.shell.anchor.at(window.mouse_position());
+        self.menu(at, cx);
+    }
 }
 
 impl Render for TestTool {
@@ -1655,6 +1735,7 @@ impl TestTool {
             }
         }
         let selected_id = self.selected;
+        let anchor = self.shell.anchor.clone();
         let tree_rows: Vec<AnyElement> = rows
             .into_iter()
             .enumerate()
@@ -1662,6 +1743,8 @@ impl TestTool {
                 let selected = Some(row.id) == selected_id;
                 let id = row.id;
                 let click = entity.clone();
+                let menu = entity.clone();
+                let time = row.time_text();
                 let fold = entity.clone();
                 let chevron = div()
                     .id(ElementId::NamedInteger("tests-fold".into(), ix as u64))
@@ -1692,6 +1775,14 @@ impl TestTool {
                         let count = e.click_count();
                         click.update(cx, |this, cx| this.click(id, count, window, cx));
                     })
+                    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                        let at = e.position;
+                        menu.update(cx, |this, cx| {
+                            this.select(id, cx);
+                            this.menu(at, cx);
+                        });
+                    })
+                    .when(selected, |d| d.relative().child(anchor.child()))
                     .child(
                         div()
                             .size_full()
@@ -1717,12 +1808,12 @@ impl TestTool {
                                     .text_color(theme.list_text)
                                     .child(SharedString::from(row.name)),
                             )
-                            .when_some(row.time, |d, time| {
+                            .when_some(time, |d, time| {
                                 d.child(
                                     div()
                                         .flex_shrink_0()
                                         .text_color(theme.list_text_secondary)
-                                        .child(SharedString::from(format_duration(time))),
+                                        .child(SharedString::from(time)),
                                 )
                             }),
                     )
@@ -1950,6 +2041,7 @@ impl TestTool {
             .min(total.saturating_sub(tree_visible));
         let top = self.tui_tree_scroll.top;
         let selected_id = self.selected;
+        let anchor = self.shell.anchor.clone();
         let tree_rows: Vec<AnyElement> = rows
             .into_iter()
             .enumerate()
@@ -1961,7 +2053,8 @@ impl TestTool {
                 let click = entity.clone();
                 let fold = entity.clone();
                 let (glyph, color) = state_glyph(row.state, &theme);
-                let time = row.time.map(format_duration).unwrap_or_default();
+                let time = row.time_text().unwrap_or_default();
+                let menu = entity.clone();
                 let indent = 1 + 2 * row.depth;
                 let room = tree_cols.saturating_sub(indent + 4 + Cell::text_cols(&time) + 2);
                 let name = skin::fit_text(&row.name, room);
@@ -1989,6 +2082,14 @@ impl TestTool {
                         let count = e.click_count();
                         click.update(cx, |this, cx| this.click(id, count, window, cx));
                     })
+                    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                        let at = e.position;
+                        menu.update(cx, |this, cx| {
+                            this.select(id, cx);
+                            this.menu(at, cx);
+                        });
+                    })
+                    .when(selected, |d| d.relative().child(anchor.child()))
                     .child(div().w(cell.cols(indent)).flex_shrink_0())
                     .child(
                         div()
@@ -2316,6 +2417,37 @@ mod tests {
             shown(&tree_rows(&tree, "cargo test", &collapsed)),
             ["> cargo test Failed"]
         );
+    }
+
+    /// "Collapse All" leaves the run's row open, "Expand All" shows it all.
+    #[test]
+    fn all_folds_leave_the_runs_own_row() {
+        let tree = tree();
+        let all = tree_rows(&tree, "cargo test", &HashSet::new());
+        let folds = all_folds(&tree);
+        let rows = tree_rows(&tree, "cargo test", &folds);
+        assert!(rows.len() < all.len());
+        assert_eq!(rows[0].expanded, Some(true));
+        assert!(rows[1..]
+            .iter()
+            .all(|r| r.depth == 1 && r.expanded == Some(false)));
+    }
+
+    #[test]
+    fn a_running_tests_time_is_in_tenths() {
+        let row = |state, ms| Row {
+            id: tree().root(),
+            depth: 0,
+            expanded: None,
+            name: String::new(),
+            state,
+            time: Some(Duration::from_millis(ms)),
+        };
+        let text = |state, ms| row(state, ms).time_text().unwrap();
+        assert_eq!(text(State::Running, 40), "0.0 s");
+        assert_eq!(text(State::Running, 12_340), "12.3 s");
+        assert_eq!(text(State::Running, 125_000), "2 m 05 s");
+        assert_eq!(text(State::Passed, 40), "40 ms");
     }
 
     #[test]

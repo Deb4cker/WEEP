@@ -18,6 +18,7 @@
 //! [`discover`] and [`uncovered`] say which manifests of a workspace are
 //! read: every one a project read before does not already cover.
 
+use crate::command::Processes;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -326,8 +327,10 @@ pub struct Coverage {
     pub tests_failed: Option<String>,
 }
 
-/// A coverage run: the project's root, where it builds, the arguments.
-pub type CoverageRun = fn(&Path, Option<&Path>, &[String]) -> Result<Coverage, String>;
+/// A coverage run: the project's root, where it builds, the arguments,
+/// and what starts its processes (every one that may take long).
+pub type CoverageRun =
+    fn(&Path, Option<&Path>, &[String], &dyn Processes) -> Result<Coverage, String>;
 
 /// A build tool whose compiler and checkers print their findings as text
 /// lines `<file>:<line>[:<column>]: <message>`, the file relative to the

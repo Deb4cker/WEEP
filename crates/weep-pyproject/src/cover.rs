@@ -22,6 +22,7 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use weep_cargo::build::{Coverage, Coverer};
+use weep_cargo::command::{Output, Processes, Show};
 use weep_cargo::{coverage, project};
 use weep_run::python::{Framework, TargetType};
 use weep_run::RunConfig;
@@ -51,12 +52,8 @@ fn scratch() -> PathBuf {
 }
 
 /// The last lines a run printed that say something.
-fn last_words(stdout: &[u8], stderr: &[u8]) -> String {
-    let text = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(stdout),
-        String::from_utf8_lossy(stderr)
-    );
+fn last_words(output: &Output) -> String {
+    let text = format!("{}\n{}", output.stdout, output.stderr);
     let lines: Vec<&str> = text
         .lines()
         .map(str::trim_end)
@@ -185,7 +182,12 @@ fn missing_without_environment(package: &str, root: &Path, python: Option<&Path>
 
 /// Runs the row `args` holds (else every test of the project at `root`)
 /// under coverage. Blocking.
-fn cover(root: &Path, _output: Option<&Path>, args: &[String]) -> Result<Coverage, String> {
+fn cover(
+    root: &Path,
+    _output: Option<&Path>,
+    args: &[String],
+    processes: &dyn Processes,
+) -> Result<Coverage, String> {
     let config = match args.first() {
         Some(row) => serde_json::from_str::<RunConfig>(row).map_err(|e| e.to_string())?,
         None => whole_project(root),
@@ -199,7 +201,7 @@ fn cover(root: &Path, _output: Option<&Path>, args: &[String]) -> Result<Coverag
     );
     let out = scratch();
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let result = run(&source, &out);
+    let result = run(&source, &out, processes);
     let _ = std::fs::remove_dir_all(&out);
     result
 }
@@ -316,19 +318,11 @@ pub struct Plan {
     pub module: (&'static str, &'static str),
 }
 
-fn spawn(command: &weep_run::Command) -> Result<std::process::Output, String> {
-    let mut process = weep_toolchain::command(&command.program, &command.args, &command.cwd);
-    process
-        .current_dir(&command.cwd)
-        .envs(command.env.iter().map(|(k, v)| (k, v)))
-        .stdin(std::process::Stdio::null());
-    no_window(&mut process);
-    process
-        .output()
-        .map_err(|e| format!("{}: {e}", command.program))
-}
-
-fn run(source: &weep_run::Command, out: &Path) -> Result<Coverage, String> {
+fn run(
+    source: &weep_run::Command,
+    out: &Path,
+    processes: &dyn Processes,
+) -> Result<Coverage, String> {
     let plan = plan(source, out)?;
     let (module, package) = plan.module;
     // A uv project with no environment at all: `uv run` would make one;
@@ -348,12 +342,12 @@ fn run(source: &weep_run::Command, out: &Path) -> Result<Coverage, String> {
     let mut said = String::new();
     let mut failed = false;
     for (ix, step) in plan.steps.iter().enumerate() {
-        let output = spawn(step)?;
-        let words = last_words(&output.stdout, &output.stderr);
+        let output = processes.run(&step.into(), Show::All)?;
+        let words = last_words(&output);
         if ix == 0 {
-            failed = !output.status.success();
+            failed = !output.success;
             said = words;
-        } else if !output.status.success() {
+        } else if !output.success {
             // The report was not written: its own words.
             return Err(match words.is_empty() {
                 true => format!("{} wrote no coverage report", plan.through),

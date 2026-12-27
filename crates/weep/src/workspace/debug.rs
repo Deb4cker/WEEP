@@ -588,6 +588,9 @@ impl Workspace {
         });
         // Its next stop focuses the Debug tool again.
         self.debug.stopped_once.remove(&session.entity_id());
+        for (_, view) in &self.runs {
+            view.update(cx, |v, _| v.restarted(&session));
+        }
         session.update(cx, |s, cx| s.restart(cx));
         self.reveal_debug_tool(cx);
     }

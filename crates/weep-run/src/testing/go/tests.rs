@@ -966,7 +966,13 @@ fn the_real_coverage_run_keeps_its_profile_in_the_temporary_folder() {
     let dir = shapes();
     let root = dir.path().to_path_buf();
     let before = profiles();
-    let coverage = cover::cover(&root, None, &["./geo".to_string()]).unwrap();
+    let coverage = cover::cover(
+        &root,
+        None,
+        &["./geo".to_string()],
+        &weep_cargo::command::Unwatched,
+    )
+    .unwrap();
     assert!(coverage.tests_failed.is_some(), "TestArea/wrong fails");
     let area = coverage
         .files

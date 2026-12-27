@@ -114,7 +114,8 @@ pub(super) struct CargoState {
     waits: bool,
     dismissed: bool,
     subscriptions: Vec<Subscription>,
-    coverage_running: bool,
+    /// The coverage run last started, going or over.
+    coverage: Option<CoverageJob>,
     /// The names of the rows a build tool's action started whose end reads
     /// the projects again (`Project::reads_again_after`: an install), kept
     /// for a rerun from their tab too.
@@ -122,6 +123,26 @@ pub(super) struct CargoState {
     /// The open manifests whose own text names what to run (the web
     /// pack), each followed through its edits.
     places: Vec<(gpui::WeakEntity<Document>, Subscription, Subscription)>,
+}
+
+/// A coverage run as it was started, for its tab's Rerun.
+#[derive(Clone)]
+struct CoverageJob {
+    /// Its number among the workspace's: one that is over answers only as
+    /// long as it is the last.
+    number: u64,
+    /// Its run tab.
+    tab: usize,
+    what: String,
+    coverer: Coverer,
+    root: PathBuf,
+    output: Option<PathBuf>,
+    args: Vec<String>,
+}
+
+/// The name of a coverage run's tab.
+fn coverage_tab_name(what: &str) -> String {
+    format!("Coverage: {what}")
 }
 
 /// A file's time on disk, none when it cannot be read.
@@ -973,7 +994,9 @@ impl Workspace {
             return;
         }
         self.jump_to_tool(Tool::Coverage, window, cx);
-        if self.cargo.coverage_running {
+        // It runs: its tab.
+        if let Some(tab) = self.coverage_going(cx) {
+            self.show_run_tab(tab, cx);
             return;
         }
         self.toolchains_before_start(cx);
@@ -993,16 +1016,87 @@ impl Workspace {
         };
         let root = coverage_folder(&candidates, &self.root, &project, part);
         let (what, args) = coverage_args(&tool.id, &coverer, &candidates);
-        self.cargo.coverage_running = true;
-        self.set_coverage_status(CoverageStatus::Running(what.clone()), cx);
+        self.start_coverage(
+            CoverageJob {
+                number: 0,
+                tab: 0,
+                what,
+                coverer,
+                root,
+                output,
+                args,
+            },
+            cx,
+        );
+    }
+
+    /// The tab of the coverage run while it goes on.
+    fn coverage_going(&self, cx: &App) -> Option<usize> {
+        let tab = self.cargo.coverage.as_ref()?.tab;
+        self.run_view(tab)?.read(cx).running(cx).then_some(tab)
+    }
+
+    /// What the last coverage run ran.
+    pub(super) fn coverage_name(&self) -> Option<&str> {
+        self.cargo.coverage.as_ref().map(|j| j.what.as_str())
+    }
+
+    /// Rerun on the coverage run's tab: the same again, over the one that
+    /// may still be going.
+    pub(super) fn coverage_again(&mut self, cx: &mut Context<Self>) {
+        let Some(job) = self.cargo.coverage.clone() else {
+            return;
+        };
+        self.toolchains_before_start(cx);
+        self.start_coverage(job, cx);
+    }
+
+    /// Runs `job` in the coverage runs' tab (a new one when it was closed),
+    /// where its output shows as it comes and Stop ends it. The build
+    /// tool's code runs on a thread of its own.
+    fn start_coverage(&mut self, mut job: CoverageJob, cx: &mut Context<Self>) {
+        if self.window_closed {
+            return;
+        }
+        let before = self.cargo.coverage.as_ref();
+        job.number = before.map_or(0, |j| j.number + 1);
+        let name = coverage_tab_name(&job.what);
+        let open = before.and_then(|j| Some((j.tab, self.run_view(j.tab)?.clone())));
+        let view = match open {
+            Some((tab, view)) => {
+                job.tab = tab;
+                self.show_run_tab(tab, cx);
+                view
+            }
+            None => {
+                let view = cx.new(|cx| RunView::for_job(name.clone(), cx));
+                job.tab = self.add_run_tab(view.clone(), cx);
+                view
+            }
+        };
+        let worker = view.update(cx, |v, cx| v.run_job(name, job.what.clone(), cx));
+        self.set_coverage_status(CoverageStatus::Running(job.what.clone()), cx);
+        self.cargo.coverage = Some(job.clone());
         cx.spawn(async move |this, cx| {
+            let CoverageJob {
+                number,
+                coverer,
+                root,
+                output,
+                args,
+                ..
+            } = job;
             let result = cx
                 // M10: with the toolchain chosen for the workspace.
-                .background_spawn(async move { (coverer.run)(&root, output.as_deref(), &args) })
+                .background_spawn(async move {
+                    (coverer.run)(&root, output.as_deref(), &args, &worker)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.cargo.coverage_running = false;
-                this.coverage_done(what, result, cx);
+                // Another was started over it.
+                if this.cargo.coverage.as_ref().is_some_and(|j| j.number == number) {
+                    this.coverage_done(&view, result, cx);
+                }
             });
         })
         .detach();
@@ -1010,23 +1104,53 @@ impl Workspace {
 
     fn coverage_done(
         &mut self,
-        what: String,
+        view: &Entity<RunView>,
         result: Result<build::Coverage, String>,
         cx: &mut Context<Self>,
     ) {
-        match result {
+        let Some(what) = self.coverage_name().map(str::to_string) else {
+            return;
+        };
+        let stopped = view.read(cx).job_stopped();
+        view.update(cx, |v, cx| {
+            let tests_failed = result.as_ref().is_ok_and(|c| c.tests_failed.is_some());
+            v.job_done(result.as_ref().err().map(String::as_str), tests_failed, cx);
+        });
+        let status = match result {
+            // The last result stays.
+            _ if stopped => CoverageStatus::Stopped(what),
             Ok(coverage) => {
                 let files = store_files(&coverage.files);
                 CoverageStore::global(cx).update(cx, |s, cx| s.set(files, cx));
-                let status = CoverageStatus::Done {
+                CoverageStatus::Done {
                     what: format!("{what}, through {}", coverage.through),
                     tests_failed: coverage.tests_failed,
-                };
-                self.set_coverage_status(status, cx);
+                }
             }
-            Err(e) => {
-                self.set_coverage_status(CoverageStatus::Failed(leak(e)), cx);
+            Err(e) => CoverageStatus::Failed(leak(e)),
+        };
+        let measured = matches!(
+            status,
+            CoverageStatus::Done {
+                tests_failed: None,
+                ..
             }
+        );
+        self.set_coverage_status(status, cx);
+        // The table over the output, where one panel holds both and the
+        // output is still in front.
+        if measured
+            && self.active_run(cx).as_ref() == Some(view)
+            && !self.in_front(|t| t.tool == Tool::Coverage)
+        {
+            let (entity, window) = (cx.entity(), self.window);
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.jump_to_tool(Tool::Coverage, window, cx);
+                    })
+                });
+            });
         }
     }
 
@@ -1039,7 +1163,7 @@ impl Workspace {
         if let Some(store) = CoverageStore::try_global(cx) {
             store.update(cx, |store, cx| store.clear(cx));
         }
-        if !self.cargo.coverage_running {
+        if self.coverage_going(cx).is_none() {
             self.set_coverage_status(CoverageStatus::Idle, cx);
         }
     }
@@ -1308,7 +1432,7 @@ mod tests {
         let other = Coverer {
             args: |_| Some(vec!["never".into()]),
             all: ("every test", &["--all"]),
-            run: |_, _, _| Err("not run".into()),
+            run: |_, _, _, _| Err("not run".into()),
         };
         assert_eq!(
             coverage_args("scripts", &other, &[test]),
