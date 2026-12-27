@@ -241,6 +241,89 @@ fn a_body_goes_with_any_method_and_the_requests_own_headers() {
     }
 }
 
+/// Not an empty chunked body, which a plain server does not read.
+#[test]
+fn a_method_that_means_a_body_says_the_length_of_none() {
+    let server = Server::start();
+    for method in ["POST", "PUT", "PATCH"] {
+        let text = format!("{method} {}/echo\n", server.base);
+        response(run(&text, None, Settings::default()));
+        let sent = server.last().to_ascii_lowercase();
+        assert!(sent.contains("content-length: 0\r\n"), "{sent}");
+        assert!(!sent.contains("transfer-encoding"), "{sent}");
+    }
+    for method in ["GET", "DELETE", "HEAD"] {
+        let text = format!("{method} {}/echo\n", server.base);
+        response(run(&text, None, Settings::default()));
+        let sent = server.last().to_ascii_lowercase();
+        assert!(!sent.contains("content-length"), "{sent}");
+        assert!(!sent.contains("transfer-encoding"), "{sent}");
+    }
+}
+
+#[test]
+fn a_blank_in_a_password_is_the_passwords() {
+    use base64::Engine as _;
+    let server = Server::start();
+    let mut env = Variables::default();
+    env.insert("user", serde_json::json!("ann"), false);
+    env.insert("pw", serde_json::json!("correct horse"), true);
+    env.insert("both", serde_json::json!("ann pass"), true);
+    env.insert("token", serde_json::json!("dXNlcjpw"), true);
+    let sent = |value: &str| {
+        let text = format!("GET {}/echo\nAuthorization: {value}\n", server.base);
+        response(run(&text, Some(&env), Settings::default()));
+        let sent = server.last();
+        let line = sent
+            .lines()
+            .find_map(|l| l.strip_prefix("authorization: "))
+            .unwrap();
+        line.to_string()
+    };
+    let basic = |pair: &str| {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(pair);
+        format!("Basic {encoded}")
+    };
+    assert_eq!(sent("Basic {{user}} {{ pw }}"), basic("ann:correct horse"));
+    assert_eq!(sent("Basic ann correct horse"), basic("ann:correct horse"));
+    assert_eq!(sent("Basic {{both}}"), basic("ann:pass"));
+    // The header as a server reads it already.
+    assert_eq!(sent("Basic {{token}}"), "Basic dXNlcjpw");
+    assert_eq!(sent("Bearer {{token}}"), "Bearer dXNlcjpw");
+}
+
+/// The private file's name may be a link to a file of another name.
+#[cfg(unix)]
+#[test]
+fn what_the_private_files_name_leads_to_is_no_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = dir.path().join("api");
+    std::fs::create_dir(&api).unwrap();
+    std::fs::write(dir.path().join("secrets.json"), "{}").unwrap();
+    std::fs::write(dir.path().join("other.json"), "{}").unwrap();
+    let private = dir.path().join("http-client.private.env.json");
+    std::os::unix::fs::symlink("secrets.json", private).unwrap();
+    let body = |name: &str, outside_files| {
+        let file = parse(&format!("POST http://h\n\n< ../{name}\n"));
+        let source = Source {
+            file: &file,
+            path: &api.join("a.http"),
+            root: dir.path(),
+            environment: None,
+            options: Options {
+                outside_files,
+                ..Options::default()
+            },
+        };
+        resolve(&file.requests[0], &source).map(|r| r.body)
+    };
+    for outside in [false, true] {
+        let refused = Err(weep_http::Refusal::BodyFilePrivate);
+        assert_eq!(body("secrets.json", outside), refused);
+        assert_eq!(body("other.json", outside), Ok(b"{}".to_vec()));
+    }
+}
+
 #[test]
 fn redirects_are_followed_unless_the_request_or_the_settings_say_no() {
     let server = Server::start();

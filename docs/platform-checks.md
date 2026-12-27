@@ -1196,6 +1196,9 @@ Windows (ConPTY may swallow an OSC it does not know; part 1 hangs on this, so lo
 9. `"weep.terminal.statusNotifications": true`, another program's window active, a `blocked`
    report after `Start-Sleep 5`: one system notification "<workspace>: Terminal" with the
    program's words; a click on it brings WEEP forward with that terminal.
+10. `idle` for `working` in the reporting line: while its `Start-Sleep` runs the tab's cross asks
+    (nothing on Windows tells whose word an `idle` is, so an agent at its prompt is asked about
+    too: note whether that is a nuisance), and at the prompt after Ctrl+C it does not.
 
 macOS (the marks, the questions and the undo were seen there when it was built):
 

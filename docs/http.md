@@ -91,7 +91,7 @@ what is out. Keep it current, in the form of `docs/go.md`.
    file gives opens that file and selects nothing.
 7. **A `< file` body only from inside the workspace** (after links are followed) unless the
    user's own `weep.http.filesOutsideWorkspace` is on; the private environment file is never a
-   body, whatever the settings say; 64 MiB at most, a body of several parts 256 MiB. A
+   body, whatever the settings say, nor the file its name is a link to; 64 MiB at most, a body of several parts 256 MiB. A
    request's variables may give 16 MiB of text together, and in-place variables may name one
    another 8 deep: past either the request is refused in words.
 8. **`{{$env.NAME}}` is off** unless the user's own `weep.http.systemEnvironment` is on: a
@@ -151,7 +151,8 @@ what is out. Keep it current, in the form of `docs/go.md`.
     meaning in a URL stay, a fragment is dropped; `@no-auto-encoding` sends the address as
     written. (The IDE encodes more inside query values, `@#$` for one.)
 17. **`Authorization: Basic user password`** (two words) is sent as the Base64 of
-    `user:password`, as the format has it; `Digest user password` is sent as written with a
+    `user:password`, as the format has it. The two are told apart as written, before the
+    variables are put in, so a password may hold a blank; `Digest user password` is sent as written with a
     note.
 
 ### For the owner
@@ -413,8 +414,9 @@ parses as a request's target (painted as a keyword by one more query line), the 
 layer by `Content-Type` (JSON, HTML, XML and the rest the request files already had), and the
 parser drops a "request" whose target is a status line. No file of the response cache gets
 run icons whatever a server wrote into its body (`places_of`), and the document's one symbol a
-response is its status line, which nothing runs. Its file goes with its tab, its window or
-WEEP's quit (`http_drop_responses`), and it is not among the recent files.
+response is its status line, which nothing runs. Its file goes with its last tab in any
+window, that window or WEEP's quit (`http_drop_responses`), and it is not among the recent
+files.
 
 **Outside and later files** (`pack::requests_file`, `rows::call`). The open file is itself
 the file of its language, so the icons need no index. `rows::call` gives a file outside the
@@ -479,6 +481,43 @@ end with the cut said, its document opened, 0600, and gone with its tab, a linke
 file refused in the selector; a rerun of a request deleted meanwhile (nothing sent, said) and
 a user's file opened through the cache folder left alone, where the build before sent another
 request and deleted the file.
+
+### Step 8: a review's fixes (2026-12-27)
+
+Found by a review before the release, each with a test that fails without its fix except
+where it says so:
+
+- **A multipart file upload was malformed**: the blank line over a `< file` line was dropped,
+  so the part's headers never ended, and the parts were joined by a bare LF. A body's blank
+  lines are now dropped at the whole body's two ends alone, one between text and a file is
+  sent (in a plain body too), and a multipart body's parts are joined by CRLF. The example of
+  WebStorm's help has two things beside the message, read so in a multipart body alone: a
+  `//` line straight under a part's headers and blank line is a comment, and blank lines
+  between a `< file` and the next boundary are not the file's. A text part whose content is
+  to begin with `//` can only be sent from a file. `tests/multipart.rs` reads the bytes with
+  a strict parser of its own.
+- `Basic {{user}} {{password}}` with a blank in the password was sent as it was, not encoded
+  (decision 17).
+- A body file that `http-client.private.env.json` is a link to was sent (decision 7).
+- POST, PUT and PATCH without a body went as an empty chunked body; they say
+  `Content-Length: 0`.
+- A launcher that got no thread waited without an end; it says so and exits 1.
+- **A response document in two windows** (its tab moved or copied into a new window) lost its
+  file with the first window's tab; it goes with the last tab of any window. Seen, no test of
+  its own.
+- `tabs/reopen-closed-tab` after a response's tab said "Cannot read file"; it passes over it.
+- The start's sweep did nothing now and then (its test failed in 2 of 120 full runs, ten at
+  once): `.making` was unlocked by closing it alone, and a process another thread starts at that
+  moment holds a copy of the locked file until its `exec`. It is unlocked in so many words
+  (`Making`); none of 640 such runs failed after that.
+
+Seen on a virtual display, in the build before and the one after: the response's tab moved
+into a new window (struck through and its file gone before; whole after, and the file gone
+with that tab), copied (closed there, the file stays; WEEP quit with both open, it is gone),
+and closed and `Reopen Closed Tab` (fleet and tui). The multipart example went from the launcher to
+a server on 127.0.0.1 whose parser is werkzeug's: two files and a field, each as written. The
+launcher under `prlimit --nproc=1` said "The request's thread ended or could not start" and
+exited 1. **Not tried**: Windows and macOS.
 
 ## What makes the tool show
 
@@ -659,8 +698,9 @@ private file with unsaved text (tested by its path only).
 - An expired or not-yet-valid certificate's words are untested; client certificates are not
   sent.
 - WEEP bundles no snippets for request files; the user's go by the id `http`.
-- `multipart/form-data` is sent as written (the file's own boundary lines);
-  its `< file` parts are read as any body part is.
+- `multipart/form-data` is sent as written (the file's own boundary lines), but for the two
+  things the format's own form holds beside the message (step 8). The grammar does not know
+  them: such a `//` line is coloured as body text.
 - A Markdown fence named `http` or `rest` is highlighted by this grammar now.
 - The handler script's layer is JavaScript without the client's globals:
   nothing is said of them, and nothing is run.

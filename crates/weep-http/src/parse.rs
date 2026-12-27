@@ -35,7 +35,8 @@ pub struct Header {
 /// A part of a request's body, in the file's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BodyPart {
-    /// Lines typed in place, joined by line feeds.
+    /// Lines typed in place, joined by line feeds (a multipart body's by
+    /// CRLF). A blank line next to a file part is among them.
     Text(Spanned),
     /// `< path`: the file's bytes as they are. `<@ path`: its text with
     /// the variables put in (`substitute`).
@@ -132,8 +133,9 @@ pub struct Request {
     pub body: Vec<BodyPart>,
     pub tags: Tags,
     pub skipped: Vec<Skipped>,
-    /// Whether the first `Content-Type` names a `multipart/` body.
-    multipart: bool,
+    /// Whether the first `Content-Type` names a `multipart/` body, whose
+    /// lines and parts are joined by CRLF.
+    pub(crate) multipart: bool,
 }
 
 impl Request {
@@ -387,6 +389,128 @@ impl Pending {
     }
 }
 
+/// What a request's body is made of, line by line.
+enum Piece<'a> {
+    /// A line with its chars.
+    Line(usize, usize, &'a str),
+    File {
+        path: Spanned,
+        substitute: bool,
+    },
+    /// Something that is not the body's stood here: the text before it and
+    /// the text after it are two parts.
+    Break,
+}
+
+impl Piece<'_> {
+    fn blank(&self) -> bool {
+        match self {
+            Piece::Line(_, _, text) => text.trim().is_empty(),
+            Piece::File { .. } => false,
+            Piece::Break => true,
+        }
+    }
+}
+
+/// Puts the body's pieces into `request` as its parts. Blank lines at the
+/// whole body's two ends are not the body's; one between text and a file
+/// is.
+fn body_parts(pieces: &mut Vec<Piece<'_>>, request: &mut Request) {
+    let from = pieces.iter().take_while(|p| p.blank()).count();
+    let after = pieces[from..]
+        .iter()
+        .rev()
+        .take_while(|p| p.blank())
+        .count();
+    pieces.truncate(pieces.len() - after);
+    pieces.drain(..from);
+    if request.multipart {
+        multipart_pieces(pieces, request.header("content-type").unwrap_or(""));
+    }
+    fn text(lines: &mut Vec<(usize, usize, &str)>, request: &mut Request) {
+        if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
+            let joint = if request.multipart { "\r\n" } else { "\n" };
+            let text = lines.iter().map(|l| l.2).collect::<Vec<_>>().join(joint);
+            request.range.end = request.range.end.max(last.1);
+            request.body.push(BodyPart::Text(Spanned {
+                text,
+                range: first.0..last.1,
+            }));
+        }
+        lines.clear();
+    }
+    let mut lines = Vec::new();
+    for piece in pieces.drain(..) {
+        match piece {
+            Piece::Line(start, end, line) => lines.push((start, end, line)),
+            Piece::File { path, substitute } => {
+                text(&mut lines, request);
+                request.body.push(BodyPart::File { path, substitute });
+            }
+            Piece::Break => text(&mut lines, request),
+        }
+    }
+    text(&mut lines, request);
+}
+
+/// What the format's own multipart form holds beside the message: a `//`
+/// line over a part's content is a comment, and blank lines between a
+/// part's file and the next boundary only set the two apart (sent, they
+/// would be the file's last bytes).
+fn multipart_pieces(pieces: &mut Vec<Piece<'_>>, content_type: &str) {
+    let boundary = content_type
+        .split(';')
+        .filter_map(|p| p.split_once('='))
+        .find(|(key, _)| key.trim().eq_ignore_ascii_case("boundary"))
+        .map(|(_, value)| value.trim().trim_matches('"'))
+        // One a variable gives is not known here.
+        .filter(|value| !value.is_empty() && !value.contains("{{"))
+        .unwrap_or("");
+    let delimiter = format!("--{boundary}");
+    #[derive(PartialEq)]
+    enum At {
+        Headers,
+        /// Nothing of the part's content was read yet.
+        Content,
+        Inside,
+        /// After a file, over so many blank lines.
+        File(usize),
+    }
+    let mut at = At::Inside;
+    let mut out: Vec<Piece<'_>> = Vec::with_capacity(pieces.len());
+    for piece in pieces.drain(..) {
+        let Piece::Line(_, _, line) = &piece else {
+            at = match (&piece, at) {
+                (Piece::File { .. }, _) => At::File(0),
+                (_, At::File(_)) => At::Inside,
+                (_, at) => at,
+            };
+            out.push(piece);
+            continue;
+        };
+        let blank = line.trim().is_empty();
+        if line.starts_with(&delimiter) {
+            if let At::File(blanks) = at {
+                out.truncate(out.len() - blanks);
+            }
+            at = At::Headers;
+        } else if at == At::Headers {
+            if blank {
+                at = At::Content;
+            }
+        } else if at == At::Content && line.starts_with("//") {
+            out.push(Piece::Break);
+            continue;
+        } else if let (At::File(blanks), true) = (&at, blank) {
+            at = At::File(blanks + 1);
+        } else {
+            at = At::Inside;
+        }
+        out.push(piece);
+    }
+    *pieces = out;
+}
+
 /// Reads a file's text.
 pub fn parse(text: &str) -> HttpFile {
     let lines = lines(text);
@@ -394,39 +518,17 @@ pub fn parse(text: &str) -> HttpFile {
     let mut state = State::Before;
     let mut pending = Pending::new();
     let mut current: Option<Request> = None;
-    // The body's text lines gathered so far, with the chars they cover.
-    let mut body: Vec<(usize, usize, &str)> = Vec::new();
+    // What the current request's body is made of so far.
+    let mut body: Vec<Piece<'_>> = Vec::new();
     // Whether the current request's `Content-Type` was read.
     let mut content_type = false;
     let mut i = 0;
 
     // Every step here is linear in the text: the app reads a request file
     // on the main thread as it opens and after each edit.
-    fn flush_body(body: &mut Vec<(usize, usize, &str)>, request: &mut Request) {
-        // Blank lines at both ends are not the body's.
-        let blank = |l: &&(usize, usize, &str)| l.2.trim().is_empty();
-        let from = body.iter().take_while(blank).count();
-        let blank_after = body[from..].iter().rev().take_while(blank).count();
-        let lines = &body[from..body.len() - blank_after];
-        if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
-            let joint = if request.multipart { "\r\n" } else { "\n" };
-            let text = lines.iter().map(|l| l.2).collect::<Vec<_>>().join(joint);
-            request.body.push(BodyPart::Text(Spanned {
-                text,
-                range: first.0..last.1,
-            }));
-            request.range.end = request.range.end.max(last.1);
-        }
-        body.clear();
-    }
-
-    fn finish(
-        file: &mut HttpFile,
-        current: &mut Option<Request>,
-        body: &mut Vec<(usize, usize, &str)>,
-    ) {
+    fn finish(file: &mut HttpFile, current: &mut Option<Request>, body: &mut Vec<Piece<'_>>) {
         if let Some(mut request) = current.take() {
-            flush_body(body, &mut request);
+            body_parts(body, &mut request);
             // A response's status line (`HTTP/1.1 200 OK`) with what is
             // under it is no request: nothing to run, no icon. WEEP's own
             // response documents are such text.
@@ -603,7 +705,7 @@ pub fn parse(text: &str) -> HttpFile {
                 }
                 // What stands after a request in either place.
                 let skip = |kind, range: Range<usize>, body: &mut Vec<_>, request: &mut Request| {
-                    flush_body(body, request);
+                    body.push(Piece::Break);
                     request.range.end = request.range.end.max(range.end);
                     request.skipped.push(Skipped {
                         kind,
@@ -699,9 +801,8 @@ pub fn parse(text: &str) -> HttpFile {
                         None => (false, after),
                     };
                     if after.starts_with(' ') && !after.trim().is_empty() {
-                        flush_body(&mut body, request);
                         let at = text.chars().count() - after.chars().count();
-                        request.body.push(BodyPart::File {
+                        body.push(Piece::File {
                             path: trimmed(line, at, usize::MAX),
                             substitute,
                         });
@@ -709,7 +810,7 @@ pub fn parse(text: &str) -> HttpFile {
                         continue;
                     }
                 }
-                body.push((line.start, line.end(), text));
+                body.push(Piece::Line(line.start, line.end(), text));
             }
         }
     }
@@ -848,7 +949,7 @@ Host: h.test
         assert_eq!(up.body.len(), 3);
         // A multipart body's lines end as the wire's do.
         assert!(
-            matches!(&up.body[0], BodyPart::Text(s) if s.text == "--b\r\nContent-Disposition: form-data; name=\"f\"")
+            matches!(&up.body[0], BodyPart::Text(s) if s.text == "--b\r\nContent-Disposition: form-data; name=\"f\"\r\n")
         );
         assert!(
             matches!(&up.body[1], BodyPart::File { path, substitute: false } if path.text == "./in.txt")

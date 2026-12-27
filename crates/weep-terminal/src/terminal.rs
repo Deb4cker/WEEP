@@ -462,10 +462,17 @@ impl Terminal {
     }
 
     /// Whether closing the terminal would end something that would be
-    /// missed ([`status::busy`]).
+    /// missed ([`Statuses::busy`]).
     pub fn busy(&self) -> bool {
         let foreground = self.pid.is_some_and(foreground::busy);
-        self.exited.is_none() && status::busy(self.status().map(|r| r.state), foreground)
+        let group = self.pid.and_then(foreground::group);
+        self.exited.is_none() && self.statuses.busy(group, foreground)
+    }
+
+    /// The name the program that closing would end gives itself.
+    pub fn running_app(&self) -> Option<&str> {
+        let group = self.pid.and_then(foreground::group);
+        self.statuses.running_app(group)
     }
 
     /// The name of the program in the foreground, where the platform tells it.
@@ -1541,6 +1548,46 @@ mod tests {
         assert!(ended, "{:?}", terminal.status());
         assert!(terminal.status_seen());
         assert!(terminal.status().is_none());
+    }
+
+    /// `idle` is its program's word for itself while it runs, not for the
+    /// program started in the same terminal after it.
+    #[cfg(unix)]
+    #[test]
+    fn an_idle_program_that_ended_vouches_for_no_other() {
+        let mut terminal = Terminal::spawn(
+            &Profile::new("probe", "/bin/sh", vec!["-i".into()]),
+            None,
+            Size {
+                cols: 80,
+                rows: 24,
+                cell_width: 8,
+                cell_height: 16,
+            },
+            100,
+            CursorShape::Block,
+            Arc::new(|| {}),
+        )
+        .expect("spawn");
+        assert!(wait_until(&mut terminal, |t| t.take_output() && !t.busy()));
+        let agent = "sh -c 'printf \"\\033]7501;state=idle:app=agent\\a\"; sleep 30'\r";
+        terminal.write(agent.as_bytes().to_vec());
+        assert!(wait_until(&mut terminal, |t| t.status().is_some()));
+        // An agent at its prompt: nothing to miss.
+        assert!(foreground::busy(terminal.pid.unwrap()) && !terminal.busy());
+        assert_eq!(terminal.running_app(), Some("agent"));
+        terminal.write(b"\x03".as_slice());
+        let shell = terminal.pid;
+        assert!(wait_until(&mut terminal, |_| {
+            shell.and_then(foreground::group) == shell
+        }));
+        // At once, before its record is looked after.
+        terminal.write(b"sleep 30\r".as_slice());
+        assert!(wait_until(&mut terminal, |t| t.busy()));
+        assert_eq!(terminal.foreground_name().as_deref(), Some("sleep"));
+        assert_eq!(terminal.running_app(), None);
+        assert!(terminal.status_live() && terminal.status_settle());
+        assert!(terminal.status().is_none() && terminal.busy());
     }
 
     /// A shell at its prompt is not busy; a program that says nothing is.

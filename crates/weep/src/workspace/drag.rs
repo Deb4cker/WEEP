@@ -1523,7 +1523,7 @@ impl Workspace {
         if let Some(at) = self.docked.iter().position(|(i, _)| *i == tab.instance) {
             let (_, tab) = self.docked.remove(at);
             if let Some(path) = tab.path(cx) {
-                self.closed.push(Closed::File(path));
+                self.closed.extend(http::reopens(path));
             }
         }
         self.prune_documents(cx);

@@ -854,12 +854,10 @@ pub fn init(cx: &mut App) {
             // empty pane lists them at the next opening).
             workspace.read(cx).save_layout();
             workspace.read(cx).stop_runs(cx);
-            workspace.update(cx, |w, cx| {
-                w.stop_packs();
-                // The HTTP client: no response document outlives its tab.
-                w.http_drop_responses(cx);
-            });
+            workspace.update(cx, |w, _| w.stop_packs());
         }
+        // The HTTP client: no response document outlives its tab.
+        http::delete_responses();
         cx.global::<OpenWindows>().left_runs.stop();
         async {}
     })
@@ -884,6 +882,16 @@ fn open_windows(cx: &App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
         .iter()
         .filter_map(|(window, workspace)| Some((*window, workspace.upgrade()?)))
         .collect()
+}
+
+/// Whether a window other than the one of the workspace `but` has the file
+/// at `path` open.
+pub(super) fn shown_elsewhere(path: &Path, but: EntityId, cx: &App) -> bool {
+    open_windows(cx)
+        .iter()
+        .filter(|(_, w)| w.entity_id() != but)
+        .flat_map(|(_, w)| &w.read(cx).documents)
+        .any(|d| d.read(cx).path.as_deref() == Some(path))
 }
 
 impl Workspace {

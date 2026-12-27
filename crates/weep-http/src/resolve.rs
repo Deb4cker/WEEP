@@ -546,6 +546,27 @@ pub fn encode_url(text: &str) -> String {
     out
 }
 
+/// An `Authorization` value of a scheme, a user and a password, the password
+/// to the value's end. A blank inside a `{{variable}}`'s braces parts nothing.
+fn credentials(value: &str) -> Option<(&str, &str, &str)> {
+    fn word(text: &str) -> Option<(&str, &str)> {
+        let mut open = false;
+        for (at, c) in text.char_indices() {
+            if text[at..].starts_with("{{") {
+                open = true;
+            } else if text[at..].starts_with("}}") {
+                open = false;
+            } else if !open && c.is_whitespace() {
+                return Some((&text[..at], text[at..].trim()));
+            }
+        }
+        None
+    }
+    let (scheme, rest) = word(value.trim())?;
+    let (user, password) = word(rest)?;
+    Some((scheme, user, password))
+}
+
 /// The body file a request names, checked: inside the workspace unless
 /// the user's settings allow more, and never the private environment file.
 /// Its real path and size.
@@ -558,7 +579,8 @@ fn body_file(written: &str, source: &Source<'_>) -> Result<(PathBuf, u64), Refus
     let real = path
         .canonicalize()
         .map_err(|e| Refusal::BodyFile(path.clone(), e.to_string()))?;
-    if env::is_private(&real) {
+    // By its real name, or as what the name of a private file leads to.
+    if env::is_private(&real) || env::is_really_private(&real, source.path, source.root) {
         return Err(Refusal::BodyFilePrivate);
     }
     if !source.options.outside_files {
@@ -621,19 +643,35 @@ fn put_together(
     let mut private_headers = Vec::new();
     for header in &request.headers {
         filler.private = false;
-        let mut value = filler.fill(&header.value.text, 0);
+        let written = header.value.text.as_str();
+        let mut value = filler.fill(written, 0);
         if header.name.text.eq_ignore_ascii_case("authorization") {
             // `Basic user password` is the two as the header wants them.
-            let words: Vec<&str> = value.split_whitespace().collect();
-            if let ["Basic" | "basic", user, password] = words[..] {
+            // Told apart as written: a blank in a variable's value is the
+            // user's or the password's own. Else both may be one variable's.
+            let (scheme, pair) = match credentials(written) {
+                Some((scheme, user, password)) => (
+                    scheme.to_string(),
+                    Some((filler.fill(user, 0), filler.fill(password, 0))),
+                ),
+                None => match credentials(&value) {
+                    Some((scheme, user, password)) => {
+                        let pair = (user.to_string(), password.to_string());
+                        (scheme.to_string(), Some(pair))
+                    }
+                    None => (String::new(), None),
+                },
+            };
+            if let ("Basic" | "basic", Some((user, password))) = (scheme.as_str(), &pair) {
                 let pair = format!("{user}:{password}");
                 let encoded = base64::engine::general_purpose::STANDARD.encode(&pair);
-                // Both may be one variable's: the header says whether.
+                // The header says whether the private file gave any of it.
                 if filler.private {
                     filler.secret(&pair);
                 }
                 value = format!("Basic {encoded}");
-            } else if let ["Digest" | "digest", _, _] = words[..] {
+            } else if matches!((scheme.as_str(), &pair), ("Digest" | "digest", Some((user, _))) if !user.contains('='))
+            {
                 notes.push(
                     "Digest authentication is not worked out: the header is sent as written".into(),
                 );
@@ -644,11 +682,12 @@ fn put_together(
     }
 
     let mut body = Vec::new();
-    for part in &request.body {
+    let joint: &[u8] = if request.multipart { b"\r\n" } else { b"\n" };
+    for (ix, part) in request.body.iter().enumerate() {
         match part {
             BodyPart::Text(text) => {
-                if !body.is_empty() {
-                    body.extend_from_slice(b"\n");
+                if ix > 0 {
+                    body.extend_from_slice(joint);
                 }
                 body.extend_from_slice(filler.fill(&text.text, 0).as_bytes());
             }
@@ -664,8 +703,8 @@ fn put_together(
                 }
                 let bytes = std::fs::read(&real)
                     .map_err(|e| Refusal::BodyFile(real.clone(), e.to_string()))?;
-                if !body.is_empty() {
-                    body.extend_from_slice(b"\n");
+                if ix > 0 {
+                    body.extend_from_slice(joint);
                 }
                 if *substitute {
                     let text = String::from_utf8_lossy(&bytes);

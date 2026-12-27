@@ -1925,7 +1925,7 @@ impl Workspace {
     }
 
     /// Drops the documents no tab shows any more (their server hears `didClose`).
-    fn prune_documents(&mut self, cx: &App) {
+    fn prune_documents(&mut self, cx: &Context<Self>) {
         let shown: Vec<Entity<Document>> = self
             .every_tab()
             .filter_map(|t| t.editor())
@@ -1945,7 +1945,7 @@ impl Workspace {
         for path in gone {
             self.smart_document_closed(&path);
             // The HTTP client: a response document's file goes with its tab.
-            self.http_document_closed(&path);
+            self.http_document_closed(&path, cx);
         }
     }
 
@@ -2267,7 +2267,7 @@ impl Workspace {
     fn remove_tab(&mut self, p: usize, ix: usize, cx: &mut Context<Self>) {
         let tab = self.panes[p].tabs.remove(ix);
         if let Some(path) = tab.path(cx) {
-            self.closed.push(Closed::File(path));
+            self.closed.extend(http::reopens(path));
         }
         // A tool among the editor's tabs: its shell or run ends with its tab.
         if let TabView::Tool(hosted) = &tab.view {

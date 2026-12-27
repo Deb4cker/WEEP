@@ -136,7 +136,7 @@ impl Call {
                 Ok(outcome) => outcome,
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => {
-                    Outcome::Failed("The request's thread ended".into())
+                    Outcome::Failed("The request's thread ended or could not start".into())
                 }
             }
         };
@@ -178,25 +178,39 @@ impl Call {
 
 /// Sends `request` on a thread of its own.
 pub fn send(request: Resolved, settings: Settings) -> Call {
+    send_on(request, settings, |work| {
+        std::thread::Builder::new()
+            .name("weep-http".into())
+            .spawn(work)
+    })
+}
+
+type Work = Box<dyn FnOnce() + Send>;
+
+/// [`send`] on the thread `spawn` starts. Where it starts none the answer's
+/// sender goes with the work, and [`Call::poll`] says so.
+fn send_on(
+    request: Resolved,
+    settings: Settings,
+    spawn: impl FnOnce(Work) -> std::io::Result<std::thread::JoinHandle<()>>,
+) -> Call {
     let (tx, answer) = channel();
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = cancelled.clone();
     let agent: Arc<Mutex<Option<ureq::Agent>>> = Arc::default();
     let slot = agent.clone();
-    let spawned = std::thread::Builder::new()
-        .name("weep-http".into())
-        .spawn(move || {
-            let outcome = match run(&request, &settings, &flag, &slot) {
-                Ok(response) => Outcome::Response(Box::new(response)),
-                Err(why) => Outcome::Failed(request.mask(&why)),
-            };
-            let _ = tx.send(outcome);
-        });
+    let spawned = spawn(Box::new(move || {
+        let outcome = match run(&request, &settings, &flag, &slot) {
+            Ok(response) => Outcome::Response(Box::new(response)),
+            Err(why) => Outcome::Failed(request.mask(&why)),
+        };
+        let _ = tx.send(outcome);
+    }));
     Call {
         answer,
         cancelled,
         agent,
-        done: spawned.is_err(),
+        done: false,
         worker: spawned.ok(),
     }
 }
@@ -423,7 +437,10 @@ fn run(
         for (name, value, _) in &headers {
             builder = builder.header(*name, *value);
         }
-        let answered = if body.is_empty() {
+        // A method that means a body says its length, 0 too: without one
+        // ureq sends an empty chunked body, which not every server reads.
+        let sends = !body.is_empty() || matches!(method.as_str(), "POST" | "PUT" | "PATCH");
+        let answered = if !sends {
             builder
                 .body(())
                 .map_err(ureq::Error::Http)
@@ -676,6 +693,25 @@ mod tests {
             body_of(b"PK\x03\x04".to_vec(), "application/octet-stream"),
             Body::Binary { len: 4 }
         );
+    }
+
+    /// A machine out of threads: an outcome, not a wait without an end.
+    #[test]
+    fn a_thread_that_cannot_start_is_a_failure() {
+        let file = crate::parse("GET http://127.0.0.1:9/\n");
+        let source = crate::Source {
+            file: &file,
+            path: Path::new("/w/a.http"),
+            root: Path::new("/w"),
+            environment: None,
+            options: crate::Options::default(),
+        };
+        let request = crate::resolve(&file.requests[0], &source).unwrap();
+        let none = |_: Work| Err(std::io::Error::other("no more threads"));
+        let mut call = send_on(request, Settings::default(), none);
+        assert!(matches!(call.poll(), Some(Outcome::Failed(_))));
+        assert_eq!(call.poll(), None);
+        assert!(call.ended());
     }
 
     #[test]

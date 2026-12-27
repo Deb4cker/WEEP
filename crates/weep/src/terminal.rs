@@ -418,7 +418,7 @@ impl TerminalView {
         self.terminal.as_ref()?.status_app()
     }
 
-    /// Whether closing it would lose something (`status::busy`).
+    /// Whether closing it would lose something (`Statuses::busy`).
     pub fn busy(&self) -> bool {
         self.terminal.as_ref().is_some_and(Terminal::busy)
     }
@@ -430,7 +430,8 @@ impl TerminalView {
 
     /// What runs in it, for the question before it closes.
     pub fn program_name(&self) -> String {
-        let app = self.status_app().map(status::plain);
+        let app = self.terminal.as_ref().and_then(Terminal::running_app);
+        let app = app.map(status::plain);
         app.filter(|name| !name.trim().is_empty())
             .or_else(|| self.terminal.as_ref()?.foreground_name())
             .unwrap_or_else(|| self.profile.name.clone())

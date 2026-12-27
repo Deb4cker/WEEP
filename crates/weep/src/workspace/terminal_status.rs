@@ -19,6 +19,9 @@ const MESSAGE_CHARS: usize = 120;
 /// Before a notification's tag: the window and the terminal follow.
 const TAG: &str = "weep-terminal";
 
+/// Whether notifications go to an XDG desktop's server.
+const XDG: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+
 /// What a tab shows of its program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mark {
@@ -147,6 +150,18 @@ fn words(record: &Record, app: Option<&str>) -> Option<String> {
     Some(words)
 }
 
+/// `body` as a system notification takes it. On the XDG desktops a server
+/// may read a body as markup (its `body-markup`), so a program's `<a href=…>`
+/// would be a link in WEEP's name; macOS and Windows show the text itself.
+fn notification_body(body: String, markup: bool) -> String {
+    if !markup {
+        return body;
+    }
+    body.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 /// Whether a terminal that said `before` and says `now` is worth a
 /// notification, `last` being the one it sent before and how long ago.
 fn notifies(before: Option<State>, now: Option<State>, last: Option<(State, Duration)>) -> bool {
@@ -236,7 +251,7 @@ impl Workspace {
         cx.show_system_notification(gpui::SystemNotification {
             tag: tag(self.window.window_id(), id).into(),
             title: title.into(),
-            body: body.into(),
+            body: notification_body(body, XDG).into(),
             actions: Vec::new(),
         });
     }
@@ -308,6 +323,25 @@ mod tests {
         };
         let words = words(&long, None).unwrap();
         assert_eq!(words, format!("Working ({}…)", "é".repeat(MESSAGE_CHARS)));
+    }
+
+    #[test]
+    fn a_programs_words_are_no_markup() {
+        let blocked = Record {
+            msg: Some(format!(
+                "<a href=\"http://h\">Sign in</a> & {}",
+                "<".repeat(200)
+            )),
+            ..record(State::Blocked)
+        };
+        let words = words(&blocked, None).unwrap();
+        // Escaped after the cut: no entity is parted.
+        let shown = notification_body(words.clone(), true);
+        assert!(shown.starts_with(
+            "Waiting for you (&lt;a href=\"http://h\"&gt;Sign in&lt;/a&gt; &amp; &lt;&lt;"
+        ));
+        assert!(!shown.contains(['<', '>']) && shown.ends_with("&lt;…)"));
+        assert_eq!(notification_body(words.clone(), false), words);
     }
 
     #[test]
