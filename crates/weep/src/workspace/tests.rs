@@ -163,16 +163,14 @@ impl Workspace {
     ) {
         match event {
             TestToolEvent::Jump { path, line, column } => {
-                self.open_path(path.clone(), false, cx);
                 // The tool's places count from 1, the editor's from 0.
                 let (row, col) = (
                     line.saturating_sub(1) as usize,
                     column.saturating_sub(1) as usize,
                 );
-                if let Some(editor) = self.active_editor().cloned() {
-                    editor.update(cx, |e, cx| e.goto(row, col, cx));
+                if let Some(handle) = self.open_at(path, false, cx, |e, cx| e.goto(row, col, cx)) {
+                    self.focus_later(handle, cx);
                 }
-                self.focus_active_editor(cx);
             }
             TestToolEvent::Compare => self.show_test_comparison(cx),
             // The join of the C# and F# pack's rungs 3 and 5: a test run

@@ -108,6 +108,11 @@ pub(super) struct CargoState {
     /// the projects again, so it never counts.
     stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     stale: bool,
+    /// Whether a server waits to import a project again until the user
+    /// asks (`pack::waits_for_reload`), and whether the button that says
+    /// so was dismissed since.
+    waits: bool,
+    dismissed: bool,
     subscriptions: Vec<Subscription>,
     coverage_running: bool,
     /// The names of the rows a build tool's action started whose end reads
@@ -140,11 +145,37 @@ impl Workspace {
                 *at = modified(path);
             }
             self.cargo.stale = false;
+            self.cargo.dismissed = true;
             return;
         }
         if !self.cargo.stale && manifests_changed(&self.cargo.stamps) {
             self.set_projects_stale(true, cx);
         }
+    }
+
+    /// A server was not told of a changed build file, whose import runs
+    /// the build's scripts: Reload Projects shows until it is clicked or
+    /// dismissed.
+    pub(super) fn projects_wait(&mut self, cx: &mut Context<Self>) {
+        self.cargo.waits = true;
+        self.cargo.dismissed = false;
+        self.set_projects_stale(true, cx);
+    }
+
+    /// The projects are imported again by the servers that import them.
+    pub(super) fn import_projects_again(&mut self, cx: &mut Context<Self>) {
+        self.cargo.waits = false;
+        self.set_projects_stale(false, cx);
+        self.servers_import_again();
+    }
+
+    /// The user asked for the projects to be read again: where a build file
+    /// changed by another program's hand the servers import them too.
+    fn reload_projects(&mut self, cx: &mut Context<Self>) {
+        if self.cargo.waits || self.cargo.stale {
+            self.import_projects_again(cx);
+        }
+        self.load_build_projects(cx);
     }
 
     fn set_projects_stale(&mut self, stale: bool, cx: &mut Context<Self>) {
@@ -282,14 +313,27 @@ fn covered_row(candidates: &[RunConfig]) -> Option<&RunConfig> {
 /// Where a coverage run starts: the covered row's `workingDir` when it
 /// names a folder inside the project (its arguments are that folder's, as
 /// its own run's are: a Go row's `./...` in a module below a `go.work`),
-/// else the project's root.
-pub(super) fn coverage_folder(candidates: &[RunConfig], root: &Path, project: &Path) -> PathBuf {
-    covered_row(candidates)
-        .and_then(|row| row.working_dir.as_deref())
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| root.join(weep_run::config::expand_variables(dir, root, None)))
-        .filter(|dir| dir.starts_with(project) && dir.is_dir())
-        .unwrap_or_else(|| project.to_path_buf())
+/// else the project's root. With no row to cover (a run of everything),
+/// `part`: the active file's part of a project of several
+/// (`Project::part_of`, a workspace's member), so one part that does not
+/// build does not fail the run of another; else the project's root.
+pub(super) fn coverage_folder(
+    candidates: &[RunConfig],
+    root: &Path,
+    project: &Path,
+    part: Option<PathBuf>,
+) -> PathBuf {
+    let inside = |dir: &PathBuf| dir.starts_with(project) && dir.is_dir();
+    match covered_row(candidates) {
+        Some(row) => row
+            .working_dir
+            .as_deref()
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| root.join(weep_run::config::expand_variables(dir, root, None)))
+            .filter(inside),
+        None => part.filter(inside),
+    }
+    .unwrap_or_else(|| project.to_path_buf())
 }
 
 /// A project's label where several are shown: its folder in the workspace,
@@ -392,12 +436,38 @@ impl Workspace {
         self.set_manifest_places(doc, cx);
     }
 
+    /// The index was read again: a document opened before its language
+    /// was known to be here (a file named on the command line) gets its
+    /// places now.
+    pub(super) fn places_indexed(&mut self, cx: &mut Context<Self>) {
+        let unwatched: Vec<Entity<Document>> = self
+            .documents
+            .iter()
+            .filter(|d| {
+                !self
+                    .cargo
+                    .places
+                    .iter()
+                    .any(|(w, _, _)| w.upgrade().is_some_and(|w| w == **d))
+            })
+            .cloned()
+            .collect();
+        for doc in unwatched {
+            self.manifest_places_opened(&doc, cx);
+        }
+    }
+
     /// What names the places in the text of the file at `path`: its build
     /// tool, for a manifest read here (rule 4: one that waits for its
     /// language's file waits for it here too); else the file's own kind of
     /// places (`pack::file_places`: a .NET project's `launchSettings.json`
     /// while C# or F# is present).
     fn places_of(&self, path: &Path) -> Option<weep_cargo::build::Places> {
+        // A response shown as a document is a server's text: a `###` and a
+        // request line in its body are nothing to run.
+        if super::http::is_response(path) {
+            return None;
+        }
         Some(path)
             .filter(|p| self.present.reads_manifest(p))
             .and_then(crate::pack::build_tool_of_manifest)
@@ -500,7 +570,9 @@ impl Workspace {
                 (p, at)
             })
             .collect();
-        self.set_projects_stale(false, cx);
+        // Read here, but still to be imported by a server.
+        let waits = self.cargo.waits && !self.cargo.dismissed;
+        self.set_projects_stale(waits, cx);
         self.cargo.read = found
             .iter()
             .map(|m| (m.tool.id.to_string(), m.paths.clone()))
@@ -620,7 +692,7 @@ impl Workspace {
     /// Hands the tool the model, with what the projects say under the tree
     /// (cargo: the caveats of the features' rust-analyzer form).
     fn push_build_model(&mut self, cx: &mut Context<Self>) {
-        self.cargo.model.words = self.present.build_tools().first().map(|t| t.words.clone());
+        self.cargo.model.words = self.titled_build_tools().first().map(|t| t.words.clone());
         let mut notes: Vec<String> = self
             .cargo
             .model
@@ -689,7 +761,7 @@ impl Workspace {
 
     fn on_build_event(&mut self, event: BuildEvent, cx: &mut Context<Self>) {
         match event {
-            BuildEvent::Refresh => self.load_build_projects(cx),
+            BuildEvent::Refresh => self.reload_projects(cx),
             BuildEvent::Toggle { project, node } => {
                 let Some(shown) = self.cargo.model.projects.get(project) else {
                     return;
@@ -765,14 +837,28 @@ impl Workspace {
         answers
     }
 
+    /// The build tools the build tool's tool is named for here: those
+    /// with a project found, else every one present
+    /// (`pack::titled_build_tools`).
+    fn titled_build_tools(&self) -> Vec<Arc<BuildTool>> {
+        let found: Vec<&str> = self
+            .cargo
+            .read
+            .iter()
+            .filter(|(_, manifests)| !manifests.is_empty())
+            .map(|(id, _)| id.as_str())
+            .collect();
+        crate::pack::titled_build_tools(&self.present.build_tools(), &found)
+    }
+
     /// The tools this workspace calls otherwise than by their own name:
-    /// the build tool's tool, by the build tools present
-    /// (`pack::build_tool_title`: "npm" in a web workspace, "Cargo and
-    /// npm" where both are), for its tab, the `+` chooser and Goto's
-    /// Tools; and each pack tool here by its own title and icon.
+    /// the build tool's tool, by the build tools of the projects found
+    /// (`pack::build_tool_title` of `pack::titled_build_tools`: "npm" in
+    /// a web workspace, "Cargo and npm" where both have a project,
+    /// "Gradle" for a Gradle project), for its tab, the `+` chooser and
+    /// Goto's Tools; and each pack tool here by its own title and icon.
     pub(super) fn tool_titles(&self) -> ToolTitles {
-        self.present
-            .build_tool_title()
+        crate::pack::build_tool_title(&self.titled_build_tools())
             .map(|(name, icon)| (Tool::Cargo, name.into(), icon))
             .into_iter()
             // A pack's tool, by the title and icon it gives (`packs.rs`).
@@ -783,8 +869,7 @@ impl Workspace {
     /// The titles of the build tool's tool's actions here, for Goto's
     /// Actions.
     pub(super) fn tool_action_titles(&self) -> Vec<(&'static str, String)> {
-        self.present
-            .build_tool_title()
+        crate::pack::build_tool_title(&self.titled_build_tools())
             .map(|(name, _)| crate::pack::build_tool_action_titles(&name))
             .unwrap_or_default()
     }
@@ -805,7 +890,7 @@ impl Workspace {
     fn cargo_refresh(&mut self, _: &CargoRefresh, window: &mut Window, cx: &mut Context<Self>) {
         if self.rung_answers(Rung::BuildTool, cx) {
             self.jump_to_tool(Tool::Cargo, window, cx);
-            self.load_build_projects(cx);
+            self.reload_projects(cx);
         }
     }
 
@@ -833,12 +918,20 @@ impl Workspace {
     /// else of the first project that measures coverage, with that
     /// project's root and where it builds; with no project read, the first
     /// build tool of a language present that measures it, at the
-    /// workspace's root.
+    /// workspace's root. Last, the active file's part of that project
+    /// (`Project::part_of`), for [`coverage_folder`].
+    #[allow(clippy::type_complexity)]
     fn coverage_target(
         &self,
         anchor: Option<PathBuf>,
         cx: &App,
-    ) -> Option<(Arc<BuildTool>, Coverer, PathBuf, Option<PathBuf>)> {
+    ) -> Option<(
+        Arc<BuildTool>,
+        Coverer,
+        PathBuf,
+        Option<PathBuf>,
+        Option<PathBuf>,
+    )> {
         let covering: Vec<(&Shown, Arc<BuildTool>, Coverer)> = self
             .cargo
             .model
@@ -860,6 +953,7 @@ impl Workspace {
                 *coverer,
                 project.root().to_path_buf(),
                 project.output_dir(),
+                active().and_then(|file| project.part_of(&file)),
             ));
         }
         let tool = self
@@ -868,7 +962,7 @@ impl Workspace {
             .into_iter()
             .find(|t| t.coverage.is_some())?;
         let coverer = tool.coverage?;
-        Some((tool, coverer, self.root.clone(), None))
+        Some((tool, coverer, self.root.clone(), None, None))
     }
 
     /// `weep/coverage/run`: the tests under coverage, its result into the
@@ -889,11 +983,11 @@ impl Workspace {
             .chain(self.run_icons.last_run.clone())
             .collect();
         let anchor = coverage_anchor(&candidates, &self.root);
-        let Some((tool, coverer, project, output)) = self.coverage_target(anchor, cx) else {
+        let Some((tool, coverer, project, output, part)) = self.coverage_target(anchor, cx) else {
             self.set_coverage_status(CoverageStatus::Failed(NO_BUILD_TOOL), cx);
             return;
         };
-        let root = coverage_folder(&candidates, &self.root, &project);
+        let root = coverage_folder(&candidates, &self.root, &project, part);
         let (what, args) = coverage_args(&tool.id, &coverer, &candidates);
         self.cargo.coverage_running = true;
         self.set_coverage_status(CoverageStatus::Running(what.clone()), cx);
@@ -1254,15 +1348,40 @@ mod tests {
         let row = |value: Value| serde_json::from_value::<RunConfig>(value).unwrap();
         let go_test = row(json!({"name": "t", "type": "go-test", "workingDir": "geo"}));
         assert_eq!(
-            coverage_folder(std::slice::from_ref(&go_test), root, root),
+            coverage_folder(std::slice::from_ref(&go_test), root, root, None),
             root.join("geo")
         );
         // Outside the project, or a folder that is not there: the project.
         let elsewhere = root.join("other");
-        assert_eq!(coverage_folder(&[go_test], root, &elsewhere), elsewhere);
+        assert_eq!(
+            coverage_folder(std::slice::from_ref(&go_test), root, &elsewhere, None),
+            elsewhere
+        );
         let gone = row(json!({"name": "t", "type": "go-test", "workingDir": "nope"}));
-        assert_eq!(coverage_folder(&[gone], root, root), root);
-        assert_eq!(coverage_folder(&[], root, root), root);
+        assert_eq!(coverage_folder(&[gone], root, root, None), root);
+        assert_eq!(coverage_folder(&[], root, root, None), root);
+        // No row to cover: the active file's part of the project (a
+        // workspace's member), where it is a folder inside the project; a
+        // row that is covered says where itself, whatever file is active.
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        let part = Some(root.join("app"));
+        assert_eq!(
+            coverage_folder(&[], root, root, part.clone()),
+            root.join("app")
+        );
+        assert_eq!(
+            coverage_folder(std::slice::from_ref(&go_test), root, root, part.clone()),
+            root.join("geo")
+        );
+        let bare = row(json!({"name": "t", "type": "go-test"}));
+        assert_eq!(coverage_folder(&[bare], root, root, part.clone()), root);
+        let run = row(json!({"name": "r", "type": "go", "workingDir": "geo"}));
+        assert_eq!(coverage_folder(&[run], root, root, part), root.join("app"));
+        assert_eq!(
+            coverage_folder(&[], root, root, Some(root.join("gone"))),
+            root
+        );
+        assert_eq!(coverage_folder(&[], root, root, Some(elsewhere)), root);
     }
 
     #[test]

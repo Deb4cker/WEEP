@@ -411,6 +411,7 @@ pub(super) struct ConsoleState {
     ends: HashMap<RequestId, String>,
     /// The connection list that is up, the file it is for, the rows'
     /// connections and what to run once one is chosen.
+    #[allow(clippy::type_complexity)] // the four parts are named above
     popup: Option<(Entity<ListPopup>, PathBuf, Vec<ConnectionId>, Option<bool>)>,
     /// The documents with an error's place set, each with the watch that
     /// takes it away at the next edit.
@@ -479,11 +480,12 @@ impl Workspace {
             .detach();
         cx.subscribe(&output, |this, _, event: &OutputEvent, cx| match event {
             OutputEvent::OpenAt { path, offset } => {
-                this.open_path(path.clone(), false, cx);
-                if let Some(editor) = this.active_editor().cloned() {
-                    editor.update(cx, |e, cx| e.select_range(*offset..*offset, cx));
+                let place = |e: &mut EditorView, cx: &mut Context<EditorView>| {
+                    e.select_range(*offset..*offset, cx)
+                };
+                if let Some(handle) = this.open_at(path, false, cx, place) {
+                    this.focus_later(handle, cx);
                 }
-                this.focus_active_editor(cx);
             }
             OutputEvent::Closed(grid) => {
                 // The tab's result is closed with it.

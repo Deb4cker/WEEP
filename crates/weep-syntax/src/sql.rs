@@ -470,6 +470,7 @@ mod corpus {
                     | Language::GoMod
                     | Language::GoSum
                     | Language::GoWork
+                    | Language::Http
             );
             assert_eq!(language.reports_syntax_errors(), !silent, "{language:?}");
         }

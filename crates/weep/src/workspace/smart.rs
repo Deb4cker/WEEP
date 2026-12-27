@@ -36,7 +36,7 @@ use futures::StreamExt;
 use gpui::{AnyElement, Task};
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 use weep_lsp::client::no_progress;
@@ -48,7 +48,7 @@ use weep_lsp::lsp_types::notification::{
 use weep_lsp::lsp_types::request::{
     CodeActionRequest, CodeActionResolveRequest, CodeLensRequest, CodeLensResolve,
     Completion as CompletionRequest, ExecuteCommand, Formatting, GotoDefinition,
-    GotoTypeDefinition, HoverRequest, PrepareRenameRequest, References, Rename,
+    GotoTypeDefinition, HoverRequest, PrepareRenameRequest, RangeFormatting, References, Rename,
     ResolveCompletionItem, SemanticTokensFullRequest, SignatureHelpRequest,
 };
 use weep_lsp::stale::{is_stale, FileState, Moment, Sent, Source, Versions};
@@ -66,6 +66,7 @@ mod markup; // the web pack: schemas, colours, links
 mod projects; // the C# and F# pack's rung 1: projects a server is told, its log said
 mod rename;
 pub(super) mod source_header; // C and C++: clangd's switch between source and header
+mod watched; // the files the servers watch through WEEP
 
 type Reply = Box<dyn FnOnce(&mut Workspace, Result<Value, ResponseError>, &mut Context<Workspace>)>;
 
@@ -175,6 +176,18 @@ fn command_in_flight(pending: &HashMap<RequestId, Pending>) -> Option<&Moment> {
         .iter()
         .filter_map(|(id, p)| Some((id, p.command.as_ref()?)));
     commands.min_by_key(|(id, _)| **id).map(|(_, sent)| sent)
+}
+
+/// What a formatting request says of the document's indent.
+fn formatting_options(indent: weep_text::Indent) -> lsp::FormattingOptions {
+    lsp::FormattingOptions {
+        tab_size: indent.width as u32,
+        insert_spaces: !indent.use_tabs,
+        properties: HashMap::new(),
+        trim_trailing_whitespace: None,
+        insert_final_newline: None,
+        trim_final_newlines: None,
+    }
 }
 
 /// The edits of a formatting answer for the text at buffer version `asked`,
@@ -291,6 +304,11 @@ pub(super) struct Server {
     /// (`smart/projects.rs`), and what it was last told.
     opens: Option<&'static weep_lang::OpenProjects>,
     opened: Option<(&'static str, Value)>,
+    /// Its registered watchers, compiled, by the number of its
+    /// registrations (`smart/watched.rs`).
+    watchers: Option<(u64, Arc<watched::Watchers>)>,
+    /// The files open here it was told are deleted (`smart/watched.rs`).
+    gone: HashSet<PathBuf>,
     /// Its temporary folder (`TMPDIR` as it was started), where it may
     /// write files for the user to read (`smart/documents.rs`).
     temp: PathBuf,
@@ -382,9 +400,18 @@ pub(super) struct SmartMode {
     format: format::FormatState,
     /// The web pack's step 7 (`smart/frameworks.rs`).
     frameworks: frameworks::FrameworkState,
+    /// The files the servers watch through WEEP (`smart/watched.rs`).
+    watched: watched::WatchState,
     /// The C# and F# pack's rung 1: the log lines said (a row's id and its
     /// entry's start), once a session (`smart/projects.rs`).
     logged: std::collections::HashSet<(&'static str, &'static str)>,
+    /// The projects a server's own notification named as loaded and
+    /// lacking what they need (`Server::project_said`), each said once.
+    projects_said: std::collections::HashSet<PathBuf>,
+    /// The projects a server (its row's id) said are not restored, each
+    /// with what a restore had left of it by then: once one is restored
+    /// its server loads it again or starts again (`smart/projects.rs`).
+    unrestored: HashMap<(&'static str, PathBuf), projects::Unrestored>,
     /// The files servers wrote or handed out for the user to read
     /// (`smart/documents.rs`): their documents are read-only.
     handed_out: std::collections::HashSet<PathBuf>,
@@ -421,7 +448,10 @@ impl SmartMode {
             synced: HashMap::new(),
             format: Default::default(),
             frameworks: Default::default(),
+            watched: Default::default(),
             logged: Default::default(),
+            projects_said: Default::default(),
+            unrestored: Default::default(),
             handed_out: Default::default(),
         }
     }
@@ -1307,6 +1337,8 @@ impl Workspace {
             stopping: false,
             opens,
             opened: None,
+            watchers: None,
+            gone: HashSet::new(),
             temp,
             _pump: pump,
         });
@@ -1831,6 +1863,11 @@ impl Workspace {
         }
         // The databases pack: a SQL file's view completes from the catalog.
         if self.sql_editor_created(editor, cx) {
+            return;
+        }
+        // The HTTP client: a request file's view completes from its own
+        // text and its environment's names.
+        if self.http_editor_created(editor, cx) {
             return;
         }
         // The servers of the file's language, also before it is opened in
@@ -2563,7 +2600,7 @@ impl Workspace {
             | EditorEvent::ProblemFixes(_)
             | EditorEvent::ApplyProblemFix { .. }
             | EditorEvent::QuickFixPreview { .. }
-                if self.sql_owns(editor, cx) =>
+                if self.sql_owns(editor, cx) || self.http_owns(editor, cx) =>
             {
                 self.sql_editor_event(editor, event, cx)
             }
@@ -2637,7 +2674,12 @@ impl Workspace {
     /// for by `completion` and `smart-completion`: the one way into every
     /// lane.
     fn complete(&mut self, editor: &Entity<EditorView>, explicit: bool, cx: &mut Context<Self>) {
-        let lane = completion_lane(self.manifest_owns(editor), self.sql_owns(editor, cx));
+        // A request file answers its own as a SQL file does.
+        let http = self.http_owns(editor, cx);
+        let lane = completion_lane(
+            self.manifest_owns(editor),
+            http || self.sql_owns(editor, cx),
+        );
         match lane {
             CompletionLane::Manifest => {
                 // Where the help has nothing to say (outside a `package.json`'s
@@ -2654,6 +2696,7 @@ impl Workspace {
                     self.request_completion(editor, explicit, cx);
                 }
             }
+            CompletionLane::Sql if http => self.http_completion(editor, explicit, cx),
             CompletionLane::Sql => self.sql_completion(editor, explicit, cx),
             CompletionLane::Server => self.request_completion(editor, explicit, cx),
         }
@@ -2983,11 +3026,9 @@ impl Workspace {
         range: Range<usize>,
         cx: &mut Context<Self>,
     ) {
-        self.open_path(path, false, cx);
-        if let Some(editor) = self.active_editor().cloned() {
-            editor.update(cx, |e, cx| e.select_range(range, cx));
+        if let Some(handle) = self.open_at(&path, false, cx, |e, cx| e.select_range(range, cx)) {
+            self.focus_later(handle, cx);
         }
-        self.focus_active_editor(cx);
     }
 
     pub(super) fn back(&mut self, _: &Back, _: &mut Window, cx: &mut Context<Self>) {
@@ -3034,6 +3075,11 @@ impl Workspace {
         } else {
             method::<GotoDefinition>()
         };
+        // The HTTP client: a `{{name}}` of a request file goes to where
+        // its value is written (`workspace/http.rs`); no server is asked.
+        if !type_def && self.http_declaration(editor, offset, cx) {
+            return;
+        }
         let Some(path) = editor.read(cx).path(cx) else {
             return;
         };
@@ -4154,7 +4200,9 @@ impl Workspace {
 
     /// `reformat-code`: the server's formatting of the whole file, in one
     /// undo step; with the web pack's tools, their steps
-    /// (`smart/format.rs`), on the selection where a tool takes a range.
+    /// (`smart/format.rs`), on the selection where a tool takes a range. In
+    /// Helix mode something is always selected, so there it is the file:
+    /// the selection's key is `=` ([`Self::format_selection`]).
     pub(super) fn reformat_code(
         &mut self,
         _: &ReformatCode,
@@ -4164,8 +4212,11 @@ impl Workspace {
         let Some(editor) = self.active_editor().cloned() else {
             return;
         };
-        let range = editor.update(cx, |e, cx| e.selection_range(cx));
-        self.reformat(&editor, format::Purpose::Reformat(Some(range)), cx);
+        let range = match crate::helix::enabled(cx) {
+            true => None,
+            false => Some(editor.update(cx, |e, cx| e.selection_range(cx))),
+        };
+        self.reformat(&editor, format::Purpose::Reformat(range), cx);
     }
 
     /// Asks the server to format the editor's file. When it answers (also
@@ -4184,10 +4235,7 @@ impl Workspace {
         let Some(located) = self.locate(editor, None, method::<Formatting>(), cx) else {
             return false;
         };
-        let (tab_size, insert_spaces) = {
-            let indent = editor.read(cx).document.read(cx).buffer.indent;
-            (indent.width as u32, !indent.use_tabs)
-        };
+        let options = formatting_options(document.read(cx).buffer.indent);
         let editor = editor.clone();
         let server = located.server;
         let asked = located.version;
@@ -4195,34 +4243,41 @@ impl Workspace {
             server,
             lsp::DocumentFormattingParams {
                 text_document: lsp::TextDocumentIdentifier { uri: located.uri },
-                options: lsp::FormattingOptions {
-                    tab_size,
-                    insert_spaces,
-                    properties: HashMap::new(),
-                    trim_trailing_whitespace: None,
-                    insert_final_newline: None,
-                    trim_final_newlines: None,
-                },
+                options,
                 work_done_progress_params: no_progress(),
             },
             move |this, result, cx| {
                 if !still(this, cx) {
                     return;
                 }
-                let now = document.read(cx).buffer.version();
-                let edits = formatting_edits(result, asked, now);
-                if !edits.is_empty() {
-                    let enc = this.encoding_of(server);
-                    let text = document.read(cx).buffer.text();
-                    let changes = weep_lsp::changes(&text, &edits, enc);
-                    let edits: Vec<(Range<usize>, String)> =
-                        changes.into_iter().map(|c| (c.range, c.text)).collect();
-                    editor.update(cx, |e, cx| e.replace_ranges_in_place(edits, cx));
-                }
+                this.formatted(&editor, server, result, asked, cx);
                 then(this, cx);
             },
         );
         true
+    }
+
+    /// Applies a formatting answer for the text at version `asked`.
+    fn formatted(
+        &mut self,
+        editor: &Entity<EditorView>,
+        server: usize,
+        answer: Result<Value, ResponseError>,
+        asked: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let document = editor.read(cx).document.clone();
+        let now = document.read(cx).buffer.version();
+        let edits = formatting_edits(answer, asked, now);
+        if edits.is_empty() {
+            return;
+        }
+        let enc = self.encoding_of(server);
+        let text = document.read(cx).buffer.text();
+        let changes = weep_lsp::changes(&text, &edits, enc);
+        let edits: Vec<(Range<usize>, String)> =
+            changes.into_iter().map(|c| (c.range, c.text)).collect();
+        editor.update(cx, |e, cx| e.replace_ranges_in_place(edits, cx));
     }
 
     /// `save-file` through Smart Mode: `editor.formatOnSave` reformats
@@ -4230,6 +4285,7 @@ impl Workspace {
     /// dropped once its tabs are closed or while a dialog asks whether to
     /// save it, `workspace/closing.rs`), then the document writes itself.
     pub(super) fn save_editor(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
+        editor.update(cx, |e, cx| e.helix_flush(cx));
         self.end_rename_for_save(editor, cx);
         let document = editor.read(cx).document.entity_id();
         self.unwritten.save_asked(document);

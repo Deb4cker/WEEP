@@ -97,6 +97,12 @@ pub struct Language {
     pub build_tool: Option<&'static str>,
     /// The file names of the build tool's manifests.
     pub manifests: &'static [&'static str],
+    /// Files that are no manifests of the build tool's but are read and
+    /// helped in as its manifests are where the language is present
+    /// (`Directory.Packages.props`, which holds a repository's package
+    /// versions): one brings no language, lists no project and starts
+    /// nothing.
+    pub manifests_beside: &'static [&'static str],
     /// Whether a manifest alone makes the language present ([`present`]):
     /// a `Cargo.toml` is Rust's even before a `.rs` file is there, a
     /// `pyproject.toml` is not Python's until a `.py` file is (rule 4 of
@@ -179,6 +185,37 @@ pub struct OpenProjects {
     pub projects: &'static [&'static str],
     /// The notification that opens projects.
     pub projects_method: &'static str,
+}
+
+/// The C# and F# pack's leftovers (2026-12-24): a notification of a
+/// server's own that names a project it loaded, and the file the project
+/// lacks while it is not ready for the server (FsAutoComplete's
+/// `fsharp/notifyWorkspace` for a project that was never restored: it
+/// loads such a project without its packages and says nothing). WEEP then
+/// says [`ProjectSaid::says`] once a session for each project
+/// (`weep_lsp::servers::project_said`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectSaid {
+    /// The notification's method.
+    pub method: &'static str,
+    /// The parameter that holds the message, itself JSON in a string
+    /// (FsAutoComplete's `content`); empty when the parameters are it.
+    pub content: &'static str,
+    /// A dotted path in the message and the value it must hold for the
+    /// message to be a loaded project's (`Kind`, `project`).
+    pub kind_at: &'static str,
+    pub kind: &'static str,
+    /// The dotted path of the project file's path.
+    pub path_at: &'static str,
+    /// The dotted path of a list the message holds empty for such a
+    /// project (its packages, as resolved): a project restored into a
+    /// folder of another name (MSBuild's artifacts output) lacks the file
+    /// below and has its packages. Empty: the file alone decides.
+    pub empty_at: &'static str,
+    /// The file, from the project's folder, whose absence is said.
+    pub lacks: &'static str,
+    /// WEEP's words; `{}` is the project's path.
+    pub says: &'static str,
 }
 
 /// The C# and F# pack's rung 1: a document a server hands out that is no
@@ -484,7 +521,9 @@ pub struct Server {
     /// The web pack's step 7: the server is sent
     /// `workspace/didChangeWatchedFiles` for files created, changed and
     /// deleted in the workspace (Tailwind's, which reloads its project when
-    /// a configuration or a style sheet changes).
+    /// a configuration or a style sheet changes; roslyn-ls, which otherwise
+    /// watches the whole file system; Pyright, Ruff, JDT LS and gopls, which
+    /// watch nothing).
     pub watched_files: bool,
     /// The web pack's step 7: a change of settings is sent whole in
     /// `workspace/didChangeConfiguration`, not as `null` with the server
@@ -520,6 +559,9 @@ pub struct Server {
     /// roslyn-ls' word that a project is not restored, which it says only
     /// there).
     pub logged: &'static [Reworded],
+    /// A project the server says it loaded that lacks what it needs
+    /// ([`ProjectSaid`]).
+    pub project_said: Option<ProjectSaid>,
     /// The C# and F# pack's rung 1: the documents the server hands out
     /// that are no files ([`Documents`]).
     pub documents: &'static [Documents],
@@ -926,6 +968,7 @@ impl Server {
         colours_again: &[],
         messages: &[],
         logged: &[],
+        project_said: None,
         documents: &[],
         state_folder_arg: None,
         semantic_keys: &[],
@@ -2356,7 +2399,9 @@ mod frameworks {
         let svelte = server("svelte").unwrap();
         assert!(svelte.is_told_of("typescript") && svelte.is_told_of("javascript"));
         assert!(!svelte.is_told_of("svelte") && !vue.is_told_of("typescript"));
-        assert!(server("tailwind").unwrap().watched_files);
+        for row in ["tailwind", "roslyn", "pyright", "ruff", "jdtls", "gopls"] {
+            assert!(server(row).unwrap().watched_files, "{row}");
+        }
         // Only vtsls loads plugins, and its settings go whole.
         let types = server("typescript").unwrap();
         assert_eq!(

@@ -42,10 +42,11 @@
 //! functions, tested below.
 
 use crate::assets::icon;
+use crate::editor::problems::text_width;
 use crate::empty_state::EmptyState;
 use crate::git_tool::tui_list;
 use crate::run_tool::{link_parts, wrap_spans};
-use crate::rust_tools::{ToolEvent, ToolShell};
+use crate::rust_tools::{header_form, measure_width, HeaderForm, ToolEvent, ToolShell};
 use crate::settings::AppSettings;
 use crate::skin::{self, Cell, RowScroll, Skin};
 use crate::theme::{Metrics, Theme};
@@ -204,6 +205,11 @@ pub fn summary(counts: &Counts) -> Vec<(String, Tone)> {
     .filter(|(n, _, _)| *n > 0)
     .map(|(n, word, tone)| (format!("{n} {word}"), tone))
     .collect()
+}
+
+/// The number of one of [`summary`]'s counts, for a narrow header.
+fn bare_count(text: &str) -> &str {
+    text.split(' ').next().unwrap_or(text)
 }
 
 /// The tests that reached an end, of those the run has: what the tree
@@ -1083,16 +1089,35 @@ impl TestTool {
         if self.error.is_some() {
             return ("could not start".into(), theme.text_dangerous);
         }
-        match (self.stopping, self.exit) {
-            (true, Some(_)) => ("stopped".into(), theme.text_dangerous),
-            (_, Some(Some(0))) => ("passed".into(), theme.text_positive),
-            (_, Some(Some(_))) if self.tree.counts().failed > 0 => {
-                ("failed".into(), theme.text_dangerous)
-            }
-            (_, Some(Some(code))) => (format!("exit {code}"), theme.text_dangerous),
-            (_, Some(None)) => ("killed".into(), theme.text_dangerous),
-            (_, None) => (String::new(), theme.text_secondary),
-        }
+        let counts = self.tree.counts();
+        let (word, tone) = end_word(self.stopping, self.exit, counts.total(), counts.failed);
+        let colour = match tone {
+            Tone::Good => theme.text_positive,
+            Tone::Bad => theme.text_dangerous,
+            _ => theme.text_secondary,
+        };
+        (word, colour)
+    }
+}
+
+/// An ended run in a word, for the tui rule: `exit` is the process's end
+/// (`None` inside: killed), `total` and `failed` the tree's counts. A run
+/// that ended well with no test in its tree did not pass anything: "no
+/// tests" (a filter that matched none, a project that was not built).
+fn end_word(
+    stopping: bool,
+    exit: Option<Option<i32>>,
+    total: usize,
+    failed: usize,
+) -> (String, Tone) {
+    match (stopping, exit) {
+        (true, Some(_)) => ("stopped".into(), Tone::Bad),
+        (_, Some(Some(0))) if total == 0 => ("no tests".into(), Tone::Dim),
+        (_, Some(Some(0))) => ("passed".into(), Tone::Good),
+        (_, Some(Some(_))) if failed > 0 => ("failed".into(), Tone::Bad),
+        (_, Some(Some(code))) => (format!("exit {code}"), Tone::Bad),
+        (_, Some(None)) => ("killed".into(), Tone::Bad),
+        (_, None) => (String::new(), Tone::Dim),
     }
 }
 
@@ -1314,25 +1339,6 @@ fn out_color(kind: OutKind, theme: &Theme) -> Hsla {
     }
 }
 
-/// Measures its parent's width into `width` while painting.
-fn measure_width(width: &Rc<std::cell::Cell<f32>>) -> impl IntoElement {
-    let width = width.clone();
-    gpui::canvas(
-        move |bounds, window, _| {
-            let w = f32::from(bounds.size.width);
-            if (width.get() - w).abs() > 0.01 {
-                width.set(w);
-                skin::redraw(window);
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
 impl crate::list::ListKeys for TestTool {
     fn list_len(&mut self, _: &mut Context<Self>) -> usize {
         self.rows().len()
@@ -1396,40 +1402,71 @@ impl TestTool {
 
         // The title row: the Breakpoints tool's, with the Debug tool's
         // toolbar buttons at its right.
+        let shown = self.buttons();
+        let summed = summary(&counts);
+        let gap = m.debug_toolbar_gap;
+        let widths = |numbers: bool| -> f32 {
+            summed
+                .iter()
+                .map(|(text, _)| {
+                    let text = if numbers { bare_count(text) } else { text };
+                    let weight = gpui::FontWeight::NORMAL;
+                    f32::from(text_width(text, weight, m.ui_font_size, &theme, window)) + gap
+                })
+                .sum::<f32>()
+        };
+        let row = |gap: f32| {
+            shown.len() as f32 * m.debug_toolbar_button + shown.len().saturating_sub(1) as f32 * gap
+        };
+        let room = match self.width.get() {
+            w if w > 0. => (w - 2. * (m.panel_pad_x + m.debug_row_pad)).max(1.),
+            _ => 0.,
+        };
+        // `widths` ends in the gap before the totals or the buttons.
+        let (words_w, numbers_w) = (widths(false), widths(true));
+        let form = header_form(room, words_w, numbers_w, 0., row(gap));
+        let stacked = form == HeaderForm::Stacked;
+        let numbers = form == HeaderForm::Numbers || (stacked && words_w > room);
+        // Alone in its row and still too wide, the toolbar draws closer.
+        let button_gap = if stacked && row(gap) > room {
+            m.problems_tag_gap
+        } else {
+            gap
+        };
         let mut words: Vec<AnyElement> = Vec::new();
-        for (text, tone) in summary(&counts) {
-            // The counts give way, ending in `…`, only once the totals
-            // after them are gone (theirs is the far larger shrink factor).
+        for (ix, (text, tone)) in summed.into_iter().enumerate() {
+            let whole = text.clone();
+            let text = if numbers {
+                bare_count(&text).to_string()
+            } else {
+                text
+            };
             words.push(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .mr(px(m.debug_toolbar_gap))
+                    .id(ElementId::NamedInteger("tests-count".into(), ix as u64))
+                    .flex_shrink_0()
+                    .mr(px(gap))
                     .text_color(tone_color(tone, &theme))
-                    .child(crate::label::fitted(text))
+                    .when(numbers, |d| d.tooltip(Tooltip::text(whole)))
+                    .child(SharedString::from(text))
                     .into_any_element(),
             );
         }
-        // The totals give way first, cut with `…` (`label::fitted`), so
-        // they never reach the buttons in a narrow panel.
-        let mut last = div()
-            .min_w_0()
-            .overflow_hidden()
-            .text_color(theme.text_secondary);
-        // Flexbox shrinks by factor times width: the totals go first, the
-        // counts (factor 1) keep their words until the totals are gone.
-        last.style().flex_shrink = Some(1000.);
+        // The totals take what the counts leave, cut with `…`, and go when
+        // not even a letter fits.
         words.push(
-            last.child(crate::label::fitted(totals(
-                &counts,
-                self.announced,
-                running,
-                self.time(),
-            )))
-            .into_any_element(),
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_color(theme.text_secondary)
+                .child(
+                    crate::label::fitted(totals(&counts, self.announced, running, self.time()))
+                        .vanishing(),
+                )
+                .into_any_element(),
         );
-        let buttons: Vec<AnyElement> = self
-            .buttons()
+        let buttons: Vec<AnyElement> = shown
             .into_iter()
             .map(|button| {
                 let on = self.enabled(button);
@@ -1463,29 +1500,34 @@ impl TestTool {
             .flex_shrink_0()
             .mt(px(m.breakpoints_top))
             .mx(px(m.panel_pad_x))
-            .h(px(m.breakpoints_header))
             .pl(px(m.debug_row_pad))
             .pr(px(m.debug_row_pad))
             .flex()
-            .items_center()
             .whitespace_nowrap()
             .text_size(px(m.ui_font_size))
+            .map(|d| match stacked {
+                true => d.flex_col(),
+                false => d.items_center(),
+            })
             .child(
                 div()
-                    .flex_1()
+                    .h(px(m.breakpoints_header))
                     .min_w_0()
                     .overflow_hidden()
                     // The buttons' own gap between the words and the first
-                    // button, kept when the words are cut.
-                    .mr(px(m.debug_toolbar_gap))
+                    // button.
+                    .when(!stacked, |d| d.flex_1().mr(px(gap)))
                     .flex()
+                    .items_center()
                     .children(words),
             )
             .child(
                 div()
+                    .h(px(m.breakpoints_header))
                     .flex_shrink_0()
                     .flex()
-                    .gap(px(m.debug_toolbar_gap))
+                    .items_center()
+                    .gap(px(button_gap))
                     .children(buttons),
             );
 
@@ -2008,6 +2050,20 @@ impl TestTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_of_no_test_did_not_pass() {
+        assert_eq!(end_word(false, Some(Some(0)), 3, 0).0, "passed");
+        assert_eq!(
+            end_word(false, Some(Some(0)), 0, 0),
+            ("no tests".into(), Tone::Dim)
+        );
+        assert_eq!(end_word(false, Some(Some(1)), 3, 1).0, "failed");
+        assert_eq!(end_word(false, Some(Some(1)), 0, 0).0, "exit 1");
+        assert_eq!(end_word(true, Some(None), 3, 0).0, "stopped");
+        assert_eq!(end_word(false, Some(None), 3, 0).0, "killed");
+        assert_eq!(end_word(false, None, 0, 0).0, "");
+    }
     use weep_run::testing::command::DIALECT;
     use weep_run::testing::{Binary, BinaryKind, Outcome, Suite};
 

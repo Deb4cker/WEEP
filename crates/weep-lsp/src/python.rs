@@ -646,3 +646,91 @@ fn the_import_paths_go_where_each_row_says() {
     file.insert("weep.ruff.configuration".into(), json!("ruff.toml"));
     assert_eq!(paths(&file, ruff).0["configuration"], json!("ruff.toml"));
 }
+
+const SHAPES_PY: &str = "from abc import ABC, abstractmethod
+
+
+class Shape(ABC):
+    @abstractmethod
+    def area(self) -> float: ...
+
+
+class Base(Shape):
+    def describe(self) -> str:
+        return \"shape\"
+";
+
+const SQUARE_PY: &str = "from shapes import Base
+
+
+class Square(Base):
+    def area(self) -> float:
+        return 4.0
+
+    def describe(self) -> str:
+        return \"square\"
+";
+
+/// The gutter's marks and the type hierarchy of the type checker
+/// (basedpyright 1.39.3, 2026-12-24): it declares no
+/// `typeHierarchyProvider`, registers none and refuses the prepare
+/// request, so nothing says what a method overrides;
+/// `textDocument/implementation` answers downwards, for a class and for
+/// a method. (Pyright itself has no implementation request: with it the
+/// marks are skipped.)
+#[test]
+fn the_checker_marks_implementations_and_has_no_type_hierarchy() {
+    use crate::hierarchy as hy;
+    use crate::live::types::{self, File};
+    use lsp_types::request::Request;
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::live::real(dir.path());
+    std::fs::write(root.join("shapes.py"), SHAPES_PY).unwrap();
+    std::fs::write(root.join("square.py"), SQUARE_PY).unwrap();
+    let mut h = match start("pyright", &root) {
+        Ok(h) => h,
+        Err(why) => {
+            eprintln!("skipped: {why}");
+            return;
+        }
+    };
+    let files = [("shapes.py", SHAPES_PY), ("square.py", SQUARE_PY)].map(|(name, text)| File {
+        uri: crate::uri(&root.join(name)).unwrap(),
+        text,
+        language: weep_syntax::Language::Python,
+    });
+    for file in &files {
+        open(&mut h, &file.uri, file.text);
+    }
+    if h.client.provides(hy::TypeHierarchyPrepare::METHOD) {
+        // A server that has learnt it: then it answers.
+        let at = types::spot(SHAPES_PY, "Base", 0);
+        assert_eq!(
+            types::prepare(&mut h, &files[0].uri, at, 60)[0].name,
+            "Base"
+        );
+    } else {
+        let id = h
+            .client
+            .request::<hy::TypeHierarchyPrepare>(hy::type_prepare_params(
+                files[0].uri.clone(),
+                types::spot(SHAPES_PY, "Base", 0),
+            ));
+        assert!(h.response(id, 60).is_err());
+    }
+    if !h.client.provides(crate::impls::GotoImplementation::METHOD) {
+        eprintln!("skipped: no implementation request");
+        return;
+    }
+    // Every method has a body in the syntax tree's eyes, an abstract one
+    // too: "overridden".
+    assert_eq!(
+        types::below(&mut h, &files[0]),
+        [
+            "Shape:3 Overridden shapes.py:8 square.py:3",
+            "area:5 Overridden square.py:4",
+            "Base:8 Overridden square.py:3",
+            "describe:9 Overridden square.py:7",
+        ]
+    );
+}

@@ -2597,7 +2597,7 @@ impl GotoPanel {
                     .cursor_pointer()
                     .map(|d| {
                         if on {
-                            d.bg(theme.tab_bg_selected_focused)
+                            d.bg(skin::over_line(theme.tab_bg_selected_focused, bg))
                                 .text_color(theme.tab_text_selected)
                                 .font_weight(FontWeight::BOLD)
                         } else {

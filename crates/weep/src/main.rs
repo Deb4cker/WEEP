@@ -52,6 +52,7 @@ mod gallery_tool; // M10: the devkit Gallery tool, its Banners page (the history
 mod git_tool;
 mod go_debug; // the Go pack: run.json's go, go-test and weep.go-attach rows for Delve
 mod goto;
+mod helix; // Helix mode (`weep.helix.enabled`): the engine's global, the keys' route, the config, the tree
 mod hierarchy_tool; // M9: the Call Hierarchy tool (the lsp lane)
 mod history_popup; // the databases pack: the query history's list (`weep/database/history`)
 mod import_form; // the databases revisit, step 13: a file into a table
@@ -582,6 +583,12 @@ fn main() {
     if let Some(code) = weep_cmake::launcher::main(&helper_args) {
         std::process::exit(code);
     }
+    // The HTTP client: WEEP as the launcher a `weep.http` row starts
+    // (`weep_http::launcher`): one request sent, its response printed into
+    // the run tab. It answers only to its flag.
+    if let Some(code) = weep_http::launcher::main(&helper_args) {
+        std::process::exit(code);
+    }
     // The databases' SSH tunnels: WEEP as the `SSH_ASKPASS` of the `ssh` it
     // runs (`weep_db::ssh`), which hands over a passphrase or a password
     // the session was given. It answers only to its variable.
@@ -636,6 +643,8 @@ fn main() {
                 })
             }),
     };
+    // The HTTP client: the response documents a killed WEEP left.
+    workspace::http::sweep_responses();
     let given = !args.paths.is_empty() || args.scratch;
     let (root, open) = workspace::resolve_args(&args.paths);
     let scratch = args.scratch;
@@ -650,6 +659,8 @@ fn main() {
             settings::watch(cx);
             // Vim mode: the vimrc, then the last run's state, before a key.
             vim_rc::init(cx);
+            // Helix mode: its config's keys and options.
+            helix::init(cx);
             workspace::closing::init(cx);
             // M10: the app ends where WEEP says: the startup page may take
             // the last window's place (`start_page::last_workspace_closed`).

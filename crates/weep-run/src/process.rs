@@ -40,6 +40,10 @@ struct Sink {
 struct Process {
     pid: u32,
     state: Mutex<State>,
+    /// What the run started, its process included; none where Windows gave
+    /// no job, and the tree under `pid` is then looked for.
+    #[cfg(windows)]
+    job: Option<weep_toolchain::job::Job>,
 }
 
 #[derive(Default)]
@@ -154,11 +158,6 @@ impl Run {
         if command.cwd.is_absolute() && !command.env.iter().any(|(k, _)| k == "PWD") {
             cmd.env("PWD", &command.cwd);
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -172,7 +171,21 @@ impl Run {
                 });
             }
         }
-        let mut child = cmd.spawn().map_err(|e| spawn_error(&e, &command.cwd))?;
+        #[cfg(not(windows))]
+        let spawned = cmd.spawn();
+        #[cfg(windows)]
+        let spawned = weep_toolchain::job::Job::spawn(&mut cmd, CREATE_NO_WINDOW);
+        let spawned = spawned.map_err(|e| spawn_error(&e, &command.cwd))?;
+        #[cfg(not(windows))]
+        let mut child = spawned;
+        #[cfg(windows)]
+        let (mut child, job) = spawned;
+        // As on Unix, only a stop ends the run: what it leaves running goes
+        // on once it is over, and so does the run itself should WEEP crash.
+        #[cfg(windows)]
+        if let Some(job) = &job {
+            job.outlived();
+        }
         let pid = child.id();
         let (tx, rx) = channel();
         let output: Output = Arc::new(Mutex::new(Some(Sink {
@@ -194,6 +207,8 @@ impl Run {
         let process = Arc::new(Process {
             pid,
             state: Mutex::default(),
+            #[cfg(windows)]
+            job,
         });
         let (ended, sink) = (process.clone(), output.clone());
         std::thread::spawn(move || {
@@ -253,10 +268,11 @@ impl Run {
 
     /// Stops the process and everything it started: SIGTERM to its process
     /// group on Unix, then SIGCONT for what is stopped there and would not
-    /// act on it (nothing stronger follows); `taskkill /T` for the tree on
-    /// Windows. A process that moved itself to another group or session
-    /// is out of reach. One left in the group after the main process exited
-    /// is reached for as long as it holds the output pipes.
+    /// act on it (nothing stronger follows); its Job Object on Windows,
+    /// which holds a program the run is just starting too. A process that
+    /// moved itself to another group or session is out of reach. One left
+    /// in the group or the job after the main process exited is reached for
+    /// as long as it holds the output pipes.
     pub fn kill(&self) {
         if !self.exited {
             self.process.stop();
@@ -282,7 +298,9 @@ impl Process {
             }
         }
         #[cfg(windows)]
-        {
+        if let Some(job) = &self.job {
+            job.kill();
+        } else {
             use std::os::windows::process::CommandExt;
             let _ = std::process::Command::new("taskkill")
                 .args(["/PID", &self.pid.to_string(), "/T", "/F"])
@@ -469,6 +487,38 @@ mod tests {
             ]
         );
         assert!(wakes.load(Ordering::SeqCst) >= 1);
+    }
+
+    /// Windows: Stop at any moment of a shell's start ends what it starts,
+    /// the program it was just starting too.
+    #[cfg(windows)]
+    #[test]
+    fn stopping_at_once_leaves_nothing_the_shell_was_starting() {
+        let command = Command::shell("ping -n 60 127.0.0.1", Path::new("."));
+        for wait in (0..120).step_by(6) {
+            let mut run = Run::spawn(&command, || {}).unwrap();
+            std::thread::sleep(Duration::from_millis(wait));
+            run.kill();
+            let last = drain(&mut run).pop();
+            assert_eq!(last, Some(Event::Exited(Some(1))), "after {wait} ms");
+        }
+    }
+
+    /// Windows: a child is reached though the shell that started it is gone.
+    #[cfg(windows)]
+    #[test]
+    fn stopping_reaches_what_an_exited_shell_left() {
+        let command = Command::shell("start /b ping -n 60 127.0.0.1 & exit 7", Path::new("."));
+        let mut run = Run::spawn(&command, || {}).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while weep_toolchain::job::alive(run.pid()) {
+            assert!(Instant::now() < deadline, "the shell exits");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The ping holds the pipes, so the run is not over.
+        assert!(!run.poll().iter().any(|e| matches!(e, Event::Exited(_))));
+        run.kill();
+        assert_eq!(drain(&mut run).pop(), Some(Event::Exited(Some(7))));
     }
 
     /// Windows: a bare name that is a `.cmd` file on the row's `PATH`

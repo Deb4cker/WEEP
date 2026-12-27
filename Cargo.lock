@@ -6816,6 +6816,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tree-sitter-http-request"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "tree-sitter-java"
 version = "0.23.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7797,7 +7805,9 @@ dependencies = [
  "weep-git",
  "weep-gomod",
  "weep-gradle",
+ "weep-helix",
  "weep-history",
+ "weep-http",
  "weep-keymap",
  "weep-lang",
  "weep-lsp",
@@ -7968,6 +7978,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "weep-helix"
+version = "0.8.0"
+dependencies = [
+ "regex",
+ "toml 1.1.8+spec-1.1.0",
+ "weep-text",
+ "weep-vim",
+]
+
+[[package]]
 name = "weep-history"
 version = "0.8.0"
 dependencies = [
@@ -7980,6 +8000,22 @@ dependencies = [
  "weep-git",
  "weep-search",
  "weep-text",
+]
+
+[[package]]
+name = "weep-http"
+version = "0.8.0"
+dependencies = [
+ "base64 0.23.1",
+ "encoding_rs",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "ureq",
+ "url",
 ]
 
 [[package]]
@@ -8131,6 +8167,7 @@ name = "weep-repl"
 version = "0.8.0"
 dependencies = [
  "libc",
+ "sha2 0.11.3",
  "tempfile",
  "weep-toolchain",
 ]
@@ -8145,6 +8182,7 @@ dependencies = [
  "tempfile",
  "weep-cargo",
  "weep-cmake",
+ "weep-http",
  "weep-toolchain",
 ]
 
@@ -8155,6 +8193,7 @@ dependencies = [
  "ignore",
  "regex",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8193,6 +8232,7 @@ dependencies = [
  "tree-sitter-groovy",
  "tree-sitter-highlight",
  "tree-sitter-html",
+ "tree-sitter-http-request",
  "tree-sitter-java",
  "tree-sitter-javascript",
  "tree-sitter-jig",
@@ -8220,12 +8260,15 @@ version = "0.8.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "base64 0.23.1",
  "libc",
+ "polling",
  "regex",
  "serde",
  "serde_json",
  "tempfile",
  "weep-search",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

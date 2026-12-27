@@ -101,7 +101,11 @@ A pack is a folder:
   a test runner is `{ run_type = "cargo", runner = "libtest" }`, and an enum is its variant's
   snake_case name (`roots = "marker"`) or a one-key table (`marker = { files = ["*.x"] }`,
   `tsdk = { arg = "--tsdk=" }`). A server's `defaults` and `init_options` stay JSON text in a
-  string. A key the format does not know refuses the file. A test writes every row of the
+  string. A formatter's mode key is one of Fleet's three modes, or with `mode_switch = true` a
+  boolean (Fleet's `go.imports`: `mode_default` then `enabled` or `disabled`); its `glob_key`
+  may be left out (the glob is `glob_default`); `params_key` names a key for more arguments
+  and `params` those of them that are settings of a server's tool's server (`{ flag =
+  "-local", setting = "local" }`). A key the format does not know refuses the file. A test writes every row of the
   table in this form and reads it back equal (`toml_rows.rs`), so no row needs Rust. A
   language's `manifest_alone` (on unless set) says whether one of its `manifests` alone makes
   the language present; Python's is off (`pyproject.toml` is read only beside a `.py` file,
@@ -123,6 +127,10 @@ A pack is a folder:
   regular expressions with the groups `path` and `line` (and an optional `column`) for the
   places the language's tools print their own way, made links in run, debug and test output
   and the terminal while the language is present (a .NET stack frame's `in <path>:line <n>`).
+  Two more came on `lane/dotnet-left`: a language's `manifests_beside`, files that get its
+  manifest help only beside one of its `manifests` (`Directory.Packages.props`), and a server's
+  `project_said`, a notification of a loaded project read for what the project lacks (its
+  fields in `docs/weep-ids.md`).
   A server's `bundles` (the Java and Kotlin pack's rung 4, `docs/java.md`,
   "Rung 4: debug") names plugins the server loads from files handed at its start, `bundles =
   { at = "bundles", names = ["java-debug"] }`: each name's file, where it is on this machine

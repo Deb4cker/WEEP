@@ -168,8 +168,9 @@ fn disabling_each_bundled_pack_leaves_the_others_or_refuses_with_the_reason() {
     // tools: ESLint's fix runs on its own server.
     let loaded = load(&on(&[], &["web-frameworks", "json"]), None, &[]);
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-    // The web pack's three and the C# and F# pack's CSharpier.
-    assert_eq!(loaded.rows.formatters.len(), 4);
+    // The web pack's three, the C# and F# pack's CSharpier and the Go
+    // pack's imports.
+    assert_eq!(loaded.rows.formatters.len(), 5);
     assert!(!ids(&loaded.rows).contains(&"vue") && !ids(&loaded.rows).contains(&"json"));
 }
 
@@ -784,6 +785,7 @@ fn the_bundled_grammars_are_unchanged() {
             "kotlin",
             "groovy",
             "properties",
+            "http",
             "markdown_inline"
         ]
     );

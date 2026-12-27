@@ -224,6 +224,9 @@ pub struct Client {
     /// a registration of `workspace/didChangeWatchedFiles`, by registration
     /// id ([`Client::file_watchers`]).
     watchers: HashMap<String, Vec<lsp_types::FileSystemWatcher>>,
+    /// Raised with every change of `watchers`, and when the first came.
+    watchers_version: u64,
+    watching_since: Option<std::time::SystemTime>,
     /// The workspace folders sent with `initialize`, the answer to
     /// `workspace/workspaceFolders`.
     folders: Value,
@@ -306,6 +309,8 @@ impl Client {
             registration_options: HashMap::new(),
             registered_legend: None,
             watchers: HashMap::new(),
+            watchers_version: 0,
+            watching_since: None,
             folders: Value::Null,
             progress: HashMap::new(),
             flycheck: Default::default(),
@@ -389,6 +394,16 @@ impl Client {
     /// None before it registers any: it wants to hear of nothing yet.
     pub fn file_watchers(&self) -> impl Iterator<Item = &lsp_types::FileSystemWatcher> {
         self.watchers.values().flatten()
+    }
+
+    /// A number that is another once [`Client::file_watchers`] are others.
+    pub fn watchers_version(&self) -> u64 {
+        self.watchers_version
+    }
+
+    /// When the server first registered a watcher; `None` before.
+    pub fn watching_since(&self) -> Option<std::time::SystemTime> {
+        self.watching_since
     }
 
     /// Whether the server answers `method`: advertised in its capabilities
@@ -829,6 +844,9 @@ impl Client {
                             });
                             let watchers = options.map(|o| o.watchers).unwrap_or_default();
                             self.watchers.insert(r.id.clone(), watchers);
+                            self.watchers_version += 1;
+                            self.watching_since
+                                .get_or_insert_with(std::time::SystemTime::now);
                         }
                         if r.method == SEMANTIC_TOKENS {
                             let legend = r
@@ -851,7 +869,9 @@ impl Client {
             "client/unregisterCapability" => {
                 if let Ok(p) = serde_json::from_value::<lsp_types::UnregistrationParams>(params) {
                     for r in p.unregisterations {
-                        self.watchers.remove(&r.id);
+                        if self.watchers.remove(&r.id).is_some() {
+                            self.watchers_version += 1;
+                        }
                         self.registration_options.remove(&r.id);
                         self.registered.remove(&r.id);
                     }
@@ -1054,6 +1074,7 @@ pub fn advertises(c: &ServerCapabilities, method: &str) -> bool {
             Some(CodeAction::Options(o)) if o.resolve_provider == Some(true)
         ),
         "textDocument/formatting" => one_of(&c.document_formatting_provider),
+        "textDocument/rangeFormatting" => one_of(&c.document_range_formatting_provider),
         // The web pack: asked of the first server on a file that answers.
         "textDocument/documentColor" => crate::color::provided(c),
         "textDocument/documentLink" => crate::links::provided(c),
@@ -1135,13 +1156,17 @@ pub fn config_from_settings(prefix: &str, settings: &serde_json::Map<String, Val
 /// dynamic registration), for a row with `watched_files` only: Tailwind's
 /// server then registers its watchers and reads WEEP's notifications
 /// instead of watching the workspace itself (`@parcel/watcher`, which
-/// first runs `sh -c "watchman … get-sockname"`). rust-analyzer and the
-/// others keep their own watching.
+/// first runs `sh -c "watchman … get-sockname"`), roslyn-ls instead of
+/// watching the whole file system (`docs/csharp.md`, "The files roslyn-ls
+/// watches"), and csharp-ls, Pyright, Ruff, JDT LS and gopls, which watch
+/// nothing themselves, hear of what other programs change. The others keep their
+/// own watching. A pattern relative to a folder is read, a folder outside
+/// the workspace not followed (the app's `smart/watched.rs`).
 pub fn watches_files(capabilities: &mut ClientCapabilities) {
     let workspace = capabilities.workspace.get_or_insert_with(Default::default);
     workspace.did_change_watched_files = Some(lsp_types::DidChangeWatchedFilesClientCapabilities {
         dynamic_registration: Some(true),
-        relative_pattern_support: Some(false),
+        relative_pattern_support: Some(true),
     });
 }
 
@@ -1537,7 +1562,7 @@ mod tests {
         let v = serde_json::to_value(caps).unwrap();
         assert_eq!(
             v["workspace"]["didChangeWatchedFiles"],
-            json!({"dynamicRegistration": true, "relativePatternSupport": false})
+            json!({"dynamicRegistration": true, "relativePatternSupport": true})
         );
     }
 
@@ -2045,6 +2070,7 @@ mod tests {
         assert!(advertises(&caps, "textDocument/completion"));
         assert!(!advertises(&caps, "completionItem/resolve"));
         assert!(advertises(&caps, "textDocument/formatting"));
+        assert!(!advertises(&caps, "textDocument/rangeFormatting"));
         assert!(!advertises(&caps, "textDocument/semanticTokens/full"));
         assert!(!advertises(&caps, "textDocument/codeLens"));
         assert!(!advertises(&caps, "textDocument/inlayHint"));
@@ -2137,6 +2163,9 @@ exec sleep 30
             ]
         );
         assert!(h.client.provides("workspace/didChangeWatchedFiles"));
+        // Two came and one went.
+        assert_eq!(h.client.watchers_version(), 3);
+        assert!(h.client.watching_since().is_some());
         let uri = crate::uri(dir.path()).unwrap();
         let body = answered
             .split("Content-Length")
@@ -2394,6 +2423,7 @@ exec sleep 30
             name: "Shape".into(),
             selection: shape.selection,
             concrete: false,
+            parts: false,
         };
         let id = harness
             .client

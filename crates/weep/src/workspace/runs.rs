@@ -99,6 +99,14 @@ fn stop_and_rerun_question(name: &str) -> (String, String) {
     )
 }
 
+/// The title a start that cannot be made is said under.
+fn cannot(then: Option<Then>) -> &'static str {
+    match then {
+        Some(Then::Debug) => "Cannot debug",
+        _ => "Cannot run",
+    }
+}
+
 /// What `run/rerun` and `run/stop` act on (M9: the Tests tool has a run of
 /// its own beside the run tabs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -326,6 +334,11 @@ impl Workspace {
         if config.kind == weep_run::dotnet::BUILD {
             Self::dotnet_build_settings(&mut command, cx);
         }
+        // The HTTP client: the workspace's chosen environment and the
+        // user's own `weep.http.*` keys on a `weep.http` row's call.
+        if weep_run::http::is_row(&config.kind) {
+            weep_run::http::apply(&mut command, &self.http_start(cx));
+        }
         Ok(command)
     }
 
@@ -366,6 +379,34 @@ impl Workspace {
             .collect()
     }
 
+    /// What every start and every rerun of `config` goes through before
+    /// anything runs: its toolchain found again, its refusal to be
+    /// debugged, its chain ordered from run.json as it is now, every
+    /// command resolved with the settings and the choices as they are now,
+    /// and the request files the chain sends from written. The chain (less
+    /// `config` where `then` starts it) and its steps.
+    fn prepare_run(
+        &mut self,
+        config: &RunConfig,
+        then: Option<Then>,
+        cx: &mut Context<Self>,
+    ) -> Result<(Vec<RunConfig>, Vec<RunStep>), String> {
+        self.toolchains_before_start(cx);
+        if then == Some(Then::Debug) {
+            if let Some(refusal) = self.debug_refusal(config, cx) {
+                return Err(refusal);
+            }
+        }
+        let mut chain = self.plan_chain(config, cx)?;
+        if then.is_some() {
+            chain.pop();
+        }
+        let steps = self.chain_steps(&chain, cx)?;
+        // The HTTP client: the launcher reads the files.
+        self.http_save_request_files(&steps, cx)?;
+        Ok((chain, steps))
+    }
+
     /// Starts `config` after its dependencies; debugs it or runs its
     /// tests after them when `then` says (its own refusals checked first).
     /// Whether it started.
@@ -375,32 +416,18 @@ impl Workspace {
         then: Option<Then>,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.toolchains_before_start(cx);
         let debug = then == Some(Then::Debug);
-        let title = if debug { "Cannot debug" } else { "Cannot run" };
-        let refusal = if debug {
-            self.debug_refusal(config, cx)
-        } else {
-            None
-        };
-        let planned = match refusal {
-            Some(e) => Err(e),
-            None => self.plan_chain(config, cx).and_then(|mut chain| {
-                if then.is_some() {
-                    chain.pop();
-                }
-                let steps = self.chain_steps(&chain, cx)?;
-                Ok((chain, steps))
-            }),
-        };
-        let (chain, steps) = match planned {
-            Ok(planned) => planned,
+        let (chain, steps) = match self.prepare_run(config, then, cx) {
+            Ok(prepared) => prepared,
             Err(e) => {
-                self.notify_error(title, e, cx);
+                self.notify_error(cannot(then), e, cx);
                 return false;
             }
         };
-        let replan = (!config.depends_on.is_empty()).then(|| (config.clone(), then));
+        // A request is prepared again too: its file, the chosen
+        // environment and the settings may be others by then.
+        let again = !config.depends_on.is_empty() || weep_run::http::is_row(&config.kind);
+        let replan = again.then(|| (config.clone(), then));
         let then = then.map(|t| (config.clone(), t));
         let parallel: Vec<(&str, bool)> = chain
             .iter()
@@ -491,8 +518,9 @@ impl Workspace {
         }
     }
 
-    /// Rerun on a tab a `dependsOn` start made: the row ordered again from
-    /// run.json, in the same tab.
+    /// Rerun on a tab a `dependsOn` start or a request made: the row
+    /// prepared again as a start is ([`Workspace::prepare_run`]), in the
+    /// same tab.
     fn rerun_chain(
         &mut self,
         id: usize,
@@ -500,25 +528,16 @@ impl Workspace {
         then: Option<Then>,
         cx: &mut Context<Self>,
     ) {
-        let planned = self.plan_chain(&config, cx).and_then(|mut chain| {
-            if then.is_some() {
-                chain.pop();
-            }
-            self.chain_steps(&chain, cx)
+        let prepared = self.http_row_now(&config, cx).and_then(|config| {
+            let (_, steps) = self.prepare_run(&config, then, cx)?;
+            Ok((self.http_started(config, cx), steps))
         });
-        match planned {
-            Ok(steps) => {
+        match prepared {
+            Ok((config, steps)) => {
                 let after = then.map(|t| (config.clone(), t));
                 self.put_steps(id, steps, Some((config, then)), after, cx);
             }
-            Err(e) => {
-                let title = if then == Some(Then::Debug) {
-                    "Cannot debug"
-                } else {
-                    "Cannot run"
-                };
-                self.notify_error(title, e, cx);
-            }
+            Err(e) => self.notify_error(cannot(then), e, cx),
         }
     }
 
@@ -572,7 +591,7 @@ impl Workspace {
         cx.subscribe(
             &view,
             move |this, view, event: &RunViewEvent, cx| match event {
-                RunViewEvent::Exited(_) => {
+                RunViewEvent::Exited(code) => {
                     // M12: a build's messages for the Problems tool.
                     this.problems_from_run(&view, cx);
                     // C and C++: a CMake row's configure leaves the reply
@@ -586,7 +605,18 @@ impl Workspace {
                     // The Java and Kotlin pack: a reload's or a download's
                     // end is told to the server that imports the project.
                     if installed {
-                        this.servers_import_again();
+                        this.import_projects_again(cx);
+                    }
+                    // The C# and F# pack: a server that loaded a project
+                    // without its packages does not see them come.
+                    let restoring = view
+                        .read(cx)
+                        .step_command()
+                        .filter(|c| weep_run::dotnet::restores(&c.program, &c.args))
+                        .filter(|_| *code == Some(0))
+                        .cloned();
+                    if let Some(command) = restoring {
+                        this.servers_after_restore(&command, cx);
                     }
                     cx.notify()
                 }
@@ -620,6 +650,9 @@ impl Workspace {
                 RunViewEvent::Said(text) => {
                     this.notify_restorable(Level::Info, "The run failed", text.clone(), cx)
                 }
+                // What a step that ended offered was clicked: a request's
+                // response opened as a document (`workspace/http.rs`).
+                RunViewEvent::Offered => this.http_open_response(&view, cx),
             },
         )
         .detach();
@@ -911,11 +944,8 @@ impl Workspace {
             let Some(line) = self.write_offered_run(&config, cx) else {
                 return;
             };
-            self.open_path(self.run_file().write.clone(), false, cx);
-            if let Some(editor) = self.active_editor().cloned() {
-                editor.update(cx, |e, cx| e.goto(line, 0, cx));
-            }
-            self.focus_active_editor(cx);
+            let path = self.run_file().write.clone();
+            self.show_run_line(&path, Some(line), cx);
             return;
         }
         let file = self.run_file();
@@ -934,13 +964,19 @@ impl Workspace {
             self.files_changed(cx);
         }
         let line = ix.and_then(|ix| self.run_configurations(cx).ok()?.get(ix)?.line);
-        self.open_path(path, false, cx);
-        if let Some(line) = line {
-            if let Some(editor) = self.active_editor().cloned() {
-                editor.update(cx, |e, cx| e.goto(line, 0, cx));
+        self.show_run_line(&path, line, cx);
+    }
+
+    /// Opens the run file, its editor taking the focus, the caret on `line`.
+    fn show_run_line(&mut self, path: &Path, line: Option<usize>, cx: &mut Context<Self>) {
+        let place = |e: &mut EditorView, cx: &mut Context<EditorView>| {
+            if let Some(line) = line {
+                e.goto(line, 0, cx);
             }
+        };
+        if let Some(handle) = self.open_at(path, false, cx, place) {
+            self.focus_later(handle, cx);
         }
-        self.focus_active_editor(cx);
     }
 
     pub(super) fn run_edit_configurations(
@@ -1013,7 +1049,11 @@ impl Workspace {
                 return;
             }
         }
-        let at_caret = self.run_icon_at_caret(cx).map(|g| g.config);
+        // In a request file, the request the caret is in.
+        let at_caret = self
+            .run_icon_at_caret(cx)
+            .map(|g| g.config)
+            .or_else(|| self.http_request_at_caret(cx));
         if let Some(config) = at_caret.or_else(|| self.run_icons.last_run.clone()) {
             self.run_generated(config, cx);
             return;

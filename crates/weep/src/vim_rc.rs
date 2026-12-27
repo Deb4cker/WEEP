@@ -86,7 +86,7 @@ pub fn rc_file_to_edit(
 }
 
 /// `path` as the user wrote it, the home folder as `~`.
-fn shown(path: &Path, home: Option<&Path>) -> String {
+pub(crate) fn shown(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
@@ -146,7 +146,7 @@ pub fn save_to(path: &Path, saved: Option<&str>, now: &str) -> std::io::Result<b
 }
 
 /// A file's modification time, for the change look.
-fn stamp(path: &Path) -> Option<SystemTime> {
+pub(crate) fn stamp(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
@@ -168,14 +168,11 @@ pub enum Loaded {
     Sourced { path: PathBuf, errors: usize },
 }
 
-/// The vimrc and state's bookkeeping, one for the app.
+/// A modal mode's state file between runs, vim's or Helix mode's: read
+/// once a run, and only by a run that read it (or found none) written.
 #[derive(Default)]
-struct RcState {
-    /// Vim mode was on at the last look.
-    on: bool,
-    /// The vimrc last sourced (None: none was found) and its time then.
-    sourced: Option<(Option<PathBuf>, Option<SystemTime>)>,
-    /// `vim-state` was looked for this run.
+pub(crate) struct Kept {
+    /// The file was looked for this run.
     looked: bool,
     /// It was read (or is not there yet): only then is it written.
     restored: bool,
@@ -185,6 +182,84 @@ struct RcState {
     last_save: Option<Instant>,
     /// The last write's error, said once.
     write_error: Option<String>,
+}
+
+impl Kept {
+    /// The file was not looked for yet.
+    pub fn unread(&self) -> bool {
+        !self.looked
+    }
+
+    /// Whether the state may be written: a run that never read it does not.
+    pub fn restored(&self) -> bool {
+        self.restored
+    }
+
+    /// The first look at `path`: its text, if there is one, for the engine
+    /// (its state then goes to [`Kept::known`]). None when it cannot be
+    /// read: this run will not write over it.
+    pub fn read(&mut self, path: &Path) -> Option<Option<String>> {
+        self.looked = true;
+        match std::fs::read_to_string(path) {
+            Ok(text) => Some(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+            Err(e) => {
+                eprintln!("weep: {}: {e}; not read, and not written", path.display());
+                None
+            }
+        }
+    }
+
+    /// What the engine writes now stands for the file: a run that changes
+    /// nothing writes nothing.
+    pub fn known(&mut self, now: String) {
+        self.restored = true;
+        self.saved = Some(now);
+    }
+
+    /// Whether a minute has passed since the last periodic look.
+    pub fn due(&mut self) -> bool {
+        let now = Instant::now();
+        match self.last_save {
+            None => {
+                self.last_save = Some(now);
+                false
+            }
+            Some(last) if save_due(last, now) => {
+                self.last_save = Some(now);
+                true
+            }
+            Some(_) => false,
+        }
+    }
+
+    /// Writes `now` to `path` if it changed; an error is said once.
+    pub fn write(&mut self, path: &Path, now: String, whose: &str) {
+        match save_to(path, self.saved.as_deref(), &now) {
+            Ok(_) => {
+                self.saved = Some(now);
+                self.write_error = None;
+            }
+            Err(e) => {
+                let error = format!("{}: {e}", path.display());
+                if self.write_error.as_ref() != Some(&error) {
+                    eprintln!("weep: cannot save {whose} state: {error}");
+                    self.write_error = Some(error);
+                }
+            }
+        }
+    }
+}
+
+/// The vimrc and state's bookkeeping, one for the app.
+#[derive(Default)]
+struct RcState {
+    /// Vim mode was on at the last look.
+    on: bool,
+    /// The vimrc last sourced (None: none was found) and its time then.
+    sourced: Option<(Option<PathBuf>, Option<SystemTime>)>,
+    /// `vim-state`'s.
+    kept: Kept,
     /// A load's errors waiting for a workspace window to tell them.
     notice: Option<Notice>,
 }
@@ -262,17 +337,11 @@ pub fn tick(cx: &mut App) {
     if !state.on || state.sourced.as_ref() != Some(&now) {
         load(cx);
     }
-    if !cx.global::<RcState>().looked && persist_on(cx) {
+    if cx.global::<RcState>().kept.unread() && persist_on(cx) {
         restore(cx);
     }
-    let instant = Instant::now();
-    match cx.global::<RcState>().last_save {
-        None => cx.global_mut::<RcState>().last_save = Some(instant),
-        Some(last) if save_due(last, instant) => {
-            cx.global_mut::<RcState>().last_save = Some(instant);
-            save(cx);
-        }
-        Some(_) => {}
+    if cx.global_mut::<RcState>().kept.due() {
+        save(cx);
     }
     flush_notice(cx);
 }
@@ -345,17 +414,12 @@ fn flush_notice(cx: &mut App) {
 /// Reads `vim-state` into the engine (once a run, after the vimrc). An
 /// unreadable file is left alone: this run will not write over it.
 fn restore(cx: &mut App) {
-    cx.global_mut::<RcState>().looked = true;
     let Some(path) = state_file() else {
+        cx.global_mut::<RcState>().kept.looked = true;
         return;
     };
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            eprintln!("weep: {}: {e}; not read, and not written", path.display());
-            return;
-        }
+    let Some(text) = cx.global_mut::<RcState>().kept.read(&path) else {
+        return;
     };
     let now = crate::vim::with(cx, |vim, _| {
         if let Some(text) = &text {
@@ -363,37 +427,23 @@ fn restore(cx: &mut App) {
         }
         vim.persist()
     });
-    let state = cx.global_mut::<RcState>();
-    state.restored = true;
-    // What the engine writes now stands for the file: a run that changes
-    // nothing writes nothing.
-    state.saved = Some(now);
+    cx.global_mut::<RcState>().kept.known(now);
 }
 
 /// Writes the state if it changed, while vim mode and `persistState` are on
 /// and the file was read this run.
 fn save(cx: &mut App) {
-    if !cx.try_global::<RcState>().is_some_and(|s| s.restored) || !persist_on(cx) {
+    let read = cx
+        .try_global::<RcState>()
+        .is_some_and(|s| s.kept.restored());
+    if !read || !persist_on(cx) {
         return;
     }
     let Some(path) = state_file() else {
         return;
     };
     let now = crate::vim::with(cx, |vim, _| vim.persist());
-    let state = cx.global_mut::<RcState>();
-    match save_to(&path, state.saved.as_deref(), &now) {
-        Ok(_) => {
-            state.saved = Some(now);
-            state.write_error = None;
-        }
-        Err(e) => {
-            let error = format!("{}: {e}", path.display());
-            if state.write_error.as_ref() != Some(&error) {
-                eprintln!("weep: cannot save vim's state: {error}");
-                state.write_error = Some(error);
-            }
-        }
-    }
+    cx.global_mut::<RcState>().kept.write(&path, now, "vim's");
 }
 
 #[cfg(test)]

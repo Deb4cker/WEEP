@@ -119,6 +119,70 @@ pub fn missing(package: &str) -> String {
     )
 }
 
+/// The uv project a run in `dir` belongs to, when that project has no
+/// environment at all and the run goes under an interpreter that is no
+/// environment either: the nearest folder from `dir` up with a `uv.lock`
+/// or a `[tool.uv]` table (a uv workspace's root for its members), whose
+/// `.venv` (or `environment`, uv's `UV_PROJECT_ENVIRONMENT`, from that
+/// folder) is none, while `python` (the interpreter the run resolves to)
+/// lies in no virtual environment or conda prefix. `uv run` would make the
+/// environment there (and may download); WEEP makes none unasked, so the
+/// run's words say it ([`no_uv_environment`]). A user who chose another
+/// environment for the workspace runs in it and is told nothing.
+pub fn uv_project_without_environment(
+    dir: &Path,
+    python: Option<&Path>,
+    environment: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    let uses_uv = |folder: &Path| {
+        folder.join("uv.lock").is_file()
+            || std::fs::read_to_string(folder.join("pyproject.toml")).is_ok_and(|text| {
+                text.lines().any(|l| {
+                    let l = l.trim();
+                    l.starts_with("[tool.uv]") || l.starts_with("[tool.uv.")
+                })
+            })
+    };
+    let root = dir.ancestors().find(|folder| uses_uv(folder))?;
+    let is_environment =
+        |prefix: &Path| prefix.join("pyvenv.cfg").is_file() || prefix.join("conda-meta").is_dir();
+    let own = match environment {
+        Some(named) if !named.is_empty() => root.join(named),
+        _ => root.join(".venv"),
+    };
+    if is_environment(&own) {
+        return None;
+    }
+    // `<prefix>/bin/python`, Windows' `<prefix>\Scripts\python.exe`, a
+    // conda prefix's `<prefix>\python.exe`.
+    let in_environment =
+        python.is_some_and(|python| python.ancestors().skip(1).take(2).any(is_environment));
+    (!in_environment).then(|| root.to_path_buf())
+}
+
+/// What a coverage run says of a uv project without an environment, with
+/// the line that makes one (estimate, WEEP's own words).
+pub fn no_uv_environment(root: &Path) -> String {
+    format!(
+        "the uv project {} has no environment yet: `uv sync` there makes it (WEEP makes none \
+         unasked)",
+        root.display()
+    )
+}
+
+/// [`missing`] for such a project: the package goes into the environment
+/// `uv sync` makes, not into the interpreter the run fell back to.
+fn missing_without_environment(package: &str, root: &Path, python: Option<&Path>) -> String {
+    let under = match python {
+        Some(python) => format!("the interpreter the tests ran under ({})", python.display()),
+        None => "the interpreter the tests ran under".to_string(),
+    };
+    format!(
+        "{package} is not installed in {under}, and {}; then: uv add --dev {package}",
+        no_uv_environment(root)
+    )
+}
+
 /// Runs the row `args` holds (else every test of the project at `root`)
 /// under coverage. Blocking.
 fn cover(root: &Path, _output: Option<&Path>, args: &[String]) -> Result<Coverage, String> {
@@ -267,8 +331,19 @@ fn spawn(command: &weep_run::Command) -> Result<std::process::Output, String> {
 fn run(source: &weep_run::Command, out: &Path) -> Result<Coverage, String> {
     let plan = plan(source, out)?;
     let (module, package) = plan.module;
+    // A uv project with no environment at all: `uv run` would make one;
+    // WEEP runs the detected interpreter and says so.
+    let python = weep_toolchain::python::interpreter(&source.cwd);
+    let bare_uv = uv_project_without_environment(
+        &source.cwd,
+        python.as_deref(),
+        std::env::var_os("UV_PROJECT_ENVIRONMENT").as_deref(),
+    );
     if !has_module(&source.cwd, module) {
-        return Err(missing(package));
+        return Err(match &bare_uv {
+            Some(root) => missing_without_environment(package, root, python.as_deref()),
+            None => missing(package),
+        });
     }
     let mut said = String::new();
     let mut failed = false;
@@ -301,7 +376,13 @@ fn run(source: &weep_run::Command, out: &Path) -> Result<Coverage, String> {
     }
     Ok(Coverage {
         files: project::file_hits(&report),
-        through: plan.through,
+        through: match &bare_uv {
+            Some(_) => format!(
+                "{}, not in a uv environment (none yet: uv sync)",
+                plan.through
+            ),
+            None => plan.through,
+        },
         tests_failed: failed.then_some(said),
     })
 }

@@ -56,7 +56,10 @@ weep-gradle.workspace = true
 weep-maven.workspace = true
 # C and C++: CMake as the third build tool (`docs/c-cpp.md`).
 weep-cmake.workspace = true
+# The HTTP client (`docs/http.md`): the launcher a `weep.http` row starts, a request file's places.
+weep-http.workspace = true
 weep-vim.workspace = true
+weep-helix.workspace = true
 weep-spell.workspace = true
 weep-plugin = { workspace = true, optional = true }
 futures.workspace = true

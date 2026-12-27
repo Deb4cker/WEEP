@@ -4,6 +4,7 @@
 //! comes from [`Metrics`], every colour from [`Theme`]; what was measured
 //! where is in `docs/fleet-probe.md`.
 
+use self::terminal_close::{Closed, TabPlace};
 use crate::actions::*;
 use crate::assets::{file_icon, icon};
 use crate::breakpoints::{moved_path, BreakpointStore};
@@ -35,6 +36,7 @@ mod folders; // files other programs create, delete or rename: the tree and Goto
 mod git_forms; // M10: the git-forms lane (History chips, the main menu's Git rows)
 mod goto_kinds; // M12 (lane 8): run configurations, Git and snapshots in Goto
 mod grid_edits; // the databases pack, step 7: a result grid's edits submitted, the questions
+pub mod http; // the HTTP client: a request file's environment, its status item, the request at the caret
 mod junctions; // WEEP's own: resizing at the junctions of two gaps
 mod main_icons; // C and C++: a run icon on a source's `main`
 mod manifest; // M9: the crates lane
@@ -45,6 +47,7 @@ mod packs; // packs with code: their instances, actions, outcomes and processes
 mod packs_live; // packs taking effect while WEEP runs: what went taken away, languages detected again
 pub(crate) use packs::packs_gone_globally;
 mod dotnet_tools; // the C# and F# pack's rung 6: NuGet packages checked, EF Core's commands
+mod kept_tools; // the panels' tools over a restart
 mod panel_keys; // a panel's tool tabs by keys, the tab's menu by `show-context-menu`
 mod plugins; // the Plugins tab's menus, install and Remove, the packs' notifications
 mod problems; // M12: the Problems tool's side (the common tools)
@@ -59,8 +62,10 @@ mod snippets;
 mod sql_complete;
 mod structure; // M12: the Symbols in File tool // the databases pack: completion in a .sql file from the catalog
 mod switch_files; // Ctrl+Tab's "Switch Files" (`switcher.rs`)
-mod tab_strip; // a panel's tab row with more tabs than fit: it scrolls under its `+`
+mod tab_strip; // a tab row with more tabs than fit: a panel's scrolls under its `+`, every row follows its selected tab
 mod tables; // a CSV file as a table in its tab, a data grid's export // M10: `insert-snippet`
+mod terminal_close; // M13: the question before a busy terminal closes, and getting it back
+mod terminal_status; // M13: what a terminal's program says, on its tab and as a notification
 mod terminals;
 mod test_icons; // the web pack: run icons from the syntax tree
 mod test_jump; // the test-to-tested jump by name (`weep/goto-test`), any language whose row names its tests
@@ -286,6 +291,53 @@ impl Tool {
         }
     }
 
+    /// The tool's name in `layout.json`, never to be changed: a tool that
+    /// is one of a kind, and the terminal, whose tab starts a new shell.
+    /// `None` for a tab whose content is gone with WEEP (a run, a console
+    /// and its output, a docked file) and for a pack's tool.
+    pub fn saved_name(self) -> Option<&'static str> {
+        Some(match self {
+            Tool::Bookmarks => "bookmarks",
+            Tool::Breakpoints => "breakpoints",
+            Tool::BuildOutput => "buildOutput",
+            Tool::CallHierarchy => "hierarchy",
+            Tool::Cargo => "buildTool",
+            Tool::Coverage => "coverage",
+            Tool::Database => "database",
+            Tool::Debug => "debug",
+            Tool::DebuggerConsole => "debuggerConsole",
+            Tool::Disassembly => "disassembly",
+            Tool::Files => "files",
+            Tool::Gallery => "gallery",
+            Tool::Git => "git",
+            Tool::History => "history",
+            Tool::Memory => "memory",
+            Tool::Notifications => "notifications",
+            Tool::DotnetPackages => "packages",
+            Tool::ParallelStacks => "parallelStacks",
+            Tool::Preview => "preview",
+            Tool::Problems => "problems",
+            Tool::Search => "search",
+            Tool::Snapshots => "snapshots",
+            Tool::Structure => "symbols",
+            Tool::Todo => "todo",
+            Tool::Terminal => "terminal",
+            Tool::Tests => "tests",
+            Tool::Run
+            | Tool::PythonConsole
+            | Tool::FsharpConsole
+            | Tool::QueryOutput
+            | Tool::Docked
+            | Tool::Pack(_) => return None,
+        })
+    }
+
+    /// The tool of a [`saved_name`](Self::saved_name); `None` for a name
+    /// another version of WEEP wrote.
+    pub fn of_saved(name: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.saved_name() == Some(name))
+    }
+
     pub fn icon(self) -> &'static str {
         match self {
             Tool::Bookmarks => "expui/gutter/bookmark",
@@ -367,10 +419,11 @@ struct Half {
     slots: Slots,
     /// The tab row's scroll, for more tabs than fit (`workspace/tab_strip.rs`).
     tab_scroll: ScrollHandle,
-    /// The active tab the row was last scrolled to: one that changes (or
-    /// is clicked) is brought into view once, so the wheel can scroll it
-    /// out again and a resize leaves the row where it is, as Fleet's.
-    tab_revealed: Rc<Cell<Option<ToolTab>>>,
+    /// The tab the row was last scrolled to, and the row's width then: a
+    /// tab that becomes the active one (or is clicked) and a row that
+    /// changes its width bring it into view once, so the wheel can scroll
+    /// it out again.
+    tab_revealed: Rc<Cell<tab_strip::Revealed>>,
     /// When the wheel last scrolled the row: its scroll bar shows a while.
     tab_scrolled: Rc<Cell<Option<std::time::Instant>>>,
 }
@@ -389,7 +442,7 @@ impl Half {
             bounds: Rc::new(Cell::new(Bounds::default())),
             slots: Slots::default(),
             tab_scroll: ScrollHandle::new(),
-            tab_revealed: Rc::new(Cell::new(None)),
+            tab_revealed: Rc::default(),
             tab_scrolled: Rc::new(Cell::new(None)),
         }
     }
@@ -521,13 +574,6 @@ impl Panel {
             self.halves.remove(ix);
             self.current = 0;
             self.ratio = 0.5;
-        }
-    }
-
-    fn layout(&self) -> PanelLayout {
-        PanelLayout {
-            open: self.open,
-            size: self.size,
         }
     }
 }
@@ -883,7 +929,10 @@ struct Pane {
     id: usize,
     tabs: Vec<Tab>,
     active: Option<usize>,
+    /// The tab row's scroll, and the row's width when it last followed its
+    /// selected tab (`workspace/tab_strip.rs`).
     scroll: ScrollHandle,
+    revealed: Rc<Cell<tab_strip::Revealed>>,
     focus_handle: FocusHandle,
     /// The split's find and replace bar, over its active editor.
     find: Entity<FindBar>,
@@ -915,6 +964,7 @@ impl Pane {
             tabs: Vec::new(),
             active: None,
             scroll: ScrollHandle::new(),
+            revealed: Rc::default(),
             focus_handle: cx.focus_handle(),
             find,
             tui_grid: Rc::new(Cell::new((0, 0))),
@@ -1201,7 +1251,12 @@ pub struct Workspace {
     editor_area: Rc<Cell<Bounds<Pixels>>>,
     panels: [Panel; 3],
     /// Paths of closed tabs, most recent last, for `tabs/reopen-closed-tab`.
-    closed: Vec<PathBuf>,
+    closed: Vec<Closed>,
+    /// M13: the terminal that had the focus when the dialog took it.
+    dialog_terminal: Option<FocusHandle>,
+    /// M13: what each terminal last sent a system notification for, and when.
+    status_notified:
+        std::collections::HashMap<usize, (weep_terminal::status::State, std::time::Instant)>,
     /// One document per open file, shared by every tab and split showing it.
     documents: Vec<Entity<Document>>,
     /// Polls the open files' modification times once a second (Fleet's
@@ -1222,6 +1277,13 @@ pub struct Workspace {
     /// The tab being dragged, an editor's or a tool's (`workspace/drag.rs`),
     /// and where the last press on a tab was.
     drag: Option<drag::DragState>,
+    /// What had the keyboard focus when the last frame was drawn: once it
+    /// moves, one more frame follows the next (`render`).
+    painted_focus: Option<gpui::WeakFocusHandle>,
+    /// A tab's drag just ended: the next motion of the pointer repaints.
+    hover_unsettled: Rc<Cell<bool>>,
+    /// Helix mode's key hints' box as last laid out (`workspace/vim.rs`).
+    hints_home: Rc<Cell<Option<crate::tiling::Rect>>>,
     tab_press: Option<Point<Pixels>>,
     /// The junction of two gaps hovered or dragged (`workspace/junctions.rs`).
     junctions: junctions::JunctionState,
@@ -1270,6 +1332,9 @@ pub struct Workspace {
     packs: packs::PackState,
     /// Files shown in this workspace, most recent first (`goto/recent-file`).
     recent: Vec<PathBuf>,
+    /// Which files the recent ones are, for one another program renames
+    /// (`Workspace::reindex`).
+    recent_ids: std::collections::HashMap<PathBuf, weep_search::watch::FileId>,
     /// M12: the places the caret has been (`workspace/recent_locations.rs`),
     /// and the editor that was active, whose caret is a place once left.
     locations: crate::recent_locations::RecentLocations,
@@ -1292,6 +1357,9 @@ pub struct Workspace {
     /// The terminals (M5), by the id their panel tab carries.
     terminals: Vec<(usize, Entity<TerminalView>)>,
     next_terminal: usize,
+    /// The terminals that ran a debuggee, not a shell: not kept over a
+    /// restart.
+    debuggee_terminals: Vec<usize>,
     /// The Python pack's consoles, by their tabs' instance, and the one
     /// used last (where the editor's code goes).
     repls: Vec<(usize, Entity<crate::repl_tool::ReplView>)>,
@@ -1314,6 +1382,8 @@ pub struct Workspace {
     /// The web pack: the documents whose tests the syntax tree names.
     test_icons: test_icons::State,
     main_icons: main_icons::State,
+    /// The HTTP client's chosen environment (`workspace/http.rs`).
+    http: http::State,
     /// M8: the debug sessions this workspace started, the last one debugged.
     debug: debug::DebugState,
     /// M8: the Debug, Breakpoints and Debugger Console tools' views.
@@ -1463,7 +1533,8 @@ impl Workspace {
             },
         )
         .detach();
-        let layout = Layout::load(&root);
+        let mut layout = Layout::load(&root);
+        let kept_tools = std::mem::take(&mut layout.tools);
         let name_menu = workspace_menu::NameState::load(&root);
         let locations = Self::load_locations(&root);
         let panels = [
@@ -1535,6 +1606,8 @@ impl Workspace {
         let todo = todo::TodoState::new(root.clone(), cx); // M12
                                                            // M10: the mute is kept with the workspace's layout.
         let muted = Layout::load_notifications_muted(&root);
+        // The HTTP client's environment, kept the same way.
+        let http = http::State::load(&root);
         let mut first_pane = Pane::new(cx);
         // The splits are not kept, so the one a workspace opens with takes
         // the zoom of the split that was active (`zoom.rs`).
@@ -1558,6 +1631,8 @@ impl Workspace {
             editor_area: Rc::new(Cell::new(Bounds::default())),
             panels,
             closed: Vec::new(),
+            dialog_terminal: None,
+            status_notified: Default::default(),
             documents: Vec::new(),
             disk_poll: None,
             folders: Default::default(),
@@ -1567,6 +1642,9 @@ impl Workspace {
             clipboard_history: Vec::new(),
             autosave_generation: 0,
             drag: None,
+            painted_focus: None,
+            hover_unsettled: Default::default(),
+            hints_home: Default::default(),
             tab_press: None,
             junctions: Default::default(),
             docked: Vec::new(),
@@ -1596,6 +1674,7 @@ impl Workspace {
             dotnet_views: Default::default(),
             packs: Default::default(),
             recent: layout.recent.clone(),
+            recent_ids: Default::default(),
             locations,
             locations_left: None,
             goto_preview_hidden: layout.goto_preview_hidden,
@@ -1608,6 +1687,7 @@ impl Workspace {
             notifications_return: None,
             terminals: Vec::new(),
             next_terminal: 0,
+            debuggee_terminals: Vec::new(),
             repls: Vec::new(),
             next_repl: 0,
             last_repl: None,
@@ -1620,6 +1700,7 @@ impl Workspace {
             run_icons: Default::default(),
             test_icons: Default::default(),
             main_icons: Default::default(),
+            http,
             debug: debug::DebugState::default(),
             debug_views,
             debug_panel: cx.new(crate::debug_panel::DebugPanel::new), // M8 (agent E)
@@ -1673,7 +1754,9 @@ impl Workspace {
         // M12: the bookmarks the same way, and the tool's events.
         this.init_bookmarks(window, cx);
         // `launchTerminalOnOpen`: a shell in the bottom panel, the editor keeping the focus.
-        if Self::settings(cx).launch_terminal_on_open() {
+        // The panels' tools as they were left (`workspace/kept_tools.rs`).
+        this.restore_tools(kept_tools, window, cx);
+        if Self::settings(cx).launch_terminal_on_open() && !this.show_restored_terminal() {
             this.new_terminal(None, false, window, cx);
         }
         this.refresh_git(cx);
@@ -1698,6 +1781,10 @@ impl Workspace {
                 this.set_native_menus(cx);
             }
             if !window.is_window_active() && auto_save == AutoSave::OnFocus {
+                let editors: Vec<_> = this.every_tab().filter_map(Tab::editor).cloned().collect();
+                for editor in editors {
+                    editor.update(cx, |e, cx| e.helix_flush(cx));
+                }
                 this.autosave(cx);
             }
         })
@@ -1723,10 +1810,12 @@ impl Workspace {
     }
 
     fn layout(&self) -> Layout {
+        let [left, bottom, right] = self.kept_panels();
         Layout {
-            left: self.panels[0].layout(),
-            bottom: self.panels[1].layout(),
-            right: self.panels[2].layout(),
+            left: left.0,
+            bottom: bottom.0,
+            right: right.0,
+            tools: [left.1, bottom.1, right.1].map(Some),
             recent: self.recent.clone(),
             goto_preview_hidden: self.goto_preview_hidden,
             recent_runs: self.recent_runs.clone(),
@@ -1820,6 +1909,9 @@ impl Workspace {
         self.manifest_places_opened(&doc, cx);
         // The databases pack: a SQL file's inspections.
         self.sql_document_opened(&doc, cx);
+        // The HTTP client: a request file's unresolved names, a response
+        // document read-only.
+        self.http_document_opened(&doc, cx);
         // HTML's obsolete attributes, in HTML and Markdown files.
         self.markup_document_opened(&doc, cx);
         // M12: the TODO tool follows its edits.
@@ -1851,6 +1943,8 @@ impl Workspace {
         self.documents.retain(|d| kept(d));
         for path in gone {
             self.smart_document_closed(&path);
+            // The HTTP client: a response document's file goes with its tab.
+            self.http_document_closed(&path);
         }
     }
 
@@ -2172,11 +2266,12 @@ impl Workspace {
     fn remove_tab(&mut self, p: usize, ix: usize, cx: &mut Context<Self>) {
         let tab = self.panes[p].tabs.remove(ix);
         if let Some(path) = tab.path(cx) {
-            self.closed.push(path);
+            self.closed.push(Closed::File(path));
         }
         // A tool among the editor's tabs: its shell or run ends with its tab.
         if let TabView::Tool(hosted) = &tab.view {
-            self.tool_tab_gone(hosted.tab, cx);
+            let place = TabPlace::Pane(self.panes[p].id, ix);
+            self.tool_tab_gone(hosted.tab, place, cx);
         }
         drop(tab);
         self.prune_documents(cx);
@@ -2416,9 +2511,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(path) = self.closed.pop() {
-            self.open_path(path, false, cx);
-            self.focus_editor_now(window, cx);
+        match self.closed.pop() {
+            Some(Closed::File(path)) => {
+                self.open_path(path, false, cx);
+                self.focus_editor_now(window, cx);
+            }
+            Some(Closed::Terminal(terminal)) => self.reopen_terminal(terminal, window, cx),
+            None => {}
         }
     }
 
@@ -2552,16 +2651,21 @@ impl Workspace {
 
     /// `--scratch` and `createScratchOnNewFile`: a fresh `scratch_N.txt`.
     fn open_scratch(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = Self::scratch_dir() else {
-            return;
-        };
+        if let Some(path) = self.new_scratch(cx) {
+            self.open_path(path, false, cx);
+        }
+    }
+
+    /// A fresh scratch file on the disk; a failure is said.
+    fn new_scratch(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let dir = Self::scratch_dir()?;
         if let Err(e) = std::fs::create_dir_all(&dir) {
             self.notify_error(
                 "Cannot create folder",
                 format!("{}: {e}", dir.display()),
                 cx,
             );
-            return;
+            return None;
         }
         let path = (1..)
             .map(|n| dir.join(format!("scratch_{n}.txt")))
@@ -2569,9 +2673,9 @@ impl Workspace {
             .expect("a free scratch name");
         if let Err(e) = std::fs::write(&path, "") {
             self.notify_error("Cannot create file", format!("{}: {e}", path.display()), cx);
-            return;
+            return None;
         }
-        self.open_path(path, false, cx);
+        Some(path)
     }
 
     /// The file an action on "the current file" means: the Files tree's
@@ -2784,7 +2888,8 @@ impl Workspace {
             }
         }
         self.smart_refresh_editors(cx);
-        for path in self.recent.iter_mut().chain(&mut self.closed) {
+        let closed = self.closed.iter_mut().filter_map(Closed::path_mut);
+        for path in self.recent.iter_mut().chain(closed) {
             if let Some(moved) = moved_path(path, from, &to) {
                 *path = moved;
             }
@@ -2813,12 +2918,11 @@ impl Workspace {
         match event {
             crate::debug_tool::DebugViewEvent::Open { path, line, focus } => {
                 let focused = window.focused(cx);
-                self.open_path(path.clone(), false, cx);
-                if let Some(editor) = self.active_editor().cloned() {
-                    editor.update(cx, |e, cx| e.goto(*line, 0, cx));
-                }
+                let shown = self.open_at(path, false, cx, |e, cx| e.goto(*line, 0, cx));
                 if *focus {
-                    self.focus_active_editor(cx);
+                    if let Some(handle) = shown {
+                        self.focus_later(handle, cx);
+                    }
                 } else if let Some(handle) = focused {
                     handle.focus(window, cx);
                 }
@@ -2977,7 +3081,7 @@ impl Workspace {
         for id in docked {
             self.remove_docked(id, cx);
         }
-        self.closed.retain(|c| c != path);
+        self.closed.retain(|c| c.path().is_none_or(|c| c != path));
         self.prune_documents(cx);
         self.files_changed(cx);
         self.focus_active_editor(cx);
@@ -3696,10 +3800,24 @@ impl Workspace {
         let tab = &pane.tabs[ix];
         let tab_id = tab.id();
         let is_tool = matches!(tab.view, TabView::Tool(_));
+        // M13: a terminal among the editor's tabs shows its program's mark
+        // too, in the icon's place, which a tool's tab leaves empty.
+        let (mark, words) = match &tab.view {
+            TabView::Tool(hosted) => (
+                self.terminal_mark(hosted.tab, cx),
+                self.terminal_words(hosted.tab, cx),
+            ),
+            _ => (None, None),
+        };
         let slots = pane.slots.clone();
         let selected = pane.active == Some(ix);
         // A stop inside the tab (a Changed Files card's button) keeps it focused.
-        let focused = selected && tab.focus_handle(cx).contains_focused(window, cx);
+        let focused = selected
+            && crate::tiling::row_holds_focus(
+                crate::tiling::RowId::Pane(pane.id),
+                self.focus_row(window, cx),
+                tab.focus_handle(cx).contains_focused(window, cx),
+            );
         let title: SharedString = tab.title(cx).into();
         let dirty = tab.is_dirty(cx);
         let gone = tab.is_gone(cx);
@@ -3711,6 +3829,10 @@ impl Workspace {
             .map(display_path)
             .unwrap_or_else(|| tab.title(cx))
             .into();
+        let path_text = match words {
+            Some(words) => format!("{path_text} · {words}").into(),
+            None => path_text,
+        };
         let close_left = Self::settings(cx).tab_close_button_on_the_left();
         let entity = cx.entity();
         let ghost_title = title.clone();
@@ -3831,7 +3953,9 @@ impl Workspace {
                         TabView::Plugins(_) => ("◆", theme.text_secondary),
                         TabView::Connection(_) => ("◆", theme.text_secondary),
                         TabView::Diff(_) => ("±", theme.text_secondary),
-                        TabView::Tool(_) => (TUI_TOOL_GLYPH, theme.text_secondary),
+                        TabView::Tool(_) => mark
+                            .map(|mark| mark.glyph(theme))
+                            .unwrap_or((TUI_TOOL_GLYPH, theme.text_secondary)),
                     };
                     let cells = |n: usize| px(n as f32 * cell.w);
                     let gap = || div().w(cells(1)).flex_shrink_0();
@@ -3866,16 +3990,17 @@ impl Workspace {
                                 })
                                 .child("×"),
                         );
+                    let over_line = |fill| crate::skin::over_line(fill, theme.island_background);
                     let label = div()
                         .h(px(cell.h))
                         .flex()
                         .flex_shrink_0()
                         .map(|d| {
                             if focused {
-                                d.bg(theme.tab_bg_selected_focused)
+                                d.bg(over_line(theme.tab_bg_selected_focused))
                                     .text_color(theme.tab_text_selected)
                             } else if selected {
-                                d.bg(theme.tab_bg_selected)
+                                d.bg(over_line(theme.tab_bg_selected))
                                     .text_color(theme.tab_text_selected)
                             } else {
                                 d.bg(theme.island_background)
@@ -3933,7 +4058,8 @@ impl Workspace {
                                     .children(
                                         icon_path
                                             .map(|p| icon(p, m.icon_size, theme.icon_secondary)),
-                                    ),
+                                    )
+                                    .children(mark.map(|mark| mark.badge(theme, m))),
                             )
                             .when(close_left, |d| {
                                 d.child(
@@ -4074,7 +4200,6 @@ impl Workspace {
             })
             .collect();
         let overflow = pane.scroll.max_offset().x > px(0.);
-        let offset = pane.scroll.offset().x;
         let arrow = |which: &'static str, path: &'static str, delta: f32| {
             let scroll = pane.scroll.clone();
             div()
@@ -4128,7 +4253,17 @@ impl Workspace {
                     .when(overflow, |d| d.pl(px(m.editor_tab_gap)))
                     .children(tabs),
             )
-            .when(overflow && offset < px(0.), |d| d)
+            // A row that changes its width keeps its selected tab in view.
+            .child(Self::pane_row_follow(
+                cx.entity_id(),
+                pane,
+                tab_strip::RowFollow {
+                    slot: self.pane_active_slot(p),
+                    pad: 0.,
+                    lead: if overflow { m.editor_tab_gap } else { 0. },
+                    step: None,
+                },
+            ))
             .when(overflow, |d| {
                 d.child(arrow(
                     "tabs-right",
@@ -4261,37 +4396,60 @@ impl Workspace {
         if crate::skin::Skin::current(cx) == crate::skin::Skin::Tui {
             let cell = crate::skin::Cell::current(cx);
             let strip: Vec<gpui::AnyElement> = if show_tabs {
-                vec![div()
-                    .id(ElementId::NamedInteger("tui-tabs".into(), p as u64))
-                    .flex()
-                    // Past the last tab: the row's own menu, as Fleet's skin.
-                    .on_mouse_down(MouseButton::Right, {
-                        let row_menu = cx.entity();
-                        move |event, window, cx| {
-                            let position = event.position;
-                            row_menu.update(cx, |this, cx| {
-                                this.tab_row_context_menu(p, position, window, cx)
-                            });
-                        }
-                    })
-                    .overflow_x_scroll()
-                    .track_scroll(&pane.scroll)
-                    // Each tab ends in its cell of line, so tabs sit one cell apart.
-                    // The dragged tab has left the strip; the gap is its cells.
-                    .children(
-                        self.pane_row(p)
-                            .into_iter()
-                            .enumerate()
-                            .map(|(slot, shown)| match shown {
-                                crate::tiling::Slot::Tab { index, .. } => self
-                                    .render_tab(p, index, slot, theme, m, window, cx, Some(cell))
-                                    .into_any_element(),
-                                crate::tiling::Slot::Gap => {
-                                    self.render_gap(&pane.slots, slot, px(cell.h))
-                                }
-                            }),
+                vec![
+                    div()
+                        .id(ElementId::NamedInteger("tui-tabs".into(), p as u64))
+                        .flex()
+                        // Past the last tab: the row's own menu, as Fleet's skin.
+                        .on_mouse_down(MouseButton::Right, {
+                            let row_menu = cx.entity();
+                            move |event, window, cx| {
+                                let position = event.position;
+                                row_menu.update(cx, |this, cx| {
+                                    this.tab_row_context_menu(p, position, window, cx)
+                                });
+                            }
+                        })
+                        .overflow_x_scroll()
+                        .track_scroll(&pane.scroll)
+                        // Each tab ends in its cell of line, so tabs sit one cell apart.
+                        // The dragged tab has left the strip; the gap is its cells.
+                        .children(
+                            self.pane_row(p).into_iter().enumerate().map(
+                                |(slot, shown)| match shown {
+                                    crate::tiling::Slot::Tab { index, .. } => self
+                                        .render_tab(
+                                            p,
+                                            index,
+                                            slot,
+                                            theme,
+                                            m,
+                                            window,
+                                            cx,
+                                            Some(cell),
+                                        )
+                                        .into_any_element(),
+                                    crate::tiling::Slot::Gap => {
+                                        self.render_gap(&pane.slots, slot, px(cell.h))
+                                    }
+                                },
+                            ),
+                        )
+                        .into_any_element(),
+                    // A row that changes its width keeps its selected tab
+                    // in view.
+                    Self::pane_row_follow(
+                        cx.entity_id(),
+                        pane,
+                        tab_strip::RowFollow {
+                            slot: self.pane_active_slot(p),
+                            pad: 0.,
+                            lead: 0.,
+                            step: None,
+                        },
                     )
-                    .into_any_element()]
+                    .into_any_element(),
+                ]
             } else {
                 Vec::new()
             };
@@ -4411,7 +4569,7 @@ impl Workspace {
     ) -> impl IntoElement {
         let panel = &self.panel(side).halves[h];
         let entity = cx.entity();
-        let panel_focused = panel.focus_handle.contains_focused(window, cx);
+        let panel_focused = self.half_holds_focus(side, h, window, cx);
         // During a drag the dragged tab has left the row and the gap lies
         // where it would land, as in the editor's rows.
         let rows = self.half_row(side, h);
@@ -4431,13 +4589,11 @@ impl Workspace {
             let drag_entity = cx.entity();
             let dragged = *tab;
             let selected = ix == panel.active;
-            // `contains_focused` reads the last rendered frame; a terminal
-            // focused as its panel opens is asked directly.
-            let own_focus = tab.tool == Tool::Terminal
-                && self
-                    .terminal_view(tab.instance)
-                    .is_some_and(|v| v.read(cx).focus_handle(cx).is_focused(window));
-            let focused = selected && (panel_focused || own_focus);
+            // `contains_focused` reads the last rendered frame; the tab
+            // whose own handle has the focus is asked directly
+            // (`half_holds_focus`: a terminal focused as its panel opens,
+            // a tool dropped into a new half).
+            let focused = selected && panel_focused;
             let entity = entity.clone();
             let menu_entity = cx.entity();
             let close_entity = cx.entity();
@@ -4460,6 +4616,8 @@ impl Workspace {
                     })
                     .unwrap_or((Tool::Run.icon(), false, false))
             });
+            // M13: what the terminal's program says it is doing.
+            let mark = self.terminal_mark(*tab, cx);
             let tooltip = if is_run {
                 self.run_view(tab.instance).map(|v| {
                     let v = v.read(cx);
@@ -4468,10 +4626,13 @@ impl Workspace {
             } else if is_terminal {
                 self.terminal_view(tab.instance).map(|v| {
                     let v = v.read(cx);
-                    (
-                        label.clone(),
-                        format!("{} {}", v.profile().name, display_path(&self.root)),
-                    )
+                    let place = format!("{} {}", v.profile().name, display_path(&self.root));
+                    let detail = match self.terminal_words(*tab, cx) {
+                        // First: a long folder is what the row cuts.
+                        Some(words) => format!("{words} · {place}"),
+                        None => place,
+                    };
+                    (label.clone(), detail)
                 })
             } else {
                 None
@@ -4601,30 +4762,9 @@ impl Workspace {
                                 )
                             })
                             .when(failed && !running, |d| {
-                                // The red disc with its "!" in the island's colour.
-                                let bar = m.run_tab_badge / 7.;
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .right_0()
-                                        .bottom_0()
-                                        .size(px(m.run_tab_badge))
-                                        .rounded_full()
-                                        .bg(theme.icon_red)
-                                        .flex()
-                                        .flex_col()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap(px(bar * 0.75))
-                                        .child(
-                                            div()
-                                                .w(px(bar))
-                                                .h(px(bar * 2.5))
-                                                .bg(theme.island_background),
-                                        )
-                                        .child(div().size(px(bar)).bg(theme.island_background)),
-                                )
-                            }),
+                                d.child(terminal_status::failed_badge(theme, m))
+                            })
+                            .children(mark.map(|mark| mark.badge(theme, m))),
                     )
                 })
                 // M10: a Search tab titled by its query has a magnifier
@@ -4779,10 +4919,12 @@ impl Workspace {
             .child(Self::tab_row_follow(
                 cx.entity_id(),
                 panel,
-                self.half_active_slot(side, h),
-                m.panel_pad_x,
-                m.panel_pad_x,
-                None,
+                tab_strip::RowFollow {
+                    slot: self.half_active_slot(side, h),
+                    pad: m.panel_pad_x,
+                    lead: m.panel_pad_x,
+                    step: None,
+                },
             ))
             .when_some(thumb, |d, (start, len)| {
                 d.child(
@@ -5260,11 +5402,12 @@ impl Workspace {
         let panel = &self.panel(side).halves[h];
         let cell = Grid::current(cx);
         let cols = panel.tui_grid.get().0;
-        let panel_focused = panel.focus_handle.contains_focused(window, cx);
+        let panel_focused = self.half_holds_focus(side, h, window, cx);
         // A tab is ` name ` set into the top edge, as the editor's tabs are:
         // the selected one filled (reverse video while the panel has the
         // focus), the others plain text on the line, one cell of line after
         // each. A closable tab's `×` takes that cell on hover.
+        let over_line = |fill| crate::skin::over_line(fill, theme.island_background);
         let label = |text: String, active: bool, focused: bool| {
             let chars = text.chars().count();
             div()
@@ -5275,10 +5418,10 @@ impl Workspace {
                 .cursor_pointer()
                 .map(|d| {
                     if focused {
-                        d.bg(theme.tab_bg_selected_focused)
+                        d.bg(over_line(theme.tab_bg_selected_focused))
                             .text_color(theme.tab_text_selected)
                     } else if active {
-                        d.bg(theme.tab_bg_selected)
+                        d.bg(over_line(theme.tab_bg_selected))
                             .text_color(theme.tab_text_selected)
                     } else {
                         d.bg(theme.island_background)
@@ -5291,9 +5434,12 @@ impl Workspace {
         };
         // Every tab is in the strip; when they do not fit they scroll by
         // whole cells in the room before the ` + `, which keeps its place
-        // (the frame's top edge less two cells at either end and the
-        // three of the `+`), as Fleet's row does (`workspace/tab_strip.rs`).
-        let room = cols.saturating_sub(4).saturating_sub(3);
+        // (the frame's top edge less two cells at either end, a docked
+        // editor's badge and the three of the `+`), as Fleet's row does
+        // (`workspace/tab_strip.rs`).
+        let tab = panel.tools.get(panel.active).copied();
+        let edges = self.tool_tui_edges(tab, cell, theme, m, cx);
+        let room = crate::skin::strip_cols(cols, edges.top_end_cols).saturating_sub(3);
         let mut tabs: Vec<gpui::AnyElement> = Vec::new();
         for (slot, row) in self.half_row(side, h).into_iter().enumerate() {
             let ix = match row {
@@ -5332,7 +5478,10 @@ impl Workspace {
                     } else {
                         ("■", theme.text_tertiary)
                     }
-                });
+                })
+                // M13: a terminal's likewise, while its program says so.
+                .or_else(|| self.terminal_mark(*tab, cx).map(|mark| mark.glyph(theme)));
+            let words = self.terminal_words(*tab, cx);
             let name = self.tool_tab_label(*tab, cx).to_string();
             let select = cx.entity();
             let menu = cx.entity();
@@ -5347,6 +5496,9 @@ impl Workspace {
                         ix as u64,
                     ))
                     .group(group.clone())
+                    .when_some(words, |d, words| {
+                        d.tooltip(Tooltip::one_line(name.clone(), words))
+                    })
                     .flex()
                     .flex_shrink_0()
                     .relative()
@@ -5476,10 +5628,12 @@ impl Workspace {
             .child(Self::tab_row_follow(
                 cx.entity_id(),
                 panel,
-                self.half_active_slot(side, h),
-                cell.w,
-                0.,
-                Some(cell.w),
+                tab_strip::RowFollow {
+                    slot: self.half_active_slot(side, h),
+                    pad: cell.w,
+                    lead: 0.,
+                    step: Some(cell.w),
+                },
             ))
             .into_any_element()];
         let anchor = panel.plus_anchor.clone();
@@ -5507,8 +5661,6 @@ impl Workspace {
                 .child(label(" + ".into(), false, false))
                 .into_any_element(),
         );
-        let tab = panel.tools.get(panel.active).copied();
-        let edges = self.tool_tui_edges(tab, cell, theme, m, cx);
         crate::skin::framed_edges(
             cell,
             &panel.tui_grid,
@@ -6559,7 +6711,7 @@ impl Workspace {
         if let Some((cell, cols)) = tui {
             if let Some(line) = vim
                 .as_ref()
-                .and_then(|v| v.command_line_tui(cell, cols, theme))
+                .and_then(|v| v.command_line_tui(cell, cols, theme, m))
             {
                 return line;
             }
@@ -6588,6 +6740,10 @@ impl Workspace {
             .text_color(theme.status_text)
             .relative()
             .children(vim.as_ref().and_then(|v| v.output(theme, m, None)))
+            .children(
+                vim.as_ref()
+                    .and_then(|v| v.hints(theme, m, None, &self.hints_place(cx))),
+            )
             .child(
                 div()
                     .flex()
@@ -6663,19 +6819,24 @@ impl Workspace {
                     }))
                     // The databases pack: a SQL file's connection, the last
                     // item (`workspace/console.rs`); a click chooses it.
-                    .children(self.console_status(cx).map(|status| {
-                        let entity = entity.clone();
-                        div()
-                            .id("status-connection")
-                            .cursor_pointer()
-                            .when(status.bad, |d| d.text_color(theme.text_dangerous))
-                            .tooltip(Tooltip::text(status.tooltip))
-                            .on_click(move |_, window, cx| {
-                                entity
-                                    .update(cx, |this, cx| this.console_status_clicked(window, cx))
-                            })
-                            .child(status.text)
-                    }))
+                    .children(
+                        self.console_status(cx)
+                            .or_else(|| self.http_status(cx))
+                            .map(|status| {
+                                let entity = entity.clone();
+                                div()
+                                    .id("status-connection")
+                                    .cursor_pointer()
+                                    .when(status.bad, |d| d.text_color(theme.text_dangerous))
+                                    .tooltip(Tooltip::text(status.tooltip))
+                                    .on_click(move |_, window, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.file_status_clicked(window, cx)
+                                        })
+                                    })
+                                    .child(status.text)
+                            }),
+                    )
                     // Packs' items after WEEP's own (`workspace/packs.rs`):
                     // the text, its tooltip, its action on a click, as the
                     // toolchain's item.
@@ -6743,6 +6904,10 @@ impl Workspace {
         div()
             .relative()
             .children(vim.as_ref().and_then(|v| v.output(theme, &m, Some(cell))))
+            .children(
+                vim.as_ref()
+                    .and_then(|v| v.hints(theme, &m, Some(cell), &self.hints_place(cx))),
+            )
             .w(cells(cols))
             .h(px(cell.h))
             .flex()
@@ -6846,20 +7011,25 @@ impl Workspace {
             }))
             // The databases pack: a SQL file's connection as the last
             // segment (`workspace/console.rs`).
-            .children(self.console_status(cx).into_iter().flat_map(|status| {
-                let entity = entity.clone();
-                let item = div()
-                    .id("status-connection")
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.list_bg_hovered))
-                    .when(status.bad, |d| d.text_color(theme.text_dangerous))
-                    .on_click(move |_, window, cx| {
-                        entity.update(cx, |this, cx| this.console_status_clicked(window, cx))
-                    })
-                    .child(seg(format!(" {} ", status.text)));
-                [rule("│").into_any_element(), item.into_any_element()]
-            }))
+            .children(
+                self.console_status(cx)
+                    .or_else(|| self.http_status(cx))
+                    .into_iter()
+                    .flat_map(|status| {
+                        let entity = entity.clone();
+                        let item = div()
+                            .id("status-connection")
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.list_bg_hovered))
+                            .when(status.bad, |d| d.text_color(theme.text_dangerous))
+                            .on_click(move |_, window, cx| {
+                                entity.update(cx, |this, cx| this.file_status_clicked(window, cx))
+                            })
+                            .child(seg(format!(" {} ", status.text)));
+                        [rule("│").into_any_element(), item.into_any_element()]
+                    }),
+            )
             // Packs' items as the last segments (`workspace/packs.rs`).
             .children(
                 self.pack_status_items()
@@ -7081,6 +7251,17 @@ impl Render for Workspace {
         // is back in its place.
         if self.drag.is_some() && !cx.has_active_drag() {
             self.drag_released_out(window, cx);
+        }
+        // What an island knows of the focus (`contains_focused`: its tabs'
+        // fill, the current half, the active split) is read from the last
+        // drawn frame, and gpui draws no frame of its own when the focus
+        // moves. So the frame after the focus moved is drawn once more:
+        // by then the frame it is read from has the focus where it is.
+        // Held weakly: a view that goes must still lose the focus.
+        let focus = window.focused(cx).map(|f| f.downgrade());
+        if self.painted_focus != focus {
+            self.painted_focus = focus;
+            crate::skin::redraw(window);
         }
         // A panel's half holding the focus is its current one; a docked
         // editor tab holding it is the active tab; tools among the editor's
@@ -7404,6 +7585,7 @@ impl Render for Workspace {
             .map(|d| dotnet::actions(d, cx))
             .map(|d| toolchains::actions(d, cx))
             .map(|d| settings_menu::actions(d, cx))
+            .map(|d| http::actions(d, cx))
             // The main menu's Save As... and Unsplit All (`main_menu.rs`).
             .on_action(
                 cx.listener(|this, _: &crate::actions::SaveFileAs, window, cx| {
@@ -7495,6 +7677,27 @@ impl Render for Workspace {
                                     .read_with(cx, |this, cx| this.toolbar_popup(cx))
                                     .unwrap_or_default();
                                 cx.set_global(toolbar::PressedOver(open));
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0()
+            })
+            // After a tab's drag the row under the resting pointer is not
+            // the one the pointer came to: gpui paints what lies there as
+            // hovered, and repaints a hover only when a motion changes what
+            // its own state had seen, which was nothing. The first motion
+            // after the drag draws the window again (`hover_unsettled`).
+            .child({
+                let unsettled = self.hover_unsettled.clone();
+                let view = cx.entity_id();
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture && unsettled.replace(false) {
+                                cx.notify(view);
                             }
                         });
                     },

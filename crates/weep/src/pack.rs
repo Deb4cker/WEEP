@@ -266,14 +266,89 @@ pub fn program_entries(
     tree.entry_points(text)
 }
 
+/// The lines of a source file's own text that start something, beside
+/// its entry points ([`program_entries`]): each a place with the row it
+/// runs, for the same icons (`workspace/main_icons.rs`). The Go pack: a
+/// `//go:generate` line runs that one directive (`weep_run::go`'s
+/// `generate_row`, a `command` row of `go generate -run`); a `_test.go`
+/// file's are left to the tests' icons, which hold that file's gutter.
+/// Reads the text it is given; starts nothing.
+pub fn line_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::build::Place> {
+    let tool = weep_lang::of_path(path)
+        .and_then(|row| SOURCE_PROGRAMS.iter().find(|(id, _)| *id == row.id))
+        .map(|(_, tool)| *tool);
+    let tests = path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().ends_with("_test.go"));
+    match tool {
+        Some("go") if !tests => weep_run::go::generate_lines(text)
+            .into_iter()
+            .filter_map(|line| {
+                let row = weep_run::go::generate_row(path, root, &line)?;
+                Some(weep_cargo::build::Place {
+                    name: line.word,
+                    launch: weep_cargo::build::Launch { row, debug: false },
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The run icons of a file that is no build tool's manifest but names in
 /// its text what it starts: a .NET project's `launchSettings.json`, its
 /// `Project` profiles (the C# and F# pack's rung 2), while a language
 /// whose rows run them is present (rule 4).
 pub fn file_places(path: &Path, present: &Present) -> Option<weep_cargo::build::Places> {
     let launches = present.runs_type(weep_run::dotnet::LAUNCH_SETTINGS);
-    (launches && weep_run::dotnet::is_launch_settings(path)).then_some(dotnet_launch_places)
+    (launches && weep_run::dotnet::is_launch_settings(path))
+        .then_some(dotnet_launch_places as weep_cargo::build::Places)
+        // The HTTP client: a request file's requests.
+        .or_else(|| requests_file(path).then_some(request_places as weep_cargo::build::Places))
 }
+
+/// Whether the file at `path`, one the user has open, is a request file
+/// whose requests WEEP runs (the HTTP client, `docs/http.md`): its
+/// language's row names the run type `weep.http`. The open file is itself
+/// the file of its language rule 4 waits for, wherever it lies: one
+/// outside the workspace, one the index leaves out (git-ignored) and one
+/// made after the index was read have their icons as one inside has.
+/// What is not a file's own (the Settings rows, the action in Goto)
+/// waits for the index ([`Present`]).
+pub fn requests_file(path: &Path) -> bool {
+    let kind = weep_run::http::TYPE;
+    weep_lang::of_path(path).is_some_and(|row| row.run_types.contains(&kind))
+}
+
+/// What a run tab offers under a step that ended, by the step's type and
+/// its output: for a request's run that was answered, the response as a
+/// document (`workspace/http.rs` opens it on the click).
+pub fn run_offer(kind: &str, output: &dyn Fn() -> String) -> Option<&'static str> {
+    (weep_run::http::is_row(kind) && weep_http::show::response_document(&output()).is_some())
+        .then_some("Open response")
+}
+
+/// A request file's run icons: one on each request's line. Never
+/// debugged. Reads the text alone; nothing is sent before a click.
+fn request_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::build::Place> {
+    weep_http::rows::places(path, root, text)
+        .into_iter()
+        .map(|(name, row)| weep_cargo::build::Place {
+            name,
+            launch: weep_cargo::build::Launch { row, debug: false },
+        })
+        .collect()
+}
+
+/// The HTTP client's settings keys: their rows show only where a request
+/// file is ([`Present::lookups_keys`], as the lookups keys' do).
+pub const HTTP_KEYS: [&str; 5] = [
+    "weep.http.followRedirects",
+    "weep.http.timeout",
+    "weep.http.filesOutsideWorkspace",
+    "weep.http.systemEnvironment",
+    "weep.http.caFile",
+];
 
 fn dotnet_launch_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::build::Place> {
     weep_run::dotnet::launch_places(path, root, text)
@@ -392,6 +467,30 @@ pub fn server_settings(
     settings: &serde_json::Map<String, serde_json::Value>,
     config: &mut serde_json::Value,
 ) {
+    // Any pack's: a tool of the server's whose arguments the user writes
+    // under a key of Fleet's (`go.imports.params`), those of them that are
+    // the server's settings (`-local` gopls' `local`), unless the server's
+    // own key already says it.
+    for row in weep_lang::formatters::FORMATTERS {
+        let (Some(key), weep_lang::formatters::Runs::Server { server: of, .. }) =
+            (row.params_key, &row.runs)
+        else {
+            continue;
+        };
+        if *of != server.id {
+            continue;
+        }
+        let words: Vec<&str> = match settings.get(key) {
+            Some(serde_json::Value::String(s)) => s.split_whitespace().collect(),
+            Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.as_str()).collect(),
+            _ => Vec::new(),
+        };
+        if let Some(config) = config.as_object_mut() {
+            for (setting, value) in row.server_params(&words) {
+                config.entry(setting).or_insert(value.into());
+            }
+        }
+    }
     const OWN: &str = "weep.jdtls.configuration.updateBuildConfiguration";
     if server.id != "jdtls"
         || settings.get("gradle.autoImportOnSave") != Some(&serde_json::Value::Bool(false))
@@ -437,6 +536,19 @@ pub fn reimport_notification(
         "java/projectConfigurationUpdate",
         serde_json::json!({ "uri": uri }),
     ))
+}
+
+/// The Java and Kotlin pack: whether a server is told of `path`, changed
+/// by another program (git, say), only once the user clicks Reload
+/// Projects: JDT LS imports a Gradle build again when one of its files
+/// changes, and an import runs the build's scripts. A save in WEEP is the
+/// user's own doing and follows `gradle.autoImportOnSave`; a `pom.xml` is
+/// read, and runs nothing.
+pub fn waits_for_reload(server: &weep_lang::Server, path: &Path) -> bool {
+    server.id == "jdtls"
+        && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n.ends_with(".gradle") || n.ends_with(".gradle.kts") || n == "gradle.properties"
+        })
 }
 
 /// C and C++: the arguments a server is started with beside the user's
@@ -486,6 +598,7 @@ pub fn is_lookups_key(key: &str) -> bool {
                 .filter_map(|name| manifest_help_named(name)),
         )
         .any(|help| help.lookups_key == key)
+        || HTTP_KEYS.contains(&key)
 }
 
 /// The build tools WEEP has a native manifest help for: their lookups
@@ -664,6 +777,28 @@ pub fn build_tool_title(tools: &[Arc<BuildTool>]) -> Option<(String, &'static st
     Some((name, crate::cargo_tool::fixed(&tools.first()?.words.icon)))
 }
 
+/// The build tools the build tool's tool is named for: of those of the
+/// languages present (`present`, in the table's order), the ones with a
+/// project found in the workspace (`found`: the ids of the build tools
+/// whose manifests were read, [`build_tools_among`]). A language's file
+/// alone names no build tool it has no project of: a Gradle project is
+/// "Gradle", not "Gradle and Maven", and a build's own `.js` files bring
+/// no "npm". Where no project is found at all the tool keeps the names of
+/// every build tool present, as it must be called something (a lone
+/// source file's "Cargo", "npm").
+pub fn titled_build_tools(present: &[Arc<BuildTool>], found: &[&str]) -> Vec<Arc<BuildTool>> {
+    let with: Vec<Arc<BuildTool>> = present
+        .iter()
+        .filter(|tool| found.contains(&&*tool.id))
+        .cloned()
+        .collect();
+    if with.is_empty() {
+        present.to_vec()
+    } else {
+        with
+    }
+}
+
 /// The titles of the build tool's tool's actions under that name, by
 /// their ids (Goto's Actions).
 pub fn build_tool_action_titles(name: &str) -> Vec<(&'static str, String)> {
@@ -698,9 +833,23 @@ pub fn root_files(root: &Path) -> Vec<String> {
 /// The manifest help for the file at `path`: of the build tool whose
 /// manifest it is.
 pub fn manifest_help(path: &Path) -> Option<Arc<weep_crates::Help>> {
-    weep_lang::of_manifest(path)?
-        .build_tool_of_manifest(path)
+    weep_lang::of_manifest(path)
+        .and_then(|row| row.build_tool_of_manifest(path))
+        .or_else(|| {
+            LANGUAGES
+                .iter()
+                .find(|row| is_beside(row, path))?
+                .build_tool
+        })
         .and_then(manifest_help_named)
+}
+
+/// Whether the file at `path` is one the build tool's help reads beside
+/// its manifests ([`weep_lang::Language::manifests_beside`]).
+fn is_beside(row: &weep_lang::Language, path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| row.manifests_beside.contains(&n))
 }
 
 /// The name of the adapter that debugs a configuration of this `"type"`:
@@ -1034,6 +1183,8 @@ pub const LANGUAGE_ACTIONS: &[(&str, &str)] = &[
     // of the JDK kind is.
     ("choose-jdk", "java"),
     ("choose-jdk", "kotlin"),
+    // The HTTP client: the environment's selector, where a request file is.
+    ("weep/http/", "http"),
 ];
 
 /// The test-to-tested jump (`workspace/test_jump.rs`): offered where a
@@ -1244,10 +1395,11 @@ impl Present {
     pub fn reads_manifest(&self, path: &Path) -> bool {
         // Every row that names it: Gradle's and Maven's files are Java's
         // and Kotlin's both.
-        LANGUAGES
-            .iter()
-            .filter(|row| row.is_manifest(path))
-            .any(|row| row.manifest_alone || self.0.iter().any(|here| here.id == row.id))
+        let here = |row: &weep_lang::Language| self.0.iter().any(|here| here.id == row.id);
+        LANGUAGES.iter().any(|row| {
+            row.is_manifest(path) && (row.manifest_alone || here(row))
+                || is_beside(row, path) && here(row)
+        })
     }
 
     /// The build tools of the languages present, each once, in the
@@ -1274,10 +1426,16 @@ impl Present {
                 keys.push(help.lookups_key);
             }
         }
+        // The HTTP client's rows, where a request file is.
+        if self.runs_type(weep_run::http::TYPE) {
+            keys.extend(HTTP_KEYS);
+        }
         keys
     }
 
-    /// What the build tool's tool is called here ([`build_tool_title`]).
+    /// What the build tool's tool is called where every tool present has a
+    /// project ([`build_tool_title`]); the app asks [`titled_build_tools`].
+    #[cfg(test)]
     pub fn build_tool_title(&self) -> Option<(String, &'static str)> {
         build_tool_title(&self.build_tools())
     }
@@ -1394,7 +1552,13 @@ mod tests {
         assert!(is_lookups_key("weep.nuget.registryLookups"));
         assert!(manifest_help(Path::new("/w/src/App/App.csproj")).is_some());
         assert!(manifest_help(Path::new("/w/App.sln")).is_some());
-        assert!(manifest_help(Path::new("/w/Directory.Build.props")).is_none());
+        // The files beside them are helped in here, and bring nothing.
+        for name in ["Directory.Packages.props", "Directory.Build.props"] {
+            let path = Path::new("/w").join(name);
+            assert!(manifest_help(&path).is_some() && quiet.reads_manifest(&path));
+            assert!(!present(&[name, "a.rs"]).reads_manifest(&path));
+        }
+        assert!(manifest_help(Path::new("/w/Other.props")).is_none());
         assert!(!quiet.hidden_language_actions().contains(&"dotnet/"));
         // The files beside them bring nothing.
         let beside = present(&[
@@ -1873,7 +2037,60 @@ mod tests {
 
     /// The join: Fleet's `gradle.autoImportOnSave` off reaches JDT LS'
     /// own key, the user's own word for it kept; a build tool's reload
+    /// The Go pack: a `//go:generate` line of a Go file is a place that
+    /// runs that directive alone; a test file's and another language's
+    /// lines are none.
+    #[test]
+    fn a_go_generate_line_is_a_place_of_its_file() {
+        let root = Path::new("/w");
+        let text = "package p\n\n//go:generate stringer -type=Pill\ntype Pill int\n";
+        let places = line_places(Path::new("/w/pills/pill.go"), root, text);
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0].name, 11..24);
+        assert!(!places[0].launch.debug);
+        let row = &places[0].launch.row;
+        assert_eq!(row["type"], "command");
+        assert_eq!(row["workingDir"], "pills");
+        assert_eq!(row["args"][0], "generate");
+        // The gutter's icon: a configuration WEEP runs, never debugs.
+        let icons = crate::run_icons::place_icons(places);
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].1.config.name, "go generate: stringer -type=Pill");
+        assert!(!icons[0].1.debug);
+        assert!(line_places(Path::new("/w/pills/pill_test.go"), root, text).is_empty());
+        assert!(line_places(Path::new("/w/pills/pill.rs"), root, text).is_empty());
+        assert!(line_places(Path::new("/w/pills/pill.c"), root, text).is_empty());
+    }
+
     /// tells JDT LS the build file.
+    /// The Go pack: Fleet's `go.imports.params` names goimports'
+    /// arguments; `-local` is gopls' `local`, the user's own
+    /// `weep.gopls.local` first, and no other server is told.
+    #[test]
+    fn goimports_local_argument_reaches_gopls() {
+        use serde_json::json;
+        use weep_lang::SERVERS;
+        let gopls = SERVERS.iter().find(|s| s.id == "gopls").unwrap();
+        let other = SERVERS.iter().find(|s| s.id == "jdtls").unwrap();
+        let mut settings = serde_json::Map::new();
+        let mut c = json!({});
+        server_settings(gopls, &settings, &mut c);
+        assert_eq!(c, json!({}));
+        settings.insert("go.imports.params".into(), json!("-e -local example.com/x"));
+        server_settings(gopls, &settings, &mut c);
+        assert_eq!(c, json!({"local": "example.com/x"}));
+        settings.insert("go.imports.params".into(), json!(["-local=corp.example"]));
+        let mut c = json!({});
+        server_settings(gopls, &settings, &mut c);
+        assert_eq!(c, json!({"local": "corp.example"}));
+        let mut own = json!({"local": "mine"});
+        server_settings(gopls, &settings, &mut own);
+        assert_eq!(own, json!({"local": "mine"}));
+        let mut j = json!({});
+        server_settings(other, &settings, &mut j);
+        assert_eq!(j, json!({}));
+    }
+
     #[test]
     fn fleets_import_key_and_a_reload_reach_jdtls() {
         use serde_json::json;
@@ -1902,11 +2119,22 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         assert!(reimport_notification(jdtls, dir.path()).is_none());
+        for (name, waits) in [
+            ("build.gradle", true),
+            ("app/build.gradle.kts", true),
+            ("settings.gradle", true),
+            ("gradle.properties", true),
+            ("pom.xml", false),
+            ("src/main/java/App.java", false),
+        ] {
+            assert_eq!(waits_for_reload(jdtls, Path::new(name)), waits, "{name}");
+        }
         std::fs::write(dir.path().join("pom.xml"), "<project/>").unwrap();
         let (method, params) = reimport_notification(jdtls, dir.path()).unwrap();
         assert_eq!(method, "java/projectConfigurationUpdate");
         assert!(params["uri"].as_str().unwrap().ends_with("/pom.xml"));
         assert!(reimport_notification(other, dir.path()).is_none());
+        assert!(!waits_for_reload(other, Path::new("build.gradle")));
     }
 
     /// The Go pack's rung 3 (rule 4): the `go-test` rows offered and the
@@ -2476,6 +2704,61 @@ mod tests {
         for path in ["package.json", "src/main.rs", "notes.md"] {
             assert!(!kind_owns(node, path), "{path}");
         }
+    }
+
+    /// The tab's rule (`docs/java.md`, the join's "Left"): the build
+    /// tools of the projects found, not of every language with a file.
+    #[test]
+    fn the_build_tools_tool_is_named_for_the_projects_found() {
+        let title = |paths: &[&str]| {
+            let found = build_tools_among(paths);
+            let ids: Vec<&str> = found.iter().map(|m| &*m.tool.id).collect();
+            build_tool_title(&titled_build_tools(&present(paths).build_tools(), &ids))
+                .map(|(name, _)| name)
+        };
+        // Cargo's and npm's: each alone, both where both have a project.
+        assert_eq!(
+            title(&["Cargo.toml", "src/main.rs"]).as_deref(),
+            Some("Cargo")
+        );
+        assert_eq!(
+            title(&["web/package.json", "web/a.ts"]).as_deref(),
+            Some("npm")
+        );
+        assert_eq!(
+            title(&["Cargo.toml", "src/main.rs", "web/package.json", "web/a.ts"]).as_deref(),
+            Some("Cargo and npm")
+        );
+        // A Rust project with a stray script has no npm project.
+        assert_eq!(
+            title(&["Cargo.toml", "src/main.rs", "docs/site.js"]).as_deref(),
+            Some("Cargo")
+        );
+        // A Gradle project is Gradle's, a Maven one Maven's, both both.
+        let gradle = ["build.gradle", "src/main/java/A.java"];
+        assert_eq!(title(&gradle).as_deref(), Some("Gradle"));
+        assert_eq!(
+            title(&["pom.xml", "src/main/java/A.java"]).as_deref(),
+            Some("Maven")
+        );
+        assert_eq!(
+            title(&["g/build.gradle.kts", "g/A.kt", "m/pom.xml", "m/A.java"]).as_deref(),
+            Some("Gradle and Maven")
+        );
+        // Gradle's HTML test report brings JavaScript files and no npm; a
+        // library's POM unpacked into the build's output no Maven.
+        let built = [
+            "build.gradle",
+            "src/main/java/A.java",
+            "build/reports/tests/test/js/report.js",
+            "build/tmp/expanded/org.jacoco.agent/pom.xml",
+        ];
+        assert_eq!(title(&built).as_deref(), Some("Gradle"));
+        // No project found: every build tool present, as before (the
+        // tool must be called something).
+        assert_eq!(title(&["Hello.java"]).as_deref(), Some("Gradle and Maven"));
+        assert_eq!(title(&["a.js"]).as_deref(), Some("npm"));
+        assert_eq!(title(&["README.md"]), None);
     }
 
     #[test]
@@ -3212,21 +3495,68 @@ mod tests {
         assert!(!hidden.contains(&"weep/dotnet/show-"), "{hidden:?}");
         assert!(hidden.contains(&"weep/dotnet/paste-json-as-"));
         assert!(!fs.hidden_actions().contains(&GOTO_TEST));
-        assert_eq!(fs.link_forms().len(), 1);
+        assert_eq!(fs.link_forms().len(), 2);
         let cs = present(&["App/Program.cs"]);
         // (Rung 5's restore waits for a project file.)
         assert!(cs
             .hidden_language_actions()
             .iter()
             .all(|h| !h.starts_with("weep/dotnet/") || *h == "weep/dotnet/restore"));
-        // C# and F# share one form.
-        assert_eq!(present(&["a.cs", "b.fs"]).link_forms().len(), 1);
+        // C# and F# share their forms (a stack frame's, MSBuild's).
+        assert_eq!(present(&["a.cs", "b.fs"]).link_forms().len(), 2);
         // The jump's rule: a C# file looks among C# and F# files.
         let (names, extensions) = test_naming(Path::new("/w/Circle.cs")).unwrap();
         assert_eq!(names, ["{}Tests", "{}Test"]);
         assert!(extensions.contains(&"cs") && extensions.contains(&"fs"));
         assert!(!extensions.contains(&"razor"));
         assert!(test_naming(Path::new("/w/main.rs")).is_none());
+    }
+
+    /// The Java and Kotlin pack (`docs/java.md`, 2026-12-24): a lone
+    /// file's `javac` line and its stack frames are links in the run tab,
+    /// the bare name found in the folder the step ran in; only where a
+    /// Java file is, and never for a name that is no file there.
+    #[test]
+    fn a_lone_java_files_lines_are_links_in_its_own_folder() {
+        use weep_terminal::links::{find_links, Resolver, Target};
+        assert!(present(&["build.gradle", "pom.xml", "a.kt"])
+            .link_forms()
+            .is_empty());
+        let forms = present(&["plain/Bad.java"]).link_forms();
+        assert_eq!(forms.len(), 1);
+        let bases = [PathBuf::from("/w/plain"), PathBuf::from("/w")];
+        let is_file = |p: &Path| p == Path::new("/w/plain/Bad.java");
+        let resolver = Resolver {
+            bases: &bases,
+            home: None,
+            is_file: &is_file,
+            forms: &forms,
+        };
+        let line = "Bad.java:3: error: incompatible types: String cannot be converted to int";
+        let links = find_links(line, &resolver);
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].range, 0..10);
+        assert_eq!(
+            links[0].target,
+            Target::File {
+                path: PathBuf::from("/w/plain/Bad.java"),
+                position: Some((3, 1))
+            }
+        );
+        let frame = find_links("\tat Bad.main(Bad.java:7)", &resolver);
+        assert_eq!(frame.len(), 1, "{frame:?}");
+        assert_eq!(frame[0].range, 13..23);
+        // A project's frame names a file that is not in the run's folder.
+        assert!(find_links("\tat demo.Calc.twice(Calc.java:12)", &resolver).is_empty());
+        // A path with its folders is the link it always was.
+        let deep = |p: &Path| p == Path::new("/w/src/main/java/A.java");
+        let resolver = Resolver {
+            is_file: &deep,
+            ..resolver
+        };
+        let links = find_links("src/main/java/A.java:4: error: x", &resolver);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].range, 0..22);
     }
 
     /// A Markdown table's actions only where a Markdown file is.
@@ -3311,5 +3641,59 @@ mod tests {
                 .hidden_language_actions()
                 .contains(&"weep/fsharp/interactive/"));
         }
+    }
+
+    /// The HTTP client (`docs/http.md`): rule 4, and that a request's row
+    /// never carries its address.
+    #[test]
+    fn a_request_files_icons_settings_and_action_wait_for_a_request_file() {
+        let root = Path::new("/w");
+        let path = root.join("api/users.http");
+        let quiet = present(&["README.md", "src/main.rs", "http-client.env.json"]);
+        // An open request file has its own icons wherever it lies (one
+        // outside the workspace, one the index has not read yet); what is
+        // the workspace's waits for the index.
+        assert!(requests_file(&path));
+        assert!(requests_file(Path::new("/elsewhere/a.rest")));
+        assert!(file_places(&path, &quiet).is_some());
+        assert!(!requests_file(&root.join("README.md")));
+        assert!(file_places(&root.join("src/main.rs"), &quiet).is_none());
+        assert!(!quiet.lookups_keys().iter().any(|k| HTTP_KEYS.contains(k)));
+        assert!(quiet.hidden_language_actions().contains(&"weep/http/"));
+        assert!(HTTP_KEYS.iter().all(|k| is_lookups_key(k)));
+
+        for file in ["api/users.http", "x.rest"] {
+            let here = present(&["README.md", file]);
+            assert!(requests_file(&path), "{file}");
+            // Only a request file has them.
+            assert!(!requests_file(&root.join("README.md")));
+            assert!(!requests_file(&root.join("http-client.env.json")));
+            let places = file_places(&path, &here).expect("requests' icons");
+            let text =
+                "### login\nPOST http://h/login?t={{token}}\n\n###\nGET http://h/secret-path\n";
+            let places = places(&path, root, text);
+            assert_eq!(places.len(), 2);
+            assert!(places.iter().all(|p| !p.launch.debug));
+            assert_eq!(places[0].launch.row["type"], "weep.http");
+            assert_eq!(places[0].launch.row["name"], "login");
+            assert_eq!(places[0].launch.row["file"], "api/users.http");
+            assert_eq!(places[1].launch.row["name"], "users.http #2");
+            assert_eq!(places[1].launch.row["request"], "#2");
+            // The rows are configurations the run tool starts, never debugged.
+            let icons = crate::run_icons::place_icons(places);
+            assert_eq!(icons.len(), 2);
+            assert!(icons
+                .iter()
+                .all(|(_, g)| !g.debug && g.config.kind == "weep.http"));
+            assert!(HTTP_KEYS.iter().all(|k| here.lookups_keys().contains(k)));
+            assert!(!here.hidden_language_actions().contains(&"weep/http/"));
+        }
+        // A run's offer: only a request's run that was answered.
+        let answered =
+            || "GET http://h/\n\nHTTP/1.1 200 OK\na: b\n\nok\n\n1 ms, 2 bytes\n".to_string();
+        let refused = || "GET {{x}}\nNot sent: no value for {{x}}.\n".to_string();
+        assert_eq!(run_offer("weep.http", &answered), Some("Open response"));
+        assert_eq!(run_offer("weep.http", &refused), None);
+        assert_eq!(run_offer("command", &answered), None);
     }
 }

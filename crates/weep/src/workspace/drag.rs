@@ -859,6 +859,7 @@ impl Workspace {
         // open; a release outside the window has no panel under it.
         self.end_band(&drag, escape);
         self.tab_press = None;
+        self.hover_unsettled.set(true);
         cx.notify();
     }
 
@@ -885,6 +886,7 @@ impl Workspace {
             self.activate_dragged(what, window, cx);
         }
         self.save_layout();
+        self.hover_unsettled.set(true);
         cx.notify();
     }
 
@@ -1398,6 +1400,27 @@ impl Workspace {
         self.focus_tool_tab(side, ix, window, cx);
     }
 
+    /// A tool's tab back where it was (M13, a closed terminal reopened): in
+    /// the same row at the same place, or, where that is gone, in the
+    /// panel's or the editor's current one.
+    pub(super) fn put_tool_back(
+        &mut self,
+        tool: ToolTab,
+        place: TabPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let carried = Carried::Tool(tool);
+        match place {
+            TabPlace::Half(side, half, ix) => {
+                self.land_in_half(carried, side, half, None, Some(ix), window, cx)
+            }
+            TabPlace::Pane(pane, ix) => {
+                self.land_in_pane(carried, pane, None, Some(ix), window, cx)
+            }
+        }
+    }
+
     // ---- panels' halves, docked tabs ----------------------------------------------
 
     pub(super) fn select_tool_tab(
@@ -1415,7 +1438,7 @@ impl Workspace {
         panel.current = h;
         panel.active = ix;
         // A clicked tab cut off by the row's end comes into view.
-        panel.halves[h].tab_revealed.set(None);
+        panel.halves[h].tab_revealed.take();
         self.focus_tool_tab(side, ix, window, cx);
         cx.notify();
     }
@@ -1500,7 +1523,7 @@ impl Workspace {
         if let Some(at) = self.docked.iter().position(|(i, _)| *i == tab.instance) {
             let (_, tab) = self.docked.remove(at);
             if let Some(path) = tab.path(cx) {
-                self.closed.push(path);
+                self.closed.push(Closed::File(path));
             }
         }
         self.prune_documents(cx);
