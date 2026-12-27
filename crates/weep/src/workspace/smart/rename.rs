@@ -1104,26 +1104,28 @@ mod tests {
 
     #[test]
     fn a_rename_never_reaches_into_an_installed_package() {
+        // A path of the system's own: Windows' `file:` URIs name a drive.
+        let root = Path::new(if cfg!(windows) { "C:\\w" } else { "/w" });
         let edit = |files: &[&str]| -> lsp::WorkspaceEdit {
             let one = json!([{"range": {"start": {"line": 0, "character": 0},
                 "end": {"line": 0, "character": 1}}, "newText": "x"}]);
             let changes: serde_json::Map<String, Value> = files
                 .iter()
-                .map(|f| (format!("file:///w/{f}"), one.clone()))
+                .map(|f| {
+                    let uri = weep_lsp::uri(&root.join(f)).unwrap();
+                    (uri.as_str().to_string(), one.clone())
+                })
                 .collect();
             serde_json::from_value(json!({ "changes": changes })).unwrap()
         };
-        let own = Path::new("/w/src/App.vue");
+        let own = &root.join("src/App.vue");
         assert_eq!(installed(&edit(&["src/App.vue", "src/a.ts"]), own), None);
         let types = "node_modules/@vue/runtime-dom/dist/runtime-dom.d.ts";
         assert!(installed(&edit(&["src/App.vue", types]), own).is_some());
         // A name that only holds the word is the user's own folder.
         assert_eq!(installed(&edit(&["my_node_modules/a.ts"]), own), None);
         // Asked for in a package's own file, it is what the user wants.
-        assert_eq!(
-            installed(&edit(&[types]), &Path::new("/w").join(types)),
-            None
-        );
+        assert_eq!(installed(&edit(&[types]), &root.join(types)), None);
     }
 
     fn stroke(key: &str, key_char: Option<&str>, mods: gpui::Modifiers) -> Keystroke {
