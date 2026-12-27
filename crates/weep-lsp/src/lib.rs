@@ -43,6 +43,9 @@
 //!   leads.
 //! - `relay`: Vue's server's requests to the TypeScript server, passed on
 //!   by the client (the web pack's step 7).
+//! - `several`: what several servers on one file answer to one request:
+//!   the first in their order that takes it (`Turns`).
+//! - `tags`: the completion items that can name a tag.
 //! - `file_uri`: `file:` URIs and paths both ways, Unix's and Windows',
 //!   and a server's URIs that lsp-types' `Uri` would refuse mended.
 //! - `schemas`: a JSON schema the JSON server asks the client for:
@@ -81,9 +84,11 @@ pub mod runnables;
 pub mod schemas;
 pub mod semantic;
 pub mod servers;
+pub mod several;
 pub mod snippet;
 pub mod stale;
 pub mod sync;
+pub mod tags;
 pub mod transport;
 
 pub use client::{Client, Event, MessageLevel, RequestId, ResponseError};

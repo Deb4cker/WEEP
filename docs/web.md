@@ -645,8 +645,8 @@ the pack:
   `buildChoices`); `weep.cargo.registryLookups` stays, crates.io's alone beside npm's key
   (`docs/weep-ids.md`). The tab and Goto's titles name the build tools present.
 - Step 7 (`docs/web/frameworks.md`, "Left", and each lane's record): Svelte's colours and
-  Tailwind's surfaces not measured against Fleet; rename, links and inlay hints still go to
-  the first server on a file; vtsls' names among a Vue template's tag completion.
+  Tailwind's surfaces not measured against Fleet. Rename, links, inlay hints and a tag's
+  completion with several servers on a file: done 2026-12-27.
 
 ## Out, and why
 

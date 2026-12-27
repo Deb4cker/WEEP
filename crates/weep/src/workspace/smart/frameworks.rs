@@ -488,6 +488,7 @@ impl Workspace {
             self.smart.versions.close(path);
         }
         self.problems_server_stopped(row.id, &root, cx);
+        self.smart.inlay.forget_server(ix);
         self.files_left_by(row, &open, cx);
         self.server_gone(pending, cx);
         cx.spawn(async move |this, cx| {

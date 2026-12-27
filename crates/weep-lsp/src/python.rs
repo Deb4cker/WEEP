@@ -283,6 +283,36 @@ fn the_checker_reads_the_chosen_environment() {
     assert!(target.ends_with("weep_probe_pkg/__init__.py"), "{target}");
 }
 
+/// The checker alone of the two renames and hints, and neither has links:
+/// a Python file's are one server's (`docs/web/frameworks.md`, "Several
+/// servers on one file").
+#[test]
+fn of_the_two_only_the_checker_renames_and_hints() {
+    let Some(fx) = fixture() else {
+        eprintln!("skipped: no python3 on PATH");
+        return;
+    };
+    for (id, has) in [("pyright", true), ("ruff", false)] {
+        let mut h = match start(id, &fx.root) {
+            Ok(h) => h,
+            Err(why) => {
+                eprintln!("skipped: {why}");
+                return;
+            }
+        };
+        open(&mut h, &fx.app, APP);
+        h.settle(1);
+        // Pyright itself, the checker's fallback, has no inlay hints.
+        let hints = has && h.client.name().to_lowercase().contains("based");
+        let provides = |method| h.client.provides(method);
+        assert_eq!(provides("textDocument/rename"), has, "{id}");
+        assert_eq!(provides("textDocument/prepareRename"), has, "{id}");
+        assert!(!hints || provides("textDocument/inlayHint"), "{id}");
+        assert!(has || !provides("textDocument/inlayHint"), "{id}");
+        assert!(!provides("textDocument/documentLink"), "{id}");
+    }
+}
+
 #[test]
 fn ruff_lints_fixes_and_formats_beside_the_checker() {
     let Some(fx) = fixture() else {

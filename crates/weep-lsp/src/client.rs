@@ -1078,6 +1078,10 @@ pub fn advertises(c: &ServerCapabilities, method: &str) -> bool {
         // The web pack: asked of the first server on a file that answers.
         "textDocument/documentColor" => crate::color::provided(c),
         "textDocument/documentLink" => crate::links::provided(c),
+        "documentLink/resolve" => c
+            .document_link_provider
+            .as_ref()
+            .is_some_and(|p| p.resolve_provider == Some(true)),
         "textDocument/semanticTokens/full" => match &c.semantic_tokens_provider {
             None => false,
             Some(SemanticTokensServerCapabilities::SemanticTokensOptions(o)) => {
