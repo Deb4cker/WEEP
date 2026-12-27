@@ -2004,8 +2004,12 @@ asks about unsaved work but not about running programs, and
   skins; the pieces are the run tab's, and each new constant is an estimate
   in `docs/fleet-probe.md`.
 - **A system notification** for blocked, error and done, only while no WEEP
-  window is active, one a terminal at a time and rate-limited, naming the
-  workspace and terminal it came from. gpui 0.3 has
+  window is active, rate-limited (five seconds between two of a terminal,
+  unless the later presses more), naming the workspace and terminal it came
+  from. On Windows and macOS a terminal's newer one takes the place of its
+  older; on Linux they stack until dismissed, since gpui 0.3 hands the tag to
+  no XDG server (each with a waiting thread of gpui's until it is closed). A
+  program's words are escaped for an XDG server, which may read markup. gpui 0.3 has
   `App::show_system_notification`; macOS delivers it only from an app
   bundle. A click brings the terminal forward.
 
@@ -2013,11 +2017,13 @@ asks about unsaved work but not about running programs, and
 
 - **What counts as busy**, one tested plain function used by every way of
   closing: the program's own record when it has one (working, blocked, or a
-  done or error not yet seen: busy; idle: not), else whether anything but
-  the shell is in the foreground. A program that reports nothing
+  done or error not yet seen: busy; idle: not, while the program that said
+  so is the one in the foreground), else whether anything but the shell is
+  in the foreground. A program that reports nothing
   (`npm run dev`) is so still asked about, which Rex's rule, by status
   alone, does not say it does. On Windows a shell is busy while it has a
-  child process.
+  child process, whatever `idle` was said: nothing there tells whose word
+  it is, so an agent waiting at its prompt is asked about too.
 - **The question** is Fleet's confirm dialog, naming the program, when a
   busy terminal is closed. Closing a window and quitting ask once for all
   their terminals, in the unsaved changes dialog when both are due, never
@@ -2151,6 +2157,18 @@ report that shell itself sends (a `printf` at its prompt) stays until the
 shell ends, another report takes it back or the terminal is reset: the two
 seconds' rule knows only the terminal's own shell, and a shell's name does
 not tell a prompt from a script that waits for an answer.
+
+**Fixed 2026-12-27** (a review's): an `idle` stayed after its program had
+ended without taking it back, and the next program in that terminal was
+then closed without a question. It goes with its program as `working` does,
+and counts only for the process group that said it, as long as that is in
+the foreground. Seen in the build before and after: `idle`, then `sleep`,
+closed without a word before and asks "sleep is running in it" after; a
+program that said `idle` and still runs closes without a question. On a
+session bus made for the run, a message with `<b>` and `<a href>` came raw
+before and escaped after, and two notifications of one terminal both came
+as new ones. Not tried: Windows, where an agent at its prompt is now asked
+about.
 
 **Not seen yet**: Claude Code's `done` after a turn (the real program was
 not run on Linux, so `blocked` at its question is macOS' sighting alone),

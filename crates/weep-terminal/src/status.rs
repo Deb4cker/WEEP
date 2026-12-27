@@ -363,6 +363,16 @@ struct Kept {
     at: u64,
 }
 
+impl Kept {
+    /// Whether it is only true while its program runs: no result.
+    fn lives(&self) -> bool {
+        matches!(
+            self.record.state,
+            State::Working | State::Blocked | State::Idle
+        )
+    }
+}
+
 /// The records of one terminal.
 #[derive(Clone, Debug, Default)]
 pub struct Statuses {
@@ -435,13 +445,7 @@ impl Statuses {
     /// Drops what is only true while its program runs, of the owners `gone`.
     fn end(&mut self, gone: impl Fn(Option<u32>) -> bool) -> bool {
         let before = self.kept.len();
-        self.kept.retain(|k| {
-            let lives = matches!(
-                k.record.state,
-                State::Working | State::Blocked | State::Idle
-            );
-            !(lives && gone(k.owner))
-        });
+        self.kept.retain(|k| !(k.lives() && gone(k.owner)));
         self.kept.len() != before
     }
 
@@ -458,8 +462,33 @@ impl Statuses {
 
     /// Whether a record is there that its program's end would drop.
     pub fn live(&self) -> bool {
-        let live = |k: &Kept| matches!(k.record.state, State::Working | State::Blocked);
-        self.kept.iter().any(live)
+        self.kept.iter().any(Kept::lives)
+    }
+
+    /// Whether the terminal's program would be missed. What it says of
+    /// itself counts first; one that says nothing is busy while something
+    /// other than the shell is in the foreground (`foreground`). `idle` is
+    /// the word of the process group that said it, and only while that one
+    /// is in the foreground (`group`): it says nothing of a program started
+    /// after it, nor, where the system tells no group (Windows), of any.
+    pub fn busy(&self, group: Option<u32>, foreground: bool) -> bool {
+        match self.top().map(|r| r.state) {
+            Some(State::Idle) => foreground && !self.idle_in(group),
+            Some(_) => true,
+            None => foreground,
+        }
+    }
+
+    fn idle_in(&self, group: Option<u32>) -> bool {
+        let idle = |k: &Kept| k.record.state == State::Idle && k.owner == group;
+        group.is_some() && self.kept.iter().any(idle)
+    }
+
+    /// The name of the program that closing would end, where it is one that
+    /// reports: [`Statuses::app`], but for an `idle` left by another.
+    pub fn running_app(&self, group: Option<u32>) -> Option<&str> {
+        let left = self.top()?.state == State::Idle && !self.idle_in(group);
+        self.app().filter(|_| !left)
     }
 
     /// The user came back and typed: the results have been seen.
@@ -493,16 +522,6 @@ impl Statuses {
             }
             id = id.rsplit_once('/').map_or("", |(parent, _)| parent);
         }
-    }
-}
-
-/// Whether a terminal's program would be missed. What it says of itself
-/// counts first; one that says nothing is busy while something other than
-/// the shell is in the foreground.
-pub fn busy(top: Option<State>, foreground: bool) -> bool {
-    match top {
-        Some(state) => state != State::Idle,
-        None => foreground,
     }
 }
 
@@ -731,14 +750,32 @@ mod tests {
 
     #[test]
     fn who_would_be_missed() {
-        // Its own word counts first: an agent at its prompt is idle.
-        assert!(!busy(Some(State::Idle), true));
-        for state in [State::Working, State::Blocked, State::Done, State::Error] {
-            assert!(busy(Some(state), false));
-        }
+        let mut s = Statuses::default();
         // One that says nothing (`npm run dev`) is known by the foreground.
-        assert!(busy(None, true));
-        assert!(!busy(None, false));
+        assert!(s.busy(Some(7), true));
+        assert!(!s.busy(Some(7), false));
+        // Its own word counts first: an agent at its prompt is idle.
+        say(&mut s, "state=idle:app=agent", 7);
+        assert!(!s.busy(Some(7), true));
+        assert_eq!(s.running_app(Some(7)), Some("agent"));
+        // Its word says nothing of the program that runs after it.
+        assert!(s.busy(Some(8), true));
+        assert_eq!(s.running_app(Some(8)), None);
+        assert!(!s.busy(Some(8), false));
+        // Windows: nobody knows whose word it is, and a shell with a child
+        // is busy.
+        let mut s = Statuses::default();
+        for idle in scan(b"\x1b]7501;state=idle:app=agent\x07") {
+            s.hear(idle, None);
+        }
+        assert!(s.busy(None, true));
+        assert_eq!(s.running_app(None), None);
+        assert!(!s.busy(None, false));
+        for state in ["working", "blocked", "done", "error"] {
+            let mut s = Statuses::default();
+            say(&mut s, &format!("state={state}"), 7);
+            assert!(s.busy(Some(8), false), "{state}");
+        }
     }
 
     /// Bytes of every kind: no panic, and memory stays bounded.
