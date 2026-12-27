@@ -503,11 +503,11 @@ impl Workspace {
             .iter()
             .filter(|d| !self.cargo.manifests.contains(&d.entity_id()))
             .filter(|d| {
-                // A build tool's manifest, whichever language's.
-                d.read(cx)
-                    .path
-                    .as_ref()
-                    .is_some_and(|p| weep_lang::of_manifest(p).is_some())
+                // A build tool's manifest, whichever language's, or a file
+                // read with one.
+                d.read(cx).path.as_ref().is_some_and(|p| {
+                    weep_lang::of_manifest(p).is_some() || crate::pack::manifest_part(p)
+                })
             })
             .cloned()
             .collect();

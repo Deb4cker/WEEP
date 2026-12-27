@@ -353,10 +353,17 @@ impl Workspace {
         let mut configs = self.run_configurations(cx)?;
         // The row as the file has it, else (edited meanwhile) by name, else
         // on its own after the file's rows.
+        // (one with arguments or an answer given at its start stays as it
+        // is: the file's own would ask again).
+        let asks = |c: &RunConfig| crate::pack::run_asks(c, &self.root).is_some();
         let target = configs
             .iter()
             .position(|c| c == config)
-            .or_else(|| configs.iter().position(|c| c.name == config.name))
+            .or_else(|| {
+                configs
+                    .iter()
+                    .position(|c| c.name == config.name && !asks(c))
+            })
             .unwrap_or_else(|| {
                 configs.push(config.clone());
                 configs.len() - 1
@@ -409,9 +416,72 @@ impl Workspace {
 
     /// Starts `config` after its dependencies; debugs it or runs its
     /// tests after them when `then` says (its own refusals checked first).
-    /// Whether it started.
+    /// Whether it started or waits on what it asks first
+    /// (`pack::run_asks`).
     pub(super) fn launch_chain(
         &mut self,
+        config: &RunConfig,
+        then: Option<Then>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(ask) = crate::pack::run_asks(config, &self.root) else {
+            return self.launch_answered(config, config, then, cx);
+        };
+        let kept = config.clone();
+        self.ask_run(ask, config, cx, move |this, config, cx| {
+            this.launch_answered(&kept, &config, then, cx);
+        });
+        true
+    }
+
+    /// Asks what a start of `config` must know: its arguments in the
+    /// prompt, which starts the row they make; whether to run it in
+    /// Fleet's confirm dialog, `yes` then given the row with the answer.
+    fn ask_run(
+        &mut self,
+        ask: crate::pack::RunAsk,
+        config: &RunConfig,
+        cx: &mut Context<Self>,
+        yes: impl FnOnce(&mut Self, RunConfig, &mut Context<Self>) + 'static,
+    ) {
+        match ask {
+            crate::pack::RunAsk::Arguments { hint, needs } => {
+                let kind = PromptKind::RunArguments {
+                    config: Box::new(config.clone()),
+                    hint: hint.into(),
+                    needs: needs.into(),
+                };
+                self.prompt_later(None, kind, Vec::new(), cx);
+            }
+            crate::pack::RunAsk::Confirm { title, message } => {
+                let answered = crate::pack::run_confirmed(config);
+                self.confirm(
+                    title,
+                    message.map(Into::into),
+                    vec![
+                        DialogButton::primary("Run"),
+                        DialogButton::secondary("Cancel"),
+                    ],
+                    cx,
+                    move |this, choice, cx| {
+                        if choice == 0 {
+                            yes(this, answered, cx);
+                        }
+                    },
+                );
+                // Enter cancels: its author wants it asked.
+                if let Some(dialog) = self.dialog.clone() {
+                    dialog.update(cx, |dialog, cx| dialog.focus_button(1, cx));
+                }
+            }
+        }
+    }
+
+    /// Starts `config`, `kept` with what it asks answered: a rerun of the
+    /// tab asks again.
+    fn launch_answered(
+        &mut self,
+        kept: &RunConfig,
         config: &RunConfig,
         then: Option<Then>,
         cx: &mut Context<Self>,
@@ -426,8 +496,9 @@ impl Workspace {
         };
         // A request is prepared again too: its file, the chosen
         // environment and the settings may be others by then.
-        let again = !config.depends_on.is_empty() || weep_run::http::is_row(&config.kind);
-        let replan = again.then(|| (config.clone(), then));
+        let again =
+            !config.depends_on.is_empty() || weep_run::http::is_row(&config.kind) || kept != config;
+        let replan = again.then(|| (kept.clone(), then));
         let then = then.map(|t| (config.clone(), t));
         let parallel: Vec<(&str, bool)> = chain
             .iter()
@@ -528,8 +599,26 @@ impl Workspace {
         then: Option<Then>,
         cx: &mut Context<Self>,
     ) {
+        let Some(ask) = crate::pack::run_asks(&config, &self.root) else {
+            return self.rerun_answered(id, config, None, then, cx);
+        };
+        let kept = config.clone();
+        self.ask_run(ask, &config, cx, move |this, answered, cx| {
+            this.rerun_answered(id, kept, Some(answered), then, cx)
+        });
+    }
+
+    fn rerun_answered(
+        &mut self,
+        id: usize,
+        config: RunConfig,
+        answered: Option<RunConfig>,
+        then: Option<Then>,
+        cx: &mut Context<Self>,
+    ) {
         let prepared = self.http_row_now(&config, cx).and_then(|config| {
-            let (_, steps) = self.prepare_run(&config, then, cx)?;
+            let run = answered.as_ref().unwrap_or(&config);
+            let (_, steps) = self.prepare_run(run, then, cx)?;
             Ok((self.http_started(config, cx), steps))
         });
         match prepared {

@@ -95,10 +95,10 @@ fn the_bundled_packs_pass_their_own_checks() {
         }
         let problems = claims::problems(pack.id, &read.rows, &owned, true, &[]);
         assert!(problems.is_empty(), "{}: {problems:?}", pack.id);
-        // `weep --check-pack packs/jig` says it would load (beside a note
+        // `weep --check-pack packs/toml` says it would load (beside a note
         // that the bundled one must be disabled first).
         let checked = check_folder(&folder, &[]);
-        if pack.id == "jig" {
+        if pack.id == "toml" {
             assert!(checked.problems.is_empty(), "{:?}", checked.problems);
         }
         assert!(checked
@@ -339,30 +339,28 @@ fn what_a_folder_may_not_be() {
     assert_eq!(loaded.rows, Rows::bundled(|_| false));
 }
 
-/// A user's jig pack stands in for the bundled one only once that one is
+/// A user's TOML pack stands in for the bundled one only once that one is
 /// disabled.
 #[test]
 fn a_user_pack_may_replace_a_disabled_bundled_one() {
     let dir = tempfile::tempdir().unwrap();
-    let jig = weep_lang::bundled_packs()
+    let toml = weep_lang::bundled_packs()
         .iter()
-        .find(|p| p.id == "jig")
+        .find(|p| p.id == "toml")
         .unwrap();
-    let newer = jig
-        .languages
-        .replace("[\"jig\"]\nfile_names", "[\"jig\", \"jg\"]\nfile_names");
-    write(dir.path(), "jig", &manifest("jig"), &newer);
-    let loaded = load(&on(&["jig"], &[]), Some(dir.path()), &[]);
+    let newer = toml.languages.replace("[\"toml\"]", "[\"toml\", \"tml\"]");
+    write(dir.path(), "toml", &manifest("toml"), &newer);
+    let loaded = load(&on(&["toml"], &[]), Some(dir.path()), &[]);
     assert!(loaded.refused[0].reasons[0].contains("weep.packs.disabled"));
-    let loaded = load(&on(&["jig"], &["jig"]), Some(dir.path()), &[]);
+    let loaded = load(&on(&["toml"], &["toml"]), Some(dir.path()), &[]);
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
     let row = loaded
         .rows
         .languages
         .iter()
-        .find(|l| l.id == "jig")
+        .find(|l| l.id == "toml")
         .unwrap();
-    assert_eq!(row.extensions, ["jig", "jg"]);
+    assert_eq!(row.extensions, ["toml", "tml"]);
 }
 
 /// Only the user's own settings enable a pack; a workspace's
