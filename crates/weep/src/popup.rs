@@ -27,7 +27,7 @@ pub const PROMPT_ROW_HEIGHT: f32 = 24.;
 pub const PROMPT_FIELD_HEIGHT: f32 = 28.;
 pub const PROMPT_MAX_ROWS: usize = 10;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PromptKind {
     /// A file name, created under `dir` and opened.
     NewFile { dir: PathBuf },
@@ -67,6 +67,14 @@ pub enum PromptKind {
     ImportPath { base: PathBuf },
     /// The C# and F# pack's rung 6 (`workspace/dotnet_tools.rs`).
     Dotnet(DotnetPrompt),
+    /// The arguments a run configuration needs and does not give
+    /// (`pack::run_asks`), typed as on a command line: `hint` under the
+    /// field, `needs` said of an empty one, which keeps the prompt.
+    RunArguments {
+        config: Box<weep_run::RunConfig>,
+        hint: SharedString,
+        needs: SharedString,
+    },
 }
 
 /// What the C# and F# pack's rung 6 asks in the prompt: which project or
@@ -122,6 +130,7 @@ impl PromptKind {
             PromptKind::Dotnet(DotnetPrompt::EfProject { .. }) => "EF Core Project",
             PromptKind::Dotnet(DotnetPrompt::EfArguments { command, .. }) => command.title(),
             PromptKind::Dotnet(DotnetPrompt::PackagesTarget { .. }) => "Check Packages Of",
+            PromptKind::RunArguments { .. } => "Run with Arguments",
         }
     }
 
@@ -139,6 +148,7 @@ impl PromptKind {
             PromptKind::Dotnet(DotnetPrompt::EfArguments { command, .. }) => {
                 command.ask().map(|a| a.placeholder).unwrap_or("")
             }
+            PromptKind::RunArguments { .. } => "Arguments",
             _ => "",
         }
     }
@@ -166,6 +176,7 @@ impl PromptKind {
                 | PromptKind::ExportPath { .. }
                 | PromptKind::ImportPath { .. }
                 | PromptKind::Dotnet(DotnetPrompt::EfArguments { .. })
+                | PromptKind::RunArguments { .. }
         )
     }
 }
@@ -318,6 +329,7 @@ impl Prompt {
             PromptKind::NewBranch { from } => {
                 Some(format!("Branch will be created from '{from}'").into())
             }
+            PromptKind::RunArguments { hint, .. } => Some(hint.clone()),
             _ => None,
         }
     }

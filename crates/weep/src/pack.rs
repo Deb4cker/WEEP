@@ -12,7 +12,7 @@
 //! | The row's field | Found by | Is |
 //! | --- | --- | --- |
 //! | `test_runners` | `weep_run::testing::runner` | `Runner` of a run.json type: is this command a test run, the `Plan` that starts and reads it |
-//! | `build_tool` (and `more_build_tools`) | `weep_cargo::build_tool`, `weep_npm::build_tool`, `weep_run::cmake::build_tool`, `weep_pyproject::build_tool`, `weep_gomod::build_tool`, `weep_dotnet::build_tool`, `weep_gradle::build_tool`, `weep_maven::build_tool` | `BuildTool`: the packages, a build's messages, coverage |
+//! | `build_tool` (and `more_build_tools`) | `weep_cargo::build_tool`, `weep_npm::build_tool`, `weep_run::cmake::build_tool`, `weep_pyproject::build_tool`, `weep_gomod::build_tool`, `weep_dotnet::build_tool`, `weep_gradle::build_tool`, `weep_maven::build_tool`, `weep_jig::build_tool` | `BuildTool`: the packages, a build's messages, coverage |
 //! | `build_tool`, `manifests` | `weep_crates::help` | `Help`: help in the manifest |
 //! | `build_tool`, `run_types` | `weep_run::cargo::debug_build` | the build before a debug session (cargo's, CMake's) |
 //! | `adapter` | `weep_dap::find_adapter` | the adapter's command on this machine |
@@ -81,7 +81,7 @@ pub fn build_tools(
 /// pack's in `weep-npm`; C and C++'s CMake in `weep-cmake`, its coverage
 /// added in `weep-run`; Python's
 /// `pyproject` in `weep-pyproject`; Go's `gomod` in `weep-gomod`; .NET's
-/// `dotnet` in `weep-dotnet`).
+/// `dotnet` in `weep-dotnet`; jig's `jig` in `weep-jig`).
 pub fn build_tool_named(name: &str) -> Option<Arc<BuildTool>> {
     weep_cargo::build_tool(name)
         .or_else(|| weep_npm::build_tool(name))
@@ -91,6 +91,7 @@ pub fn build_tool_named(name: &str) -> Option<Arc<BuildTool>> {
         .or_else(|| weep_dotnet::build_tool(name))
         .or_else(|| weep_gradle::build_tool(name))
         .or_else(|| weep_maven::build_tool(name))
+        .or_else(|| weep_jig::build_tool(name))
 }
 
 /// What reads a run step's findings where its build tool prints them as
@@ -329,6 +330,50 @@ pub fn file_places(path: &Path, present: &Present) -> Option<weep_cargo::build::
         .then_some(dotnet_launch_places as weep_cargo::build::Places)
         // The HTTP client: a request file's requests.
         .or_else(|| requests_file(path).then_some(request_places as weep_cargo::build::Places))
+        // A jigfile's module (`*.jig`), no manifest itself: its recipes.
+        .or_else(|| {
+            manifest_part(path).then_some(weep_jig::project::places as weep_cargo::build::Places)
+        })
+}
+
+/// Whether the file at `path` is no manifest but a part of one that a
+/// build tool reads with it, so that its save reads the projects again: a
+/// jigfile's module.
+pub fn manifest_part(path: &Path) -> bool {
+    weep_lang::of_path(path)
+        .is_some_and(|row| row.run_types.contains(&weep_run::jig::TYPE) && !row.is_manifest(path))
+}
+
+/// What a start of a run configuration asks the user first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunAsk {
+    /// Its arguments, in the prompt: the line under the field, and what is
+    /// said of an empty one.
+    Arguments { hint: String, needs: String },
+    /// Whether to run it.
+    Confirm {
+        title: String,
+        message: Option<String>,
+    },
+}
+
+/// What a start of `config` asks first, by its type: a `weep.jig` row's
+/// recipe that needs arguments the row does not give, or that jig asks a
+/// question before (a run tab is no terminal for jig to ask in). Reads
+/// files; starts nothing.
+pub fn run_asks(config: &weep_run::RunConfig, root: &Path) -> Option<RunAsk> {
+    Some(match weep_run::jig::asks(config, root)? {
+        weep_run::jig::Ask::Arguments { usage, needs } => RunAsk::Arguments { hint: usage, needs },
+        weep_run::jig::Ask::Confirm { question } => RunAsk::Confirm {
+            title: format!("Run \u{2018}{}\u{2019}?", config.name),
+            message: question,
+        },
+    })
+}
+
+/// `config` with its question answered yes, for one start.
+pub fn run_confirmed(config: &weep_run::RunConfig) -> weep_run::RunConfig {
+    weep_run::jig::confirmed(config)
 }
 
 /// Whether the file at `path`, one the user has open, is a request file
@@ -393,7 +438,8 @@ fn dotnet_launch_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo:
 /// `go-test` row per module with test files and per test package of a
 /// module with several; the Java and Kotlin pack's rung 2 a `gradle` row
 /// per Gradle application and a `maven-run` row per pom naming its main
-/// class; each written into run.json only once the user edits it.
+/// class; jig a `weep.jig` row for each recipe `jig --list` lists; each
+/// written into run.json only once the user edits it.
 pub fn offered_runs(
     root: &Path,
     entries: &[String],
@@ -439,6 +485,12 @@ pub fn offered_runs(
         taken.extend(rows.iter().cloned());
         out.extend(rows);
         out.extend(surefire::offered_test_rows(root, &files, &taken));
+    }
+    // jig: a `weep.jig` row for each recipe `jig --list` lists.
+    if present.runs_type(weep_run::jig::TYPE) {
+        let mut taken = existing.to_vec();
+        taken.extend(out.iter().cloned());
+        out.extend(weep_run::jig::offered_rows(root, &files, &taken));
     }
     out
 }
@@ -2224,6 +2276,67 @@ mod tests {
         assert!(test_runner_for("command", &build).is_none());
         // Rung 4: a `go-test` row is debugged by Delve in its test mode.
         assert!(debuggable("go-test"));
+    }
+
+    /// jig's rung 2 (rule 4): the recipes' tool, rows and icons come with
+    /// a jigfile, a module file's icons with the file; what a recipe asks
+    /// before it runs; nothing without one.
+    #[test]
+    fn jigs_recipes_wait_for_a_jigfile() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("jigfile"),
+            "mod db\n\nsay(word):\n    echo\n\n[confirm(\"Sure?\")]\nwipe:\n",
+        )
+        .unwrap();
+        let module = "migrate:\n    echo\n";
+        std::fs::write(root.join("db.jig"), module).unwrap();
+        let entries = |files: &[&str]| files.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+
+        // The jigfile is on the disk and not among the files: nothing.
+        let quiet = present(&["src/main.rs", "justfile", "Makefile"]);
+        assert!(!quiet.runs_type("weep.jig"));
+        assert!(offered_runs(root, &entries(&["justfile"]), &[], &quiet).is_empty());
+        assert!(quiet.build_tools().iter().all(|t| t.id != "jig"));
+        assert!(file_places(&root.join("justfile"), &quiet).is_none());
+
+        let with = ["jigfile", "db.jig"];
+        let here = present(&with);
+        assert!(here.build_tools().iter().any(|t| t.id == "jig"));
+        let offered = offered_runs(root, &entries(&with), &[], &here);
+        let names: Vec<&str> = offered.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["jig say", "jig wipe", "jig db::migrate"]);
+        assert!(!debuggable("weep.jig"));
+        assert_eq!(file_of_run_type("weep.jig").as_deref(), Some("a.jig"));
+
+        // The root's icons are its build tool's, a module's its own.
+        assert!(here.reads_manifest(&root.join("jigfile")));
+        assert!(build_tool_of_manifest(&root.join("jigfile")).is_some_and(|t| t.places.is_some()));
+        let path = root.join("db.jig");
+        assert!(manifest_part(&path) && !manifest_part(&root.join("jigfile")));
+        assert!(!manifest_part(&root.join("a.rs")));
+        let places = file_places(&path, &here).unwrap()(&path, root, module);
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0].launch.row["recipe"], "db::migrate");
+
+        // What is asked first.
+        assert_eq!(
+            run_asks(&offered[0], root),
+            Some(RunAsk::Arguments {
+                hint: "jig say <word>".into(),
+                needs: "say needs word".into(),
+            })
+        );
+        assert_eq!(
+            run_asks(&offered[1], root),
+            Some(RunAsk::Confirm {
+                title: "Run \u{2018}jig wipe\u{2019}?".into(),
+                message: Some("Sure?".into()),
+            })
+        );
+        assert_eq!(run_asks(&run_confirmed(&offered[1]), root), None);
+        assert_eq!(run_asks(&offered[2], root), None);
     }
 
     /// The C# and F# pack's rung 2 (rule 4): the .NET SDK's kind, its

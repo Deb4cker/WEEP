@@ -1568,6 +1568,12 @@ mod tests {
         assert_eq!(manifest("/w/package-lock.json"), None);
         assert_eq!(of_run_type("npm").map(|l| l.id), Some("javascript"));
         assert_eq!(of_run_type("node").map(|l| l.id), Some("javascript"));
+        // jig's root files are manifests; a module (`*.jig`) is none.
+        for name in ["jigfile", "Jigfile", ".jigfile"] {
+            assert_eq!(manifest(&format!("/w/{name}")), Some("jig"));
+        }
+        assert_eq!(manifest("/w/db.jig"), None);
+        assert_eq!(of_run_type("weep.jig").map(|l| l.id), Some("jig"));
         // A runner hangs on a run type of its own language, one a type.
         assert_eq!(test_runner_of_run_type("cargo"), Some("libtest"));
         assert_eq!(test_runner_of_run_type("command"), None);

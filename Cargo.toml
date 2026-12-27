@@ -38,6 +38,7 @@ members = [
     "crates/weep-plugin",
     "crates/weep-pack-index",
     "crates/weep-http",
+    "crates/weep-jig",
 ]
 exclude = [
     "crates/tree-sitter-scss",
@@ -91,6 +92,7 @@ weep-gradle = { path = "crates/weep-gradle" }
 weep-maven = { path = "crates/weep-maven" }
 weep-cmake = { path = "crates/weep-cmake" }
 weep-http = { path = "crates/weep-http" }
+weep-jig = { path = "crates/weep-jig" }
 weep-vim = { path = "crates/weep-vim" }
 weep-helix = { path = "crates/weep-helix" }
 weep-spell = { path = "crates/weep-spell" }

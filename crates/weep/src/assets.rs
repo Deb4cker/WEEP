@@ -171,6 +171,8 @@ bundle!(
     // two arrows, WEEP's own outline (no IDE's drawing; the expui set's
     // own is not taken).
     "icons/weep/file-http.svg",
+    // jig: a j whose tail holds a prompt's chevron, WEEP's own outline.
+    "icons/weep/file-jig.svg",
     "icons/weep/file-text.svg",
     "icons/expui/general/menu.svg",
     "icons/expui/general/search.svg",
@@ -600,6 +602,8 @@ pub fn file_icon(name: &str) -> &'static str {
         Some("java-properties") => "expui/fileTypes/properties",
         // The HTTP client's request files: WEEP's own outline.
         Some("http") => "weep/file-http",
+        // jig's command files: WEEP's own outline.
+        Some("jig") => "weep/file-jig",
         Some("sql") => "expui/fileTypes/sql",
         Some("csv" | "tsv") => "expui/fileTypes/csv",
         _ => match ext.as_str() {
@@ -704,6 +708,9 @@ mod tests {
             ("main.go", "weep/file-go"),
             ("users.http", "weep/file-http"),
             ("api.REST", "weep/file-http"),
+            ("jigfile", "weep/file-jig"),
+            (".jigfile", "weep/file-jig"),
+            ("db.jig", "weep/file-jig"),
             ("http-client.env.json", "expui/fileTypes/json"),
             ("go.mod", "expui/fileTypes/text"),
             ("go.work", "expui/fileTypes/text"),

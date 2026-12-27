@@ -8,7 +8,8 @@
 //! `dotnet-launch-settings` rows and WEEP's own .NET rows the SDK's
 //! `dotnet`, [`dotnet`], Fleet's `go` rows `go run`, [`go`], Fleet's `gradle`, `maven`,
 //! `maven-run` and `java-source-run` rows Gradle, Maven and `java`, [`jvm`],
-//! WEEP's `weep.web-check` rows a web project's own checker, [`web_check`]), and a running process whose output
+//! WEEP's `weep.web-check` rows a web project's own checker, [`web_check`],
+//! `weep.jig` rows `jig`, [`jig`]), and a running process whose output
 //! arrives line by line ([`Run`]); debugging a `cargo` row builds it with
 //! cargo's JSON messages and picks the executable from its artifacts
 //! ([`cargo`], M8); `dependsOn`'s order ([`chain`]). Fleet's field names
@@ -25,6 +26,7 @@ pub mod dotnet;
 pub mod go;
 pub mod go_test;
 pub mod http;
+pub mod jig;
 pub mod jvm;
 pub mod node;
 pub mod process;

@@ -2744,6 +2744,17 @@ impl Workspace {
                         cx.notify();
                         return;
                     }
+                    // A run's arguments: none typed keeps the prompt.
+                    if let PromptKind::RunArguments { config, needs, .. } = &kind {
+                        let Some(config) = weep_run::jig::with_arguments(config, text) else {
+                            prompt.update(cx, |p, cx| p.set_error(needs.clone(), cx));
+                            return;
+                        };
+                        this.prompt = None;
+                        this.launch_config(&config, cx);
+                        cx.notify();
+                        return;
+                    }
                     if let PromptKind::OpenPath { base } = &kind {
                         if !this.open_entered_path(&base.clone(), text, cx) {
                             prompt.update(cx, |p, cx| p.set_error(crate::open_path::NOT_FOUND, cx));
@@ -2850,7 +2861,8 @@ impl Workspace {
             PromptKind::OpenPath { .. }
             | PromptKind::ExportPath { .. }
             | PromptKind::InstallPack { .. }
-            | PromptKind::ImportPath { .. } => {}
+            | PromptKind::ImportPath { .. }
+            | PromptKind::RunArguments { .. } => {}
             PromptKind::PasteHistory => {
                 if let (Some(text), Some(editor)) = (
                     self.clipboard_history.get(index).cloned(),

@@ -610,6 +610,14 @@ text-attribute key: `docs/http.md`, "Sources"), so every name is WEEP's own. The
 | `weep-http-inspections` | diagnostics source | A request file's `{{name}}` nothing gives a value, as a warning |
 | `http-responses/` | folder in WEEP's cache | The response documents "Open response" writes, each gone with its tab, or at WEEP's next start if it was killed; `.in-use` and `.making` in it are lock files |
 
+## jig (`docs/roadmap.md`, "jig, rungs 0 to 2")
+
+| Id | Kind | What |
+|---|---|---|
+| `weep.jig` | run.json type | A recipe of a jigfile: `file` (the root jigfile, relative to the workspace's root; without it the one jig finds from the working folder), `recipe` (`build`, or `db::migrate` for a module's), `args` (its arguments, a list or one string; left out where the recipe needs some, the start asks), `yes` (`true`: a `[confirm]` recipe runs unasked, jig's `--yes`); Fleet's `workingDir` (without it the jigfile's folder) and `environment` |
+| `jig` | build tool name | jigfiles as a tree of recipes (`weep_jig::JIG`) |
+| `weep/file-jig` | icon name | WEEP's own outline, a j and a prompt's chevron (`crates/weep/assets/icons/weep/`) |
+
 ## The Java and Kotlin pack (`docs/java.md`)
 
 Rungs 0 and 1 add no action. Fleet's `java.runtimes`, `gradle.*`, `maven.*`, the action

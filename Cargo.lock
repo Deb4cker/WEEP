@@ -7808,6 +7808,7 @@ dependencies = [
  "weep-helix",
  "weep-history",
  "weep-http",
+ "weep-jig",
  "weep-keymap",
  "weep-lang",
  "weep-lsp",
@@ -8019,6 +8020,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "weep-jig"
+version = "0.8.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tree-sitter",
+ "tree-sitter-jig",
+ "weep-cargo",
+]
+
+[[package]]
 name = "weep-keymap"
 version = "0.8.0"
 dependencies = [
@@ -8183,6 +8195,7 @@ dependencies = [
  "weep-cargo",
  "weep-cmake",
  "weep-http",
+ "weep-jig",
  "weep-toolchain",
 ]
 
