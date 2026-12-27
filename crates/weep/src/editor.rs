@@ -8155,6 +8155,11 @@ impl Element for EditorElement {
                 let heads: Vec<usize> = heads
                     .into_iter()
                     .filter(|h| !map.is_hidden(*h))
+                    // A YAML document's `---` folds and is no head (Fleet's).
+                    .filter(|h| {
+                        doc.language != Some(Language::Yaml)
+                            || !weep_syntax::yaml::is_document_start(&doc.buffer.line(*h))
+                    })
                     .take(options.sticky_max)
                     .collect();
                 for head in heads {
@@ -10357,6 +10362,15 @@ fn line_step(language: Option<Language>) -> impl Fn(&str) -> weep_text::LineStep
     move |line| match language.map(|l| weep_syntax::indent::after_line(l, line)) {
         Some(weep_syntax::indent::Step::Deeper) => weep_text::LineStep::Deeper,
         Some(weep_syntax::indent::Step::Shallower) => weep_text::LineStep::Shallower,
+        Some(weep_syntax::indent::Step::Under {
+            columns,
+            deeper,
+            text,
+        }) => weep_text::LineStep::Under {
+            columns,
+            deeper,
+            text,
+        },
         _ => weep_text::LineStep::Same,
     }
 }

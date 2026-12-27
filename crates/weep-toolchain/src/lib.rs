@@ -140,13 +140,16 @@ pub fn kinds() -> &'static [Kind] {
 /// is the .NET SDK's ([`dotnet::environment`]), `go` Go's
 /// ([`go::environment`]: no toolchain or module downloaded), `jvm` a
 /// JVM's kept off the network ([`jvm::environment`]) and `jvm.online` the
-/// same let onto it ([`jvm::online_environment`]).
+/// same let onto it ([`jvm::online_environment`]); `node.confined` keeps a
+/// Node.js server's reads to its workspace ([`node::confined`]), so to
+/// nothing here, where none is named.
 pub fn environment_of(name: &str) -> Vec<(String, Option<String>)> {
     match name {
         "dotnet" => dotnet::environment(),
         "go" => go::environment(),
         "jvm" => jvm::environment(),
         "jvm.online" => jvm::online_environment(),
+        "node.confined" => node::confined::environment(&[]),
         _ => Vec::new(),
     }
 }
@@ -166,6 +169,7 @@ pub fn environment_of_at(name: &str, dir: &Path) -> Vec<(String, Option<String>)
             env.extend(jdk::server::environment(dir));
             env
         }
+        "node.confined" => node::confined::environment(&[dir.to_path_buf()]),
         _ => Vec::new(),
     }
 }

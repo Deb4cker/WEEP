@@ -198,6 +198,7 @@ impl Language {
             "astro" => Language::Astro,
             "jig" => Language::Jig,
             "http" => Language::Http,
+            "yaml" | "yml" => Language::Yaml,
             _ => return None,
         })
         // A disabled pack's language (`weep.packs.disabled`) is no layer:

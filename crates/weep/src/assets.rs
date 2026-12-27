@@ -600,6 +600,8 @@ pub fn file_icon(name: &str) -> &'static str {
         Some("java-properties") => "expui/fileTypes/properties",
         // The HTTP client's request files: WEEP's own outline.
         Some("http") => "weep/file-http",
+        // YAML under every name its row claims (`.clang-format`).
+        Some("yaml") => "expui/fileTypes/yaml",
         Some("sql") => "expui/fileTypes/sql",
         Some("csv" | "tsv") => "expui/fileTypes/csv",
         _ => match ext.as_str() {

@@ -597,6 +597,11 @@ pub struct Server {
     /// java-debug among them), each found by its name where it is on this
     /// machine (`weep_lsp::servers::ServerCommand::set_bundles`).
     pub bundles: Option<Bundles>,
+    /// The YAML pack: notifications without parameters the server is sent
+    /// right after the handshake, before any file
+    /// (`yaml/registerContentRequest`: it then asks the client for the
+    /// schemas it would fetch).
+    pub after_initialized: &'static [&'static str],
 }
 
 /// Plugins a server loads from files named at its start: each name's file
@@ -976,6 +981,7 @@ impl Server {
         restart_on_settings: false,
         program_folders: &[],
         bundles: None,
+        after_initialized: &[],
     };
 
     /// Whether this server is told of the files of the language `id`
@@ -1421,12 +1427,16 @@ mod tests {
         assert_eq!(of_path(Path::new("src/MAIN.RS")).unwrap().id, "rust");
         // The clangd markers make neither present; a `CMakeLists.txt`
         // makes CMake's row present, not C's or C++'s.
-        assert!(present([".clangd", "compile_flags.txt"]).is_empty());
+        // `.clangd` is YAML, and no C.
+        assert_eq!(
+            present([".clangd", "compile_flags.txt"]),
+            [language("yaml").unwrap()]
+        );
         let ids: Vec<&str> = present(["CMakeLists.txt", ".clangd"])
             .iter()
             .map(|l| l.id)
             .collect();
-        assert_eq!(ids, ["cmake"]);
+        assert_eq!(ids, ["cmake", "yaml"]);
     }
 
     /// C and C++'s build tool: CMake's row, with WEEP's own types.
@@ -1777,7 +1787,8 @@ mod tests {
                     "json",
                     "tailwind",
                     "ruff",
-                    "harper-ls"
+                    "harper-ls",
+                    "yaml"
                 ]
                 .contains(&s.id),
                 "{}",
@@ -1807,6 +1818,41 @@ mod tests {
             .defaults
             .contains("\"schemaDownload\": {\"enable\": false}"));
         assert!(json.init_options.contains("handledSchemaProtocols"));
+    }
+
+    /// The YAML pack (`docs/yaml.md`): the files, their one optional
+    /// server, its schemas kept from the network and its reads to the
+    /// workspace. A Compose file is YAML while no other row names it.
+    #[test]
+    fn yaml_files_and_their_server() {
+        let yaml = language("yaml").unwrap();
+        for path in [
+            "a.yaml",
+            ".github/workflows/ci.yml",
+            ".clang-format",
+            ".clangd",
+            ".clang-tidy",
+            ".yamllint",
+            "CITATION.cff",
+            "compose.yaml",
+            "docker-compose.dev.yml",
+        ] {
+            assert_eq!(of_path(Path::new(path)), Some(yaml), "{path}");
+        }
+        for path in [".prettierrc", ".eslintrc", "yaml"] {
+            assert_ne!(of_path(Path::new(path)), Some(yaml), "{path}");
+        }
+        assert_eq!((yaml.name, yaml.grammar), ("Yaml", Some("yaml")));
+        assert_eq!((yaml.toolchain, yaml.adapter), (None, None));
+        let server = server("yaml").unwrap();
+        assert_eq!(yaml.servers, ["yaml"]);
+        assert!(server.optional && server.root_markers.is_empty());
+        assert!(server
+            .defaults
+            .contains("\"schemaStore\": {\"enable\": false}"));
+        assert_eq!(server.environment, Some("node.confined"));
+        assert_eq!(server.after_initialized, ["yaml/registerContentRequest"]);
+        assert_eq!(server.install_folder(), "yaml");
     }
 
     /// The Python pack (`docs/python.md`): a type checker and Ruff on a

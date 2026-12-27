@@ -220,6 +220,27 @@ fn a_user_pack_loads_only_when_enabled() {
     assert_eq!(loaded.user[0].manifest.id, "zig");
 }
 
+/// The YAML pack's grammar and server in another pack's row, as a row for
+/// the Compose files writes it (`docs/yaml.md`, "Another pack's YAML
+/// files"): the file named whole is that row's, the rest stay YAML's.
+#[test]
+fn another_packs_row_takes_the_yaml_grammar_and_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let row = "[[language]]\nid = \"dockercompose\"\nname = \"Compose\"\nfile_names = [\"compose.yaml\", \"compose.yml\"]\ngrammar = \"yaml\"\nline_comment = \"# \"\nservers = [\"yaml\"]\n";
+    write(dir.path(), "compose", &manifest("compose"), row);
+    let loaded = load(&on(&["compose"], &[]), Some(dir.path()), &[]);
+    assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
+    let row = loaded.rows.languages.last().unwrap();
+    assert_eq!((row.id, row.servers), ("dockercompose", &["yaml"][..]));
+    assert_eq!(
+        weep_syntax::Language::from_grammar(row.grammar.unwrap()),
+        Some(weep_syntax::Language::Yaml)
+    );
+    // Without the YAML pack there is no such server, and it is refused.
+    let loaded = load(&on(&["compose"], &["yaml"]), Some(dir.path()), &[]);
+    assert_eq!(loaded.refused.len(), 1);
+}
+
 #[test]
 fn a_pack_that_claims_what_is_taken_is_refused_with_the_reason() {
     let dir = tempfile::tempdir().unwrap();
@@ -786,6 +807,7 @@ fn the_bundled_grammars_are_unchanged() {
             "groovy",
             "properties",
             "http",
+            "yaml",
             "markdown_inline"
         ]
     );

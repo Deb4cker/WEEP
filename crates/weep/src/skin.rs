@@ -658,6 +658,8 @@ pub fn file_glyph(name: &str, theme: &Theme) -> (&'static str, Hsla) {
         // The HTTP client's request files: their letter, in green (an
         // estimate).
         Some("http") => ("H", theme.icon_green),
+        // The YAML pack: its letter, in the red of its icon (an estimate).
+        Some("yaml") => ("Y", theme.icon_red),
         _ => match crate::assets::extension(name).as_str() {
             "json5" => ("{", theme.icon_green),
             "lock" => ("■", theme.text_tertiary),

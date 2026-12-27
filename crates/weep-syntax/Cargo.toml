@@ -51,6 +51,8 @@ tree-sitter-groovy.workspace = true
 tree-sitter-properties.workspace = true
 # The HTTP client pack's grammar (WEEP's own).
 tree-sitter-http-request.workspace = true
+# The YAML pack's grammar.
+tree-sitter-yaml.workspace = true
 ropey.workspace = true
 
 [dev-dependencies]

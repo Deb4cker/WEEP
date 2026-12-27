@@ -47,6 +47,7 @@ pub mod testcalls;
 mod astro;
 mod svelte;
 mod vue;
+pub mod yaml;
 pub use complete::{complete_statement, StatementEdit};
 pub use grammars::{GrammarError, PackGrammar};
 pub use layers::Layer;
@@ -114,6 +115,10 @@ pub enum Language {
     /// The HTTP client's request files (`.http`, `.rest`; `docs/http.md`), on
     /// WEEP's own grammar: a host, its bodies and scripts layers ([`layers`]).
     Http,
+    /// The YAML pack (`docs/yaml.md`). A row of another pack may name the
+    /// grammar too (`grammar = "yaml"`, the Compose files'): its files get
+    /// the same colours, symbols, folds and Enter.
+    Yaml,
     /// Markdown's inline grammar (tree-sitter-md's second): emphasis, links,
     /// code spans and inline HTML inside a paragraph or a heading. Never a
     /// file's own grammar: a layer of a Markdown file per `inline` node
@@ -126,7 +131,7 @@ pub enum Language {
 }
 
 /// How many grammars WEEP ships ([`Language::all`]).
-pub(crate) const LANGUAGES: usize = 33;
+pub(crate) const LANGUAGES: usize = 34;
 
 impl Language {
     /// The grammar a file is parsed with: its language's in the language
@@ -213,6 +218,7 @@ impl Language {
             Language::Groovy => "groovy",
             Language::Properties => "properties",
             Language::Http => "http",
+            Language::Yaml => "yaml",
             Language::MarkdownInline => "markdown_inline",
             Language::Pack(grammar) => grammar.name(),
         }
@@ -339,6 +345,10 @@ impl Language {
     /// typed; what is wrong with a request is said when it is sent. Its
     /// bodies' layers say none either (`{{variables}}` in JSON), its
     /// scripts' JavaScript does.
+    ///
+    /// YAML's are: of 2,567 files of other projects that are no Helm
+    /// template it has an error in four, all of them broken
+    /// (`docs/yaml.md`). A template's are left out (`yaml::is_template`).
     pub fn reports_syntax_errors(self) -> bool {
         !matches!(
             self,
@@ -401,6 +411,7 @@ impl Language {
             Language::Groovy,
             Language::Properties,
             Language::Http,
+            Language::Yaml,
             Language::MarkdownInline,
         ]
     }
@@ -510,6 +521,14 @@ pub(crate) const CAPTURES: &[(&str, &str)] = &[
     ("markdown.italic", "markup.italic"),
     ("markdown.bold", "markup.bold"),
     ("markdown.strike", markdown::STRIKE),
+    // The YAML pack: Fleet's own YAML keys (`docs/fleet-probe.md`, "YAML:
+    // the colours of a file").
+    ("yaml.key", "key.yaml"),
+    ("yaml.value", "value.yaml"),
+    ("yaml.anchor", "identifier.anchor.yaml"),
+    ("yaml.alias", "identifier.alias.yaml"),
+    ("yaml.merge", "punctuation.operator.merge.yaml"),
+    ("yaml.tag", "schema.yaml"),
 ];
 
 /// A highlighted byte range and the Fleet attribute key it paints as.
@@ -846,6 +865,13 @@ fn compile(language: Language) -> Option<Compiled> {
             injections(language),
             "",
         ),
+        Language::Yaml => HighlightConfiguration::new(
+            tree_sitter_yaml::LANGUAGE.into(),
+            "yaml",
+            yaml::HIGHLIGHTS,
+            "",
+            "",
+        ),
         Language::Pack(_) => return None,
     };
     match config {
@@ -1045,6 +1071,7 @@ fn injections(language: Language) -> &'static str {
         | Language::Kotlin
         | Language::Groovy
         | Language::Properties
+        | Language::Yaml
         | Language::Pack(_) => "",
     }
 }

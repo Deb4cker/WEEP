@@ -53,6 +53,7 @@ struct IndentSource {
     tab_size: usize,
     style: IndentStyle,
     auto_detect: bool,
+    language: Option<Language>,
 }
 
 /// M12: the source [`Document::problems_by_source`] names for the parser's
@@ -655,6 +656,7 @@ impl Document {
             tab_size: settings.editor_tab_size(),
             style: settings.editor_indent_style(),
             auto_detect: settings.editor_auto_detect_indentation(),
+            language: self.language,
         };
         if self.indent_source.as_ref() == Some(&source) {
             return;
@@ -663,6 +665,10 @@ impl Document {
             IndentStyle::Tabs => Indent::tabs(source.tab_size),
             IndentStyle::Spaces => Indent::spaces(source.tab_size),
         };
+        // The YAML pack: two spaces, and never a tab.
+        if let Some(width) = self.language.and_then(weep_syntax::indent::own_width) {
+            indent.width = width;
+        }
         let ec = &self.editorconfig;
         if let Some(width) = ec.indent_size.or(ec.tab_width) {
             indent.width = width.max(1);
@@ -677,6 +683,9 @@ impl Document {
                     indent.width = ec.tab_width.unwrap_or(source.tab_size).max(1);
                 }
             }
+        }
+        if self.language.is_some_and(weep_syntax::indent::never_tabs) {
+            indent.use_tabs = false;
         }
         self.buffer.set_indent(indent);
         self.indent_source = Some(source);

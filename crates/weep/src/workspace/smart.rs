@@ -1928,7 +1928,7 @@ impl Workspace {
     fn publish_diagnostics(
         &mut self,
         ix: usize,
-        params: lsp::PublishDiagnosticsParams,
+        mut params: lsp::PublishDiagnosticsParams,
         pulled: bool,
         cx: &mut Context<Self>,
     ) {
@@ -1943,6 +1943,7 @@ impl Workspace {
         // M12: the Problems tool keeps what a server says of any file, open
         // or not (`workspace/problems.rs`).
         let server = &mut self.smart.servers[ix];
+        weep_lsp::schemas::say_refusals(&mut params.diagnostics, server.client.config());
         if !pulled {
             keep_published(&mut server.published, &path, &params.diagnostics);
         }

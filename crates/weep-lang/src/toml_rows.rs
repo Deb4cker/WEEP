@@ -328,6 +328,8 @@ struct ServerDoc {
     #[serde(default)]
     program_folders: Vec<String>,
     bundles: Option<BundlesDoc>,
+    #[serde(default)]
+    after_initialized: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -615,6 +617,7 @@ impl ServerDoc {
             }),
             restart_on_settings: self.restart_on_settings,
             program_folders: texts(self.program_folders),
+            after_initialized: texts(self.after_initialized),
             bundles: self.bundles.map(|b| Bundles {
                 at: text(b.at),
                 names: texts(b.names),
@@ -889,6 +892,7 @@ pub(crate) fn to_toml(rows: &Rows) -> String {
                 }),
                 restart_on_settings: r.restart_on_settings,
                 program_folders: v(r.program_folders),
+                after_initialized: v(r.after_initialized),
                 bundles: r.bundles.as_ref().map(|b| BundlesDoc {
                     at: s(b.at),
                     names: v(b.names),
@@ -976,7 +980,8 @@ mod tests {
                 "dotnet",
                 "go",
                 "jvm",
-                "http"
+                "http",
+                "yaml"
             ]
         );
         for pack in crate::bundled_packs() {
@@ -1176,6 +1181,7 @@ mod tests {
                 "groovy",
                 "java-properties",
                 "http",
+                "yaml",
             ]
         );
         let order: Vec<&str> = crate::SERVERS.iter().map(|s| s.id).collect();
@@ -1199,6 +1205,7 @@ mod tests {
                 "gopls",
                 "jdtls",
                 "kotlin-lsp",
+                "yaml",
             ]
         );
     }

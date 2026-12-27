@@ -159,6 +159,9 @@ tree-sitter-go-modules = { path = "crates/tree-sitter-go-modules" }
 # The HTTP client's request files (`.http`, `.rest`; MIT): WEEP's own grammar, written in
 # crates/tree-sitter-http-request with its generated parser; not on crates.io.
 tree-sitter-http-request = { path = "crates/tree-sitter-http-request" }
+# The YAML pack's grammar (MIT; tree-sitter-grammars/tree-sitter-yaml), as published: 188 KB
+# compiled, its external scanner included, so not vendored.
+tree-sitter-yaml = "0.7.2"
 tempfile = "3"
 regex = "1"
 # The workspace walk behind Goto and the Search tool (the walker ripgrep uses: .gitignore, hidden files).
