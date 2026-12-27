@@ -7,7 +7,8 @@
 //! workspace's Python, [`python`], Fleet's `dotnet` and
 //! `dotnet-launch-settings` rows and WEEP's own .NET rows the SDK's
 //! `dotnet`, [`dotnet`], Fleet's `go` rows `go run`, [`go`], Fleet's `gradle`, `maven`,
-//! `maven-run` and `java-source-run` rows Gradle, Maven and `java`, [`jvm`]), and a running process whose output
+//! `maven-run` and `java-source-run` rows Gradle, Maven and `java`, [`jvm`],
+//! WEEP's `weep.web-check` rows a web project's own checker, [`web_check`]), and a running process whose output
 //! arrives line by line ([`Run`]); debugging a `cargo` row builds it with
 //! cargo's JSON messages and picks the executable from its artifacts
 //! ([`cargo`], M8); `dependsOn`'s order ([`chain`]). Fleet's field names
@@ -28,6 +29,7 @@ pub mod node;
 pub mod process;
 pub mod python;
 pub mod testing;
+pub mod web_check;
 
 pub use chain::{halt_note, next_step, run_order, unrunnable, OrderError, StepEnd};
 pub use config::{Command, RunConfig, RunFile};

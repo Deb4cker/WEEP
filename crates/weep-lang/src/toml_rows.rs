@@ -1119,7 +1119,7 @@ mod tests {
             (js.build_tool, js.manifests),
             (Some("npm"), &["package.json"][..])
         );
-        assert_eq!(js.run_types.len(), 7);
+        assert_eq!(js.run_types.len(), 8);
         assert_eq!(crate::language("jsonc").unwrap().file_names.len(), 8);
         let tailwind = crate::server("tailwind").unwrap();
         let Marker::Any(markers) = &tailwind.marker else {
