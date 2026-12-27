@@ -471,7 +471,7 @@ impl HelixView {
                 .now(buffer, cursor)
                 .0
                 .iter()
-                .map(Range::cursor)
+                .map(|r| r.cursor(buffer))
                 .collect(),
         }
     }
@@ -482,7 +482,7 @@ impl HelixView {
             return cursor.cursor();
         }
         let (ranges, primary) = self.now(buffer, cursor);
-        ranges[primary].cursor()
+        ranges[primary].cursor(buffer)
     }
 
     /// The selections as they stand now, in `buffer`'s text, and the

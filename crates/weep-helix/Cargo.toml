@@ -11,4 +11,5 @@ publish.workspace = true
 weep-text.workspace = true
 weep-vim.workspace = true
 regex.workspace = true
+unicode-segmentation.workspace = true
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }

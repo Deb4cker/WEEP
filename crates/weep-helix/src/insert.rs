@@ -149,7 +149,7 @@ impl Exec<'_> {
         self.set_sel(ranges, primary);
         self.run(binding);
         if self.view.mode == Mode::Insert && self.view.insert.is_some() {
-            let carets: Vec<usize> = self.view.sel.iter().map(Range::cursor).collect();
+            let carets: Vec<usize> = self.view.sel.iter().map(|r| r.cursor(self.buf)).collect();
             let sels = carets
                 .iter()
                 .map(|&c| weep_text::Selection::caret(c))
@@ -228,7 +228,7 @@ impl Exec<'_> {
             .into_iter()
             .map(|r| {
                 if r.forward() && !r.is_empty() {
-                    Range::new(r.anchor, (r.head + 1).min(len))
+                    Range::new(r.anchor, crate::text::next(self.buf, r.head)).clamped(len)
                 } else {
                     r.widened(self.buf)
                 }
@@ -300,7 +300,7 @@ impl Exec<'_> {
         }
         // Up to the next word's end, as Helix's does (weep-text's own
         // takes the blanks after the word too).
-        let edits = self
+        let words = self
             .cur
             .selections()
             .iter()
@@ -312,9 +312,13 @@ impl Exec<'_> {
                     crate::movement::Word::NextEnd,
                     false,
                 );
-                (s.head..word.head.max(s.head), String::new())
+                s.head..word.head.max(s.head)
             })
-            .filter(|(r, _)| !r.is_empty())
+            .collect();
+        // Carets close together reach into the same word: it goes once.
+        let edits = weep_text::union(words)
+            .into_iter()
+            .map(|r| (r, String::new()))
             .collect();
         self.cur.replace_ranges_in_place(self.buf, edits);
     }

@@ -808,8 +808,9 @@ impl Vim {
     }
 
     /// Takes back what [`Vim::persist`] wrote; what it cannot read it skips.
-    pub fn restore(&mut self, text: &str) {
-        crate::persist::read(self, text);
+    /// False for a text of another format, which changes nothing.
+    pub fn restore(&mut self, text: &str) -> bool {
+        crate::persist::read(self, text)
     }
 
     /// The register a macro is being recorded into, upper-case as Fleet's

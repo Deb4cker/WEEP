@@ -1,9 +1,11 @@
 //! The model and the plain reading of a buffer: a [`Range`] with its
 //! anchor and head as gap indices (Helix's: a selection one char wide is
 //! `anchor..anchor + 1`, the block cursor standing on the char before a
-//! forward range's head), the selections kept sorted and apart, and the
+//! forward range's head; a char of several code points, an accent over its
+//! letter or a joined emoji, is one: [`next`], [`prev`]), the selections kept sorted and apart, and the
 //! rows of a [`Buffer`].
 
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 use weep_text::Buffer;
 
 /// One selection: `anchor` where it began, `head` where it moves. Both are
@@ -72,9 +74,9 @@ impl Range {
     }
 
     /// The char the block cursor stands on.
-    pub fn cursor(&self) -> usize {
+    pub fn cursor(&self, b: &Buffer) -> usize {
         if self.head > self.anchor {
-            self.head - 1
+            prev(b, self.head)
         } else {
             self.head
         }
@@ -84,34 +86,35 @@ impl Range {
     /// extending this range so the char the anchor stood on stays inside.
     pub fn put_cursor(&self, b: &Buffer, pos: usize, extend: bool) -> Range {
         let len = b.len_chars();
-        let pos = pos.min(len);
+        let pos = floor(b, pos.min(len));
         if !extend {
-            return Range::new(pos, (pos + 1).min(len));
+            return Range::new(pos, next(b, pos));
         }
         let anchor = if self.head >= self.anchor && pos < self.anchor {
-            (self.anchor + 1).min(len)
+            next(b, self.anchor)
         } else if self.head < self.anchor && pos >= self.anchor {
-            self.anchor.saturating_sub(1)
+            prev(b, self.anchor)
         } else {
             self.anchor
         };
         if anchor <= pos {
-            Range::new(anchor, (pos + 1).min(len))
+            Range::new(anchor, next(b, pos))
         } else {
             Range::new(anchor, pos)
         }
     }
 
-    /// At least one char wide, where the text has a char for it.
+    /// At least one char wide, where the text has a char for it, and no
+    /// char cut: an end inside one of several code points takes it whole.
     pub fn widened(&self, b: &Buffer) -> Range {
-        if self.is_empty() && self.head < b.len_chars() {
-            Range {
-                anchor: self.anchor,
-                head: self.head + 1,
-                goal: self.goal,
-            }
-        } else {
-            *self
+        let from = floor(b, self.from());
+        let to = match self.is_empty() {
+            true => next(b, from),
+            false => ceil(b, self.to()),
+        };
+        Range {
+            goal: self.goal,
+            ..Range::new(from, to).directed(self.forward())
         }
     }
 
@@ -171,6 +174,68 @@ pub fn normalize(mut ranges: Vec<Range>, primary: usize) -> (Vec<Range>, usize) 
 
 pub fn ch(b: &Buffer, at: usize) -> Option<char> {
     b.char_at(at)
+}
+
+/// Whether a char ends at the gap `at`: false inside one of several code
+/// points (Unicode's extended grapheme clusters). A line break is a char
+/// of its own, after a lone `\r` too.
+fn is_edge(b: &Buffer, at: usize) -> bool {
+    let (Some(before), Some(after)) = (at.checked_sub(1).and_then(|p| ch(b, p)), ch(b, at)) else {
+        return true;
+    };
+    // Nothing joins below the combining marks.
+    if before < '\u{300}' && after < '\u{300}' {
+        return true;
+    }
+    let rope = b.rope();
+    let byte = rope.char_to_byte(at);
+    let (chunk, start, ..) = rope.chunk_at_byte(byte);
+    let mut cursor = GraphemeCursor::new(byte, rope.len_bytes(), true);
+    // A row of flags is read back to where it begins, some KB at most.
+    for _ in 0..8 {
+        match cursor.is_boundary(chunk, start) {
+            Ok(edge) => return edge,
+            Err(GraphemeIncomplete::PreContext(end)) if end > 0 => {
+                let (text, start, ..) = rope.chunk_at_byte(end - 1);
+                cursor.provide_context(&text[..end - start], start);
+            }
+            Err(_) => return true,
+        }
+    }
+    true
+}
+
+/// The start of the char `at` is in (`at` itself between two).
+pub fn floor(b: &Buffer, mut at: usize) -> usize {
+    while !is_edge(b, at) {
+        at -= 1;
+    }
+    at
+}
+
+/// The end of the char `at` is in (`at` itself between two).
+pub fn ceil(b: &Buffer, mut at: usize) -> usize {
+    while !is_edge(b, at) {
+        at += 1;
+    }
+    at
+}
+
+/// The gap a char on from `at`; the text's end at its end.
+pub fn next(b: &Buffer, at: usize) -> usize {
+    ceil(b, (at + 1).min(b.len_chars()))
+}
+
+/// The gap a char before `at`; the text's start at its start.
+pub fn prev(b: &Buffer, at: usize) -> usize {
+    floor(b, at.saturating_sub(1))
+}
+
+/// Whether every char of the text is one code point for certain (none from
+/// the combining marks up): steps through it are plain numbers then.
+pub fn is_plain(b: &Buffer) -> bool {
+    // U+0300 is CC 80 in UTF-8, and no byte below CC begins a later char.
+    b.rope().chunks().all(|c| c.bytes().all(|byte| byte < 0xcc))
 }
 
 pub fn row_of(b: &Buffer, at: usize) -> usize {
@@ -262,7 +327,7 @@ mod tests {
     fn the_cursor_is_the_char_before_a_forward_head() {
         let b = Buffer::new("hello\n");
         let r = Range::new(0, 1);
-        assert_eq!(r.cursor(), 0);
+        assert_eq!(r.cursor(&b), 0);
         assert_eq!(r.put_cursor(&b, 3, true), Range::new(0, 4));
         assert_eq!(r.put_cursor(&b, 3, false), Range::new(3, 4));
         // Extending back over the anchor keeps the anchor's char.

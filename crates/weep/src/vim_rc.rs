@@ -210,9 +210,23 @@ impl Kept {
         }
     }
 
-    /// What the engine writes now stands for the file: a run that changes
-    /// nothing writes nothing.
-    pub fn known(&mut self, now: String) {
+    /// There is no folder for the file: not looked for again.
+    pub fn nowhere(&mut self) {
+        self.looked = true;
+    }
+
+    /// The engine took the file's text, or there was none: what it writes
+    /// now stands for the file, so a run that changes nothing writes
+    /// nothing. A text it does not know (`taken` false: a newer WEEP's
+    /// format) stays on the disk as it is: this run will not write over it.
+    pub fn known(&mut self, path: &Path, taken: bool, now: String) {
+        if !taken {
+            eprintln!(
+                "weep: {}: not a format this WEEP knows; not read, and not written",
+                path.display()
+            );
+            return;
+        }
         self.restored = true;
         self.saved = Some(now);
     }
@@ -415,19 +429,18 @@ fn flush_notice(cx: &mut App) {
 /// unreadable file is left alone: this run will not write over it.
 fn restore(cx: &mut App) {
     let Some(path) = state_file() else {
-        cx.global_mut::<RcState>().kept.looked = true;
+        cx.global_mut::<RcState>().kept.nowhere();
         return;
     };
     let Some(text) = cx.global_mut::<RcState>().kept.read(&path) else {
         return;
     };
-    let now = crate::vim::with(cx, |vim, _| {
-        if let Some(text) = &text {
-            vim.restore(text);
-        }
-        vim.persist()
+    let (taken, now) = crate::vim::with(cx, |vim, _| {
+        // An empty file holds nothing to keep.
+        let text = text.filter(|t| !t.is_empty());
+        (text.is_none_or(|t| vim.restore(&t)), vim.persist())
     });
-    cx.global_mut::<RcState>().kept.known(now);
+    cx.global_mut::<RcState>().kept.known(&path, taken, now);
 }
 
 /// Writes the state if it changed, while vim mode and `persistState` are on
@@ -522,6 +535,42 @@ mod tests {
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[1], "line 2: E492: Not an editor command: x2");
         assert_eq!(lines[2], "and 5 more");
+    }
+
+    #[test]
+    fn a_state_of_an_unknown_format_is_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("weep-vim-kept-{}", std::process::id()));
+        let path = dir.join(STATE_FILE);
+        std::fs::create_dir_all(&dir).unwrap();
+        // What `restore` and `save` do with a file, by an engine's words.
+        let run = |engine: &dyn Fn(&str) -> bool| {
+            let mut kept = Kept::default();
+            let text = kept.read(&path).unwrap();
+            let taken = text.is_none_or(|t| engine(&t));
+            kept.known(&path, taken, "old".into());
+            if kept.restored() {
+                kept.write(&path, "new".into(), "a test's");
+            }
+            std::fs::read_to_string(&path).unwrap()
+        };
+        let vim = |t: &str| Vim::new().restore(t);
+        let helix = |t: &str| weep_helix::Helix::new().restore(t);
+        for (engine, own, newer) in [
+            (
+                &vim as &dyn Fn(&str) -> bool,
+                "weep-vim 1\n",
+                "weep-vim 2\nreg a c x\n",
+            ),
+            (&helix, "weep-helix 1\n", "weep-helix 2\nreg a x\n"),
+        ] {
+            std::fs::write(&path, newer).unwrap();
+            assert_eq!(run(engine), newer);
+            std::fs::write(&path, own).unwrap();
+            assert_eq!(run(engine), "new");
+            std::fs::write(&path, own.replace('\n', "\r\n")).unwrap();
+            assert_eq!(run(engine), "new");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
