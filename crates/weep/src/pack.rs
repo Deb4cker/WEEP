@@ -1317,6 +1317,9 @@ pub const LANGUAGE_ACTIONS: &[(&str, &str)] = &[
     ("choose-jdk", "kotlin"),
     // The HTTP client: the environment's selector, where a request file is.
     ("weep/http/", "http"),
+    // Docker: Fleet's tool ids, where a Dockerfile or a Compose file is.
+    ("docker/", "dockerfile"),
+    ("docker/", "dockercompose"),
 ];
 
 /// The test-to-tested jump (`workspace/test_jump.rs`): offered where a
@@ -3801,6 +3804,24 @@ mod tests {
         assert!(!present(&["README.md"])
             .hidden_language_actions()
             .contains(&"weep/markdown/"));
+    }
+
+    /// Docker (rule 4): its tool and its actions only where a Dockerfile or
+    /// a Compose file is; any other YAML file brings neither.
+    #[test]
+    fn docker_waits_for_one_of_its_files() {
+        for quiet in [present(&["a.txt", "ci.yml"]), present(&[])] {
+            assert!(!quiet.offers(Tool::Docker));
+            assert!(quiet.hidden_language_actions().contains(&"docker/"));
+        }
+        for file in ["Dockerfile", "deploy/compose.yaml"] {
+            let here = present(&[file]);
+            assert!(here.offers(Tool::Docker), "{file}");
+            assert!(
+                !here.hidden_language_actions().contains(&"docker/"),
+                "{file}"
+            );
+        }
     }
 
     /// The Python pack's console (rule 4): its tool and its actions, Fleet's

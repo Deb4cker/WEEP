@@ -86,9 +86,9 @@ current, in the form of `docs/http.md`.
 
 ## What makes the tool show
 
-- `+` and Goto's Tools list Docker only where a Dockerfile or a Compose file is in the workspace
-  (`pack::LANGUAGE_TOOLS`). The actions `docker/new-tool` and `docker/jump-to-tool` run
-  anywhere: the user asked.
+- `+` and Goto, its Tools and its Actions, list Docker only where a Dockerfile or a Compose file
+  is in the workspace (`pack::LANGUAGE_TOOLS`, `pack::LANGUAGE_ACTIONS`). A key bound to
+  `docker/new-tool` or `docker/jump-to-tool` works anywhere: the user asked.
 - Nothing calls `docker` before the tool is shown or a row is started. A tool left open comes
   back with the workspace, as every tool does, and then looks at the daemon.
 - A run icon starts nothing before a click. A cloned workspace's rows run only on one.
@@ -141,7 +141,5 @@ the older builder, which leaves no build cache behind).
 
 ## For the owner
 
-1. Should `docker/jump-to-tool` be in Goto where no Docker file is? It is now; the tool itself is
-   not offered there.
-2. The tool opens on the right, by the Database tool (an estimate); the IDEs have theirs below.
-3. Should deleting a project offer its volumes too (`down --volumes`)? It keeps them now.
+1. The tool opens on the right, by the Database tool (an estimate); the IDEs have theirs below.
+2. Should deleting a project offer its volumes too (`down --volumes`)? It keeps them now.
