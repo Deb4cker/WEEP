@@ -583,6 +583,22 @@ Rung 4 (the debugger, lane `go-debug`): no action and no setting. Names of WEEP'
 | `adapters/dlv` | folder in WEEP's config folder | Where the install link's `go install github.com/go-delve/delve/cmd/dlv@latest` puts `dlv` (`GOBIN`) |
 | `__debug_bin` | file name | The program Delve builds for a `debug` or `test` launch, named by WEEP in the session's own folder (beside the socket), removed with it |
 
+## YAML (`docs/yaml.md`)
+
+Fleet 1.48 has text attribute keys for YAML (used under their names) and no settings key or
+action, so these are WEEP's own.
+
+| Id | Kind | What |
+|---|---|---|
+| `yaml` | bundled pack id, language row id (VS Code's), grammar name, server row id | `packs/yaml`; `weep.packs.disabled` takes it out whole |
+| `weep.yaml.*` | settings, a prefix | The server's `yaml` section over WEEP's defaults (`validate`, `hover`, `completion` and `format.enable` true, `schemaStore.enable` false), under the server's own names (`weep.yaml.customTags`, `weep.yaml.schemas`, ...). `schemaStore`, `kubernetesCRDStore` and the addresses in `schemas` are read from the user's own settings only |
+| `weep.yaml.schemas` | setting, an object of schema to files | yaml-language-server's `yaml.schemas`. A file outside the workspace is read only where the user's own settings name it (as they were when the server started) |
+| `weep.json.schemaDownload.enable` | setting (the JSON server's, reused) | Lets the YAML server's schemas be fetched too, and turns SchemaStore's catalogue on for it unless the user's own `weep.yaml.schemaStore.enable` is `false` |
+| `weep.http.*` | settings, a prefix (the web pack's, reused) | The server's `http` section, without the dead proxy: WEEP answers its requests |
+| `node.confined` | environment name (a server row's `environment`) | A Node.js server that reads files of its workspace alone (`weep_toolchain::node::confined`) |
+| `WEEP_READS` | environment variable of that process | What it may read, a JSON list of paths |
+| `after_initialized` | key of a pack's `[[server]]` | Notifications sent after the handshake |
+
 ## The HTTP client (`docs/http.md`)
 
 Fleet 1.48 has nothing for request files (no plugin, action, key, run.json type, file type or

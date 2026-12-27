@@ -298,6 +298,12 @@ the fixture does not need.
      `markdown/*` edits) is a writer's, not a database's. SQL, CSV and TSV
      are one pack: they are the database tools' languages (`docs/databases.md`), CSV and TSV
      known by name so a result exported or a file a query reads is told from plain text.
+
+   **YAML** (2026-12-27, `docs/yaml.md`) is a bundled pack written as one from the start. Its
+   server row has two parts another pack may use: `after_initialized` (notifications without
+   parameters sent after the handshake) and `environment = "node.confined"` (a Node.js server
+   that reads its workspace's files alone). Its grammar and server are named from another
+   pack's row by `grammar = "yaml"` and `servers = ["yaml"]`.
    - **What a disable does** (`weep.packs.disabled`, the Plugins tab's switch; tests in
      `weep-lang` and `weep-pack` disable each pack and check that only its own rows go, the
      rest in order and unchanged). With a pack on, nothing changes. Off:

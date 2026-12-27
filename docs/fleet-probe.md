@@ -8586,3 +8586,33 @@ gone from its path is the one, by the file system's number and the time it was m
 new path (`weep_search::watch::renamed`). Its tab stays as a deleted file's. Not told: a rename
 while WEEP is not running, a new file written in the old one's place (a checkout), a move out of
 the index.
+
+## YAML: the colours of a file (Linux, `xprobe.py` display 670, scale 2, 2026-12-27)
+
+The YAML pack (`docs/yaml.md`). Fleet 1.48 on small files, Smart Mode off, the dark theme; colours
+read off the shots. `COLOURS` in `crates/weep-syntax/tests/yaml.rs` asserts each. Fleet's status
+bar read "Yaml", its icon a purple "Y".
+
+| Token | Fleet (dark) | WEEP's key |
+| --- | --- | --- |
+| a key, plain or quoted, in `{ }` too | `#82D2CE` | `key.yaml` |
+| a plain value of any kind (word, number, boolean, null, date, `${{ }}`), a single-quoted one, a folded block (`>-`) with its header, `%YAML 1.2`, the text of a `? complex` key | `#AF9CFF` | `value.yaml` |
+| a double-quoted value; its escapes | `#E394DC`; `#82D2CE` | `string`; `string.escape` |
+| a literal block (`|`), its header too | `#E0E1E4` | none |
+| `: , [ ] { } - ? & * ---` | `#E0E1E4` | `punctuation` |
+| an anchor's name; an alias's | `#A8CC7C`; `#E09B70` | `identifier.anchor.yaml`; `identifier.alias.yaml` |
+| `<<` | `#EBC88D` | `punctuation.operator.merge.yaml` |
+| a tag (`!!str`, `!Ref`) | `#CC7C8A` | `schema.yaml` |
+| a comment | `#909191` | `comment` |
+
+**Folds**: a chevron on each pair over several lines and on a `---`; on a list's item none at its
+`- ` row and one at its second row (WEEP: the `- ` row). **Symbols in File**: `{}` a mapping, `[ ]`
+a list, `p` the rest, a list's scalars by their text, its mappings' keys directly under it, the
+documents in one list. **Enter**: after `- uses: a` under the key; after `- plain` a new `- `;
+after a bare `-` at the dash; after `steps:` before a list a new `- `; after `with:` with
+nothing below, the same column (WEEP: a level in); after `- run: |` the dash's column (WEEP: a
+level in). **Markdown**: a `yaml` fence in the code block's one colour, front matter plain (WEEP
+paints both as YAML).
+
+**Estimates**: two spaces where nothing says otherwise; the tui letter `Y` in `icon_red`; Goto's
+three levels. No size was added.

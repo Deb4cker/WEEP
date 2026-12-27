@@ -2554,7 +2554,9 @@ beside the web pack, where it is used most. The HTTP client is built
 (`lane/http-client`, 2026-12-24, `docs/http.md`: the crate `weep-http`, the
 pack `http`, a `weep.http` row per request run by WEEP as its own launcher
 into a run tab; response handler scripts, cookies and history are out);
-Docker is not. C and C++ (CLion), PHP and Ruby
+Docker is not. **YAML** is a pack beside them (`lane yaml`, 2026-12-27,
+`docs/yaml.md`: the grammar, Fleet's colours, yaml-language-server kept from
+the network and from files outside the workspace; rungs 0 and 1). C and C++ (CLion), PHP and Ruby
 are not in the order; PHP and Ruby wait for an install to probe.
 
 **C and C++, rungs 0 to 5** (rungs 0, 1 and 4 a contribution, pull
