@@ -1051,6 +1051,10 @@ impl EditorView {
         let mut shift: isize = 0;
         for change in &candidate.additional {
             let r = self.adjust_range(change.range.clone(), popup.version, cx);
+            // The protocol forbids one over the word itself: it is left out.
+            if r.start < range.end && range.start < r.end {
+                continue;
+            }
             if r.end <= range.start {
                 shift += change.text.chars().count() as isize - (r.end - r.start) as isize;
             }
