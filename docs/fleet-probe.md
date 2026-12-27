@@ -8586,3 +8586,16 @@ gone from its path is the one, by the file system's number and the time it was m
 new path (`weep_search::watch::renamed`). Its tab stays as a deleted file's. Not told: a rename
 while WEEP is not running, a new file written in the old one's place (a checkout), a move out of
 the index.
+
+## C and C++: coverage, sections, CTest's questions (2026-12-27)
+
+Fleet has nothing for any of it; the words and limits are WEEP's own, all estimates. No size or
+colour was added.
+
+| What | Value |
+|---|---|
+| Asking CTest for one test's command | 20 s at most (`testing/cc.rs`, `ASK_LIMIT`); "Asking for the test's command..." dim above the test's output meanwhile; "Cannot debug the test" titles the notification |
+| A GoogleTest program asked for its tests' places | 10 s at most a program (`weep_cmake::discovered`) |
+| Between a Catch2 case and its section in a test's name | ` › ` (`catch2::SECTION`) |
+| Coverage's words | "all the project's tests"; "gcov", "llvm-cov" (the status line's "through"); "The instrumented build failed:" with its errors, 6 at most, else its last 12 lines; "No instrumented program of the project ran, so nothing was counted" |
+| Databases that could not be joined | "The compilation databases were not read" titles the notification |

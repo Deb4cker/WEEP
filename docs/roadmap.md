@@ -2675,9 +2675,8 @@ only where a seam had no place for it.
   `TYPED_TEST`, `TYPED_TEST_P`, Catch2's `TEST_CASE`, `SCENARIO`, the
   template cases, `SECTION` and `GIVEN`/`WHEN`/`THEN`, and the file's
   includes; the C++ row's runner on `weep.cmake` makes each a row of the
-  file's project, narrowed by the framework's own filter. Coverage: not
-  taken (the seam's `Coverer` would take it; gcov's or llvm-cov's lcov
-  through a build folder of its own was more than cheap).
+  file's project, narrowed by the framework's own filter. Coverage: below
+  ("What was left").
 - The cheap items of the "Not there" list. clangd's
   `textDocument/switchSourceHeader` as `weep/switch-source-header` (Fleet
   has no id; in Goto's Actions only where a language present has clangd,
@@ -2705,9 +2704,7 @@ only where a seam had no place for it.
   place and values, a target debugged from `main`'s icon (built, lldb-dap
   launched, stopped at a breakpoint in `main` with its frames),
   Switch Header/Source from `geometry.c` to `geometry.h`, the `#if 0`
-  lines in the comment's colour. Not seen: the tui skin, presets in the
-  app, Catch2 and CTest in the app (tested against the real tools only),
-  macOS and Windows (nothing of this ran there; MSVC's lines and `.exe`
+  lines in the comment's colour. Not seen: macOS and Windows (nothing of this ran there; MSVC's lines and `.exe`
   artifacts are unit tests; for Windows it compiles and its unit tests
   pass under Wine, 2026-12-20, `docs/platform-checks.md`).
 - **The quiet test** (2026-12-14, `tools/fleet-probe/quiet.py`, the
@@ -2729,18 +2726,65 @@ only where a seam had no place for it.
   leaves it plain); in the symbols a qualified function whose class or
   namespace the file does not declare is told as a method, and overloads
   declared without parameter names pair with their definitions by count;
-  coverage of C and C++ tests; a CMake grammar (CMake's files are plain
-  text with `#` comments); Fleet's `lsp.clangd.compilation.databases`;
-  clangd's AST view; Catch2's sections as rows of the Tests tool;
-  CTest's names of `gtest_discover_tests` (by value) matching the
-  binary's; a CTest test's debug row asks `ctest --show-only` on the
-  main thread; an install of clangd. On macOS CI's tests ran for rungs 0,
+  a CMake grammar (CMake's files are plain text with `#` comments);
+  clangd's AST view; an install of clangd; coverage with MSVC and
+  clang-cl; `catch_discover_tests`' names matched to their source lines
+  (a Catch2 listing would give them, as GoogleTest's does); clangd is told
+  of a preset's folder when it starts, so after the first configure Smart
+  Mode has to be restarted for its flags. On macOS CI's tests ran for rungs 0,
   1 and 4 (the clangd test failed there and was mended, not run again);
   on Windows every rung compiles (from Linux, `tools/windows/cross.sh`) and
   the gpui-free crates' tests pass under Wine (2026-12-20; the real tools'
   skip), nothing has run on Windows itself; with Visual Studio's generator
   CMake writes no `compile_commands.json`, so clangd likely has no flags
   there (to be seen); `docs/platform-checks.md` lists what to look at.
+
+**C and C++: what was left** (2026-12-27). Four items of the "Not there"
+list above.
+
+- A CTest test's debug row no longer asks `ctest --show-only` on the main
+  thread. The tool asked it at every frame while such a test was selected
+  (to know whether Debug is enabled), not on the click alone. A runner now
+  says so in its own field (`Runner::debug_ask`, beside `debug_one`, which
+  starts nothing): the click asks on a worker thread for at most 20 s
+  (`weep_run::ask`), the tool says that it asks, a failure is a
+  notification, and another row, run or debug session gives the question up
+  and stops `ctest`.
+- Fleet's `lsp.clangd.compilation.databases` (`weep_cmake::databases`,
+  `workspace/smart/databases.rs`). Its form is from Fleet's own
+  documentation in the inventory; what a relative path is against is not
+  said there (the workspace folder, WEEP's choice). One file is given to
+  clangd as its folder, several are joined in WEEP's cache on a worker
+  thread before clangd starts. A workspace's list reaches only files inside
+  the workspace; it adds no argument but the folder.
+- Coverage (`weep_cmake::cover`, `weep_run::testing::cc::cover`): the
+  common `Coverer` for `weep.cmake` test programs and `weep.ctest`. An
+  instrumented build in `<build folder>-weep-coverage`, the user's folder
+  only read; the flags come in through `CMAKE_PROJECT_INCLUDE`, so presets
+  and every generator work; GCC's result through `gcov`'s JSON, Clang's
+  through `llvm-profdata` and `llvm-cov`'s lcov. A tool that is missing or
+  of another version than the compiler is said with what installs it, MSVC
+  and clang-cl are refused by name.
+- Catch2's sections are rows inside their case (`TestPath::within`), with
+  their own result, failure, place and debug row. CTest's names of
+  `gtest_discover_tests` are matched to the program's own by the test's
+  command, and go to the `TEST` line (`weep_cmake::discovered`).
+- Found on the way: a test run that configured the project did not have the
+  CMake tool read its targets, as a run tab's end does. It does now.
+- Tested against the real tools on Linux: CMake 4.1.6, GCC 15.3 with gcov,
+  Clang 21.1.8 with LLVM's tools, GoogleTest 1.17.0, Catch2 3.14.0. Seen in
+  the app (`xprobe.py`, release build, a project with presets, GoogleTest,
+  Catch2 and CTest): coverage of all tests through the first preset with
+  GCC, its marks in the editor and the failed test's name in the tool; the
+  CTest row in the Tests tool, a discovered test's row going to its `TEST`
+  line, the same test debugged to a breakpoint in its body, the
+  notification where `ctest` no longer lists it; Catch2's sections nested;
+  two databases joined for clangd from a workspace's settings; in the tui
+  skin the CTest and Catch2 runs, coverage, and the CMake tool's targets
+  and presets, the other preset chosen. Unit-tested or tested against the
+  tools only: Clang's coverage, the question's time limit and "Asking for
+  the test's command..." (CTest answers too fast to see it), a section
+  debugged. Nothing of it ran on macOS or Windows.
 
 **jig, rungs 0 and 1** (2026-12-13). jig is a command runner of the
 owner's (its own repository, beside this one); its files are `jigfile`,
