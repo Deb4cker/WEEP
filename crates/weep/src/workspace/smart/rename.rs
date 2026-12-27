@@ -316,6 +316,26 @@ fn edit_of(answer: Result<Value, ResponseError>) -> Result<lsp::WorkspaceEdit, S
     edit.ok_or_else(|| "The server has nothing to rename".to_string())
 }
 
+/// Folders whose files a package manager wrote.
+const INSTALLED: [&str; 2] = ["node_modules", "site-packages"];
+
+/// The first installed package's file `edit` would change, for a rename
+/// begun in a file that is none itself: vtsls renames an attribute
+/// (`href`) or a library's name in the library's own files too.
+fn installed(edit: &lsp::WorkspaceEdit, from: &Path) -> Option<PathBuf> {
+    let is = |path: &Path| {
+        path.components()
+            .any(|c| INSTALLED.iter().any(|name| c.as_os_str() == *name))
+    };
+    if is(from) {
+        return None;
+    }
+    weep_lsp::workspace_edit_files(edit)
+        .iter()
+        .filter_map(|file| weep_lsp::path(&file.uri))
+        .find(|path| is(path))
+}
+
 impl Workspace {
     /// The text the server at `ix` has of `path` beside the one open here,
     /// as `file_state` has it.
@@ -801,6 +821,7 @@ impl Workspace {
         })
         .detach();
         let Target {
+            path,
             uri,
             position,
             asked,
@@ -820,6 +841,14 @@ impl Workspace {
                 let _ = answered.send(());
                 match (edit_of(answer), this.running(server)) {
                     (Ok(edit), Some(server)) => {
+                        if let Some(file) = installed(&edit, &path) {
+                            let file = relative_display(&this.root, &file);
+                            let message = format!(
+                                "Not renamed: it would also change {file}, an installed package's file"
+                            );
+                            this.notify_error("Rename", message, cx);
+                            return;
+                        }
                         // It tells the user itself when it refuses.
                         let source = Source::Answer(&asked);
                         let _ = this.apply_workspace_edit(server, &edit, source, cx);
@@ -1071,6 +1100,30 @@ mod tests {
         assert_eq!(refused.unwrap_err(), "Invalid name");
         assert!(edit_of(Ok(Value::Null)).is_err());
         assert!(edit_of(Ok(json!("?"))).is_err());
+    }
+
+    #[test]
+    fn a_rename_never_reaches_into_an_installed_package() {
+        let edit = |files: &[&str]| -> lsp::WorkspaceEdit {
+            let one = json!([{"range": {"start": {"line": 0, "character": 0},
+                "end": {"line": 0, "character": 1}}, "newText": "x"}]);
+            let changes: serde_json::Map<String, Value> = files
+                .iter()
+                .map(|f| (format!("file:///w/{f}"), one.clone()))
+                .collect();
+            serde_json::from_value(json!({ "changes": changes })).unwrap()
+        };
+        let own = Path::new("/w/src/App.vue");
+        assert_eq!(installed(&edit(&["src/App.vue", "src/a.ts"]), own), None);
+        let types = "node_modules/@vue/runtime-dom/dist/runtime-dom.d.ts";
+        assert!(installed(&edit(&["src/App.vue", types]), own).is_some());
+        // A name that only holds the word is the user's own folder.
+        assert_eq!(installed(&edit(&["my_node_modules/a.ts"]), own), None);
+        // Asked for in a package's own file, it is what the user wants.
+        assert_eq!(
+            installed(&edit(&[types]), &Path::new("/w").join(types)),
+            None
+        );
     }
 
     fn stroke(key: &str, key_char: Option<&str>, mods: gpui::Modifiers) -> Keystroke {
