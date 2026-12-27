@@ -4,7 +4,7 @@ Built on 2026-12-24 by `lane/http-client`. This is the record of the HTTP client
 (`docs/roadmap.md`, "What the IDEs share, and its form in WEEP": "The HTTP client | None |
 Missing"; "Services (L: Docker under Fleet's `docker/*` ids, an HTTP client) goes beside the web
 pack"): `.http` and `.rest` files whose requests run on a click, as every JetBrains IDE has it.
-Docker is not part of it (no Docker on this machine). It holds the sources, the decisions, each
+Docker is not part of it (`docs/docker.md`). It holds the sources, the decisions, each
 step as built, what makes the tool show, the network, the ids, what was seen, what is left and
 what is out. Keep it current, in the form of `docs/go.md`.
 
@@ -665,7 +665,7 @@ private file with unsaved text (tested by its path only).
 - The handler script's layer is JavaScript without the client's globals:
   nothing is said of them, and nothing is run.
 - macOS and Windows: not run (`docs/platform-checks.md`, "The HTTP client").
-- Docker and the other Services rows are not part of this.
+- The other Services rows are not part of this (Docker: `docs/docker.md`).
 
 ## Out, and why
 
@@ -688,4 +688,4 @@ private file with unsaved text (tested by its path only).
   request", live templates.
 - **The command line client** (`ijhttp`): WEEP's launcher is not a tool for scripts.
 - **The Services tree**: responses live in run tabs.
-- **Docker** (not this lane's: no Docker on this machine).
+- **Docker** (not this lane's: `docs/docker.md`).

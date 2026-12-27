@@ -1205,6 +1205,21 @@ macOS (the marks, the questions and the undo were seen there when it was built):
 3. `cmd+q` from the Dock with a program running: it cannot be refused
    (`workspace/closing.rs`); note what is lost.
 
+## Docker
+
+Built and looked at on Linux (2026-12-27, `docs/docker.md`); nothing of it was run on macOS or
+Windows. Docker Desktop is enough.
+
+1. `WEEP_TEST_DOCKER=1 cargo test -p weep-docker` with a static Linux busybox named by
+   `WEEP_TEST_BUSYBOX`; nothing named `weep-test-` may be left after it.
+2. The tool with Docker Desktop stopped: "Docker is not running", not the raw error alone;
+   started, the tree comes by itself within some seconds.
+3. Stop on a `docker-run` row and on a `docker-compose-up` row: `docker ps` shows neither. On
+   Windows the second goes through `docker compose stop`.
+4. **No console window** on Windows from the lists, `docker events` or a stop.
+5. Open Shell, and an inspection, whose file goes with its tab.
+6. macOS: WEEP started from the Dock has a short `PATH`; is `docker` found?
+
 ## The HTTP client
 
 Built and looked at on Linux (2026-12-24, `docs/http.md`); nothing of it was run on macOS or

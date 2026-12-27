@@ -1008,7 +1008,7 @@ means built; "Rust" means built for Rust alone and to be made common.
 | Live and postfix templates | Fleet's `insert-snippet`, snippets in completion, `weep/insert-live-template` | Have; postfix templates as far as the server sends them |
 | Refactor This | The editor menu's Refactor rows, from the server's code actions | Have, as far as each server goes |
 | Database tools and the data grid | None | Missing (its own milestone) |
-| Services (running things, Docker, databases, servers in one tree) | Fleet's `docker/*` ids; nothing built | Missing |
+| Services (running things, Docker, databases, servers in one tree) | Fleet's `docker/*` ids: the Docker tool, its three run types, Dockerfiles and Compose files (`docs/docker.md`); the Database tool; runs in run tabs | Docker: have (2026-12-27); one tree over them all: missing |
 | The HTTP client | None; WEEP's own `weep.http` run type, a request file's run icons, the run tool's tab (`docs/http.md`) | Have (2026-12-24): requests, environments, the response as text and as a coloured document, editing help; no scripts, cookies or history |
 | The IntelliJ keymap | Fleet's `intellij` preset | Have; WEEP's own actions take IntelliJ's default chords in that preset |
 
@@ -1085,8 +1085,8 @@ Kotlin pack probed, planned and built to rung 5 ("The packs", below). The
 order's seven packs are so each built to rung 5 or beyond on Linux. Next:
 the owner's open choices of the day's packs (`docs/java.md`,
 `docs/csharp.md` and `docs/go.md`, each "For the owner"), their checks on
-macOS and Windows (`docs/platform-checks.md`), then Services and the
-packs' rung 6 items. M13, the terminal's program status and safe
+macOS and Windows (`docs/platform-checks.md`), then what is left of
+Services (one tree over them) and the packs' rung 6 items. M13, the terminal's program status and safe
 closing, was built outside that order (2026-12-23).
 
 On 2026-12-24 seven lanes were built and joined (`int/2026-12-24`): M13
@@ -2554,7 +2554,10 @@ beside the web pack, where it is used most. The HTTP client is built
 (`lane/http-client`, 2026-12-24, `docs/http.md`: the crate `weep-http`, the
 pack `http`, a `weep.http` row per request run by WEEP as its own launcher
 into a run tab; response handler scripts, cookies and history are out);
-Docker is not. C and C++ (CLion), PHP and Ruby
+Docker is built too (`lane/docker`, 2026-12-27, `docs/docker.md`: the crate
+`weep-docker` over the `docker` program, the Docker tool, Fleet's
+`docker-build`, `docker-run` and `docker-compose-up` rows, the pack
+`docker`; macOS and Windows not run). C and C++ (CLion), PHP and Ruby
 are not in the order; PHP and Ruby wait for an install to probe.
 
 **C and C++, rungs 0 to 5** (rungs 0, 1 and 4 a contribution, pull

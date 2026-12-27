@@ -8586,3 +8586,16 @@ gone from its path is the one, by the file system's number and the time it was m
 new path (`weep_search::watch::renamed`). Its tab stays as a deleted file's. Not told: a rename
 while WEEP is not running, a new file written in the old one's place (a checkout), a move out of
 the index.
+
+## Docker (2026-12-27): no new size, estimates of place and colour
+
+Fleet's Docker tool was never seen with a daemon, so the tool uses measured forms (the Symbols
+tool's rows, the Tests tool's title row, the empty tool) and adds no constant. Estimates:
+
+| What | Value |
+|---|---|
+| Where the tool opens | the right panel, as the Database tool |
+| Action titles | "Jump to Docker Tool", "New Docker Tool", in the form of Fleet's other tools; "Delete Docker Item" |
+| A container's icon | running `icon.green`; paused, restarting, removing `icon.yellow`; unhealthy, dead `icon.red`; else `icon.secondary`; tui `●` up, `○` not |
+| Other tui glyphs | `≡` project, `◆` image, `■` volume, `◇` network; a Dockerfile and a Compose file `D` in `icon.blue` |
+| A Dockerfile's colours (`weep-syntax`'s `docker.rs`) | instructions `keyword`, an image's name `type`, its tag and digest `string`, a stage's name `variable`, `--options` `attribute`, `ARG` and `ENV` names and `$name` `variable`, label keys `property`, ports `number`, strings and heredocs `string`; Fleet's not measured |
