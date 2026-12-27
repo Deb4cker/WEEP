@@ -504,18 +504,18 @@ fn state_file() -> Option<PathBuf> {
 /// left alone, and not written over.
 fn restore(cx: &mut App) {
     let Some(path) = state_file() else {
+        cx.global_mut::<ConfigState>().kept.nowhere();
         return;
     };
     let Some(text) = cx.global_mut::<ConfigState>().kept.read(&path) else {
         return;
     };
-    let now = with(cx, |helix, _| {
-        if let Some(text) = &text {
-            helix.restore(text);
-        }
-        helix.persist()
+    let (taken, now) = with(cx, |helix, _| {
+        // An empty file holds nothing to keep.
+        let text = text.filter(|t| !t.is_empty());
+        (text.is_none_or(|t| helix.restore(&t)), helix.persist())
     });
-    cx.global_mut::<ConfigState>().kept.known(now);
+    cx.global_mut::<ConfigState>().kept.known(&path, taken, now);
 }
 
 /// Writes the state if it changed, while Helix mode and `persistState` are

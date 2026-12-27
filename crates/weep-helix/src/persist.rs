@@ -118,7 +118,10 @@ impl Helix {
     /// the registers and histories it names. False for a text of another
     /// format, which changes nothing.
     pub fn restore(&mut self, text: &str) -> bool {
-        let Some(rest) = text.strip_prefix(HEADER).and_then(|r| r.strip_prefix('\n')) else {
+        let Some(rest) = text
+            .strip_prefix(HEADER)
+            .and_then(|r| r.strip_prefix("\r\n").or_else(|| r.strip_prefix('\n')))
+        else {
             return false;
         };
         let mut registers: BTreeMap<char, Vec<String>> = BTreeMap::new();
