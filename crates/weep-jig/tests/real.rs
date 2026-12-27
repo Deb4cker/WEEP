@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use weep_jig::read::{Jigfile, Module};
+#[cfg(unix)]
 use weep_jig::rows::Fields;
 
 fn jig(args: &[&str], dir: &Path) -> Option<Output> {

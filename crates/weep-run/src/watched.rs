@@ -200,6 +200,7 @@ impl From<&Command> for CargoCommand {
 mod tests {
     use super::*;
     use std::path::Path;
+    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     fn shell(text: &str) -> CargoCommand {
