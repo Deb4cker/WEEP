@@ -162,12 +162,18 @@ mod tests {
             build("Dockerfile", json!("-t a:b --no-cache --build-arg 'X=1 2'")),
             "build|-f|Dockerfile|-t|a:b|--no-cache|--build-arg|X=1 2|."
         );
-        assert_eq!(build("api/Dockerfile", json!([])), "build|-f|api/Dockerfile|api");
+        assert_eq!(
+            build("api/Dockerfile", json!([])),
+            "build|-f|api/Dockerfile|api"
+        );
         assert_eq!(
             build("api/Dockerfile", json!("-q --tag=x ..")),
             "build|-f|api/Dockerfile|-q|--tag=x|.."
         );
-        assert_eq!(line(json!({"type": BUILD, "name": "b"})), "build|-f|Dockerfile|.");
+        assert_eq!(
+            line(json!({"type": BUILD, "name": "b"})),
+            "build|-f|Dockerfile|."
+        );
         // Run somewhere else, its files are the workspace's still.
         let moved = line(json!({"type": BUILD, "name": "b", "file": "a/D", "workingDir": "sub"}));
         let root = Path::new("/w").join("a/D");
@@ -177,11 +183,12 @@ mod tests {
     #[test]
     fn a_run_is_its_options_then_the_image() {
         assert_eq!(
-            line(json!({"type": RUN, "name": "r", "imageIdOrName": "a:b", "runOptions": "--rm -p 1:1"})),
+            line(
+                json!({"type": RUN, "name": "r", "imageIdOrName": "a:b", "runOptions": "--rm -p 1:1"})
+            ),
             "run|--rm|-p|1:1|a:b"
         );
-        let bare: RunConfig =
-            serde_json::from_value(json!({"type": RUN, "name": "r"})).unwrap();
+        let bare: RunConfig = serde_json::from_value(json!({"type": RUN, "name": "r"})).unwrap();
         let said = bare.command(Path::new("/w"), None).unwrap_err();
         assert!(said.contains("imageIdOrName"), "{said}");
     }

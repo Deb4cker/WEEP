@@ -127,6 +127,9 @@ bundle!(
     "icons/weep/stacks.svg",
     // The databases pack: the Database tool's marks (`database_tool.rs`).
     "icons/weep/database.svg",
+    // The Docker tool's container and image (`docker_tool.rs`), WEEP's own.
+    "icons/weep/docker.svg",
+    "icons/weep/layers.svg",
     "icons/weep/table.svg",
     "icons/weep/column.svg",
     "icons/weep/key.svg",
@@ -600,6 +603,8 @@ pub fn file_icon(name: &str) -> &'static str {
         Some("java-properties") => "expui/fileTypes/properties",
         // The HTTP client's request files: WEEP's own outline.
         Some("http") => "weep/file-http",
+        // Docker: the expui set's, a Compose file's too (`docs/docker.md`).
+        Some("dockerfile" | "dockercompose") => "expui/fileTypes/docker",
         Some("sql") => "expui/fileTypes/sql",
         Some("csv" | "tsv") => "expui/fileTypes/csv",
         _ => match ext.as_str() {
@@ -691,6 +696,10 @@ mod tests {
             ("font.ttf", "expui/fileTypes/font"),
             ("Dockerfile", "expui/fileTypes/docker"),
             ("app.dockerfile", "expui/fileTypes/docker"),
+            ("Dockerfile.dev", "expui/fileTypes/docker"),
+            ("compose.yaml", "expui/fileTypes/docker"),
+            ("docker-compose.test.yml", "expui/fileTypes/docker"),
+            ("other.yaml", "expui/fileTypes/yaml"),
             (".gitignore", "expui/fileTypes/gitignore"),
             (".editorconfig", "expui/fileTypes/editorConfig"),
             ("Program.cs", "weep/file-csharp"),

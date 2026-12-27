@@ -73,6 +73,8 @@ pub(super) fn tool_side(tool: Tool) -> Side {
         // The databases pack (estimate, Fleet has no such tool): what
         // describes a database on the right, the file tree staying in view.
         Tool::Database => Side::Right,
+        // Beside it, for the same reason (estimate: Fleet's place unseen).
+        Tool::Docker => Side::Right,
         // What a run gave, below with the run-time tools (estimate).
         Tool::QueryOutput => Side::Bottom,
         Tool::PythonConsole | Tool::FsharpConsole | Tool::DotnetPackages => Side::Bottom,

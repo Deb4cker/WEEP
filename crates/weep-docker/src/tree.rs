@@ -41,7 +41,10 @@ pub enum Key {
     /// A container by its id.
     Container(String),
     /// An image by its id and, where it has one, this name of it.
-    Image { id: String, name: Option<String> },
+    Image {
+        id: String,
+        name: Option<String>,
+    },
     Volume(String),
     /// A network by its id.
     Network(String),
@@ -87,11 +90,7 @@ fn container_row(container: &Container, depth: usize, label: String) -> Row {
         key: Key::Container(container.id.clone()),
         depth,
         label,
-        detail: join(&[
-            &container.state.words(),
-            &container.image,
-            &container.ports,
-        ]),
+        detail: join(&[&container.state.words(), &container.image, &container.ports]),
         state: Some(container.state),
         open: None,
     }
@@ -193,7 +192,11 @@ pub fn rows(snapshot: &Snapshot, toggled: &HashSet<Key>, filter: &str) -> Vec<Ro
             .map(|i| {
                 let name = i.reference();
                 let label = name.clone().unwrap_or_else(|| short(&i.id).into());
-                let id = if name.is_some() { short(&i.id) } else { "no name" };
+                let id = if name.is_some() {
+                    short(&i.id)
+                } else {
+                    "no name"
+                };
                 let detail = join(&[&i.size, id]);
                 let id = i.id.clone();
                 leaf(Key::Image { id, name }, label, detail)
@@ -207,7 +210,13 @@ pub fn rows(snapshot: &Snapshot, toggled: &HashSet<Key>, filter: &str) -> Vec<Ro
         snapshot
             .volumes
             .iter()
-            .map(|v| leaf(Key::Volume(v.name.clone()), v.name.clone(), v.driver.clone()))
+            .map(|v| {
+                leaf(
+                    Key::Volume(v.name.clone()),
+                    v.name.clone(),
+                    v.driver.clone(),
+                )
+            })
             .filter(&keeps)
             .collect(),
     );

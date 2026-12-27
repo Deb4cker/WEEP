@@ -339,6 +339,9 @@ impl Workspace {
         if weep_run::http::is_row(&config.kind) {
             weep_run::http::apply(&mut command, &self.http_start(cx));
         }
+        // Docker: the program the user's own settings name.
+        let docker = Self::settings(cx).docker_executable_path();
+        weep_run::docker::apply(&config.kind, &mut command, docker);
         Ok(command)
     }
 

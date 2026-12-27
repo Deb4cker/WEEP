@@ -98,6 +98,7 @@ impl Workspace {
             Tool::DotnetPackages => self.dotnet.packages.read(cx).focus_handle(cx),
             // The databases pack: the Database tool's tree.
             Tool::Database => self.databases.tool.read(cx).focus_handle(cx),
+            Tool::Docker => self.docker.tool.read(cx).focus_handle(cx),
             // M12: the Symbols in File tool's tree.
             Tool::Structure => self.structure.read(cx).focus_handle(cx),
             Tool::QueryOutput => self.console.output.read(cx).focus_handle(cx),

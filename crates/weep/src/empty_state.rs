@@ -38,14 +38,15 @@ pub struct EmptyButton {
     pub on_click: OnClick,
 }
 
-/// One empty tool's content.
-pub struct EmptyState {
+/// One empty tool's content; its description a literal, or words made at
+/// run time (`D`: what the Docker tool was refused with).
+pub struct EmptyState<D = &'static str> {
     /// The Fleet skin's icon (an `assets::icon` path).
     pub icon: &'static str,
     /// The tui skin's glyph for it.
     pub glyph: &'static str,
     pub title: &'static str,
-    pub description: &'static str,
+    pub description: D,
     pub button: Option<EmptyButton>,
 }
 
@@ -115,7 +116,7 @@ fn fleet_button(b: EmptyButton, theme: &Theme, m: &Metrics) -> gpui::Stateful<gp
         })
 }
 
-impl EmptyState {
+impl<D: Into<SharedString>> EmptyState<D> {
     /// The Fleet skin: fills its parent and centres the block in it.
     pub fn fleet(self, theme: &Theme, m: &Metrics) -> AnyElement {
         self.fleet_with(Vec::new(), theme, m)
@@ -172,7 +173,7 @@ impl EmptyState {
                             .mt(px(m.empty_tool_gap_title))
                             .line_height(px(m.empty_panel_text_line))
                             .text_color(theme.text_tertiary)
-                            .child(self.description),
+                            .child(self.description.into()),
                     )
                     .children(button)
                     .children(more),
@@ -195,10 +196,8 @@ impl EmptyState {
         rows: usize,
         theme: &Theme,
     ) -> AnyElement {
-        let lines = wrap(
-            self.description,
-            TUI_WIDTH.min(cols.saturating_sub(2)).max(1),
-        );
+        let description: SharedString = self.description.into();
+        let lines = wrap(&description, TUI_WIDTH.min(cols.saturating_sub(2)).max(1));
         let height = 3
             + lines.len()
             + if self.button.is_some() { 2 } else { 0 }

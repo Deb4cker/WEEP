@@ -37,6 +37,7 @@ mod desktop_entry; // Linux: the desktop entry and icon, on the user's word
 mod dialog;
 mod diff_view;
 mod disassembly_tool; // M9: the Disassembly tool (the dap lane)
+mod docker_tool; // the Docker tool (docs/docker.md)
 mod document;
 mod dotnet_debug; // the C# and F# pack's rung 4: .NET rows for netcoredbg, built first or attached
 mod drag_ghost;
@@ -679,6 +680,7 @@ fn main() {
             editor::bind_keys(cx);
             file_tree::bind_keys(cx);
             pack_tool::bind_keys(cx);
+            docker_tool::bind_keys(cx);
             input::bind_keys(cx);
             find::bind_keys(cx);
             terminal::bind_keys(cx);

@@ -658,6 +658,8 @@ pub fn file_glyph(name: &str, theme: &Theme) -> (&'static str, Hsla) {
         // The HTTP client's request files: their letter, in green (an
         // estimate).
         Some("http") => ("H", theme.icon_green),
+        // Docker's two files: the letter, in blue (an estimate).
+        Some("dockerfile" | "dockercompose") => ("D", theme.icon_blue),
         _ => match crate::assets::extension(name).as_str() {
             "json5" => ("{", theme.icon_green),
             "lock" => ("■", theme.text_tertiary),

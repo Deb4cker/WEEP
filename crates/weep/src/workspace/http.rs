@@ -130,6 +130,26 @@ fn really_in(path: &Path, dir: &Path) -> bool {
 /// A response document's file name for the run named `run`: the name
 /// with what a file name cannot hold replaced.
 fn response_file_name(run: &str) -> String {
+    let name = file_stem(run);
+    let name = name.strip_suffix(".http").unwrap_or(&name);
+    let name = name.strip_suffix(".rest").unwrap_or(name);
+    if name.is_empty() {
+        "response.http".to_string()
+    } else {
+        format!("{name} response.http")
+    }
+}
+
+/// The file name of what Docker knows of the object named `name`
+/// (`workspace/docker.rs`), kept as a response is.
+pub(super) fn inspection_file_name(name: &str) -> String {
+    format!("{} inspect.json", file_stem(name))
+        .trim_start()
+        .to_string()
+}
+
+/// `name` with what a file name cannot hold replaced, and cut.
+fn file_stem(run: &str) -> String {
     let mut name: String = run
         .chars()
         .map(|c| {
@@ -141,14 +161,7 @@ fn response_file_name(run: &str) -> String {
         })
         .collect();
     name.truncate(name.char_indices().nth(60).map_or(name.len(), |(b, _)| b));
-    let name = name.trim().trim_matches('.');
-    let name = name.strip_suffix(".http").unwrap_or(name);
-    let name = name.strip_suffix(".rest").unwrap_or(name);
-    if name.is_empty() {
-        "response.http".to_string()
-    } else {
-        format!("{name} response.http")
-    }
+    name.trim().trim_matches('.').to_string()
 }
 
 /// The rows of a response document's status lines: where its headers
@@ -294,9 +307,13 @@ fn is_folder_name(name: &str) -> bool {
         .is_some_and(|(pid, n)| number(pid) && number(n))
 }
 
-/// Whether [`response_file_name`] gives such a name.
+/// Whether [`response_file_name`] or [`inspection_file_name`] gives such a
+/// name.
 fn is_response_name(name: &str) -> bool {
-    name == "response.http" || name.ends_with(" response.http")
+    ["response.http", "inspect.json"].iter().any(|kept| {
+        name.strip_suffix(kept)
+            .is_some_and(|n| n.is_empty() || n.ends_with(' '))
+    })
 }
 
 /// Whether two paths name one file.
@@ -730,27 +747,10 @@ impl Workspace {
         let Some(text) = weep_http::show::response_document(&output) else {
             return;
         };
-        let Some(dir) = responses_dir() else {
-            self.notify_error(
-                "Cannot open the response",
-                "WEEP has no cache folder to keep it in".to_string(),
-                cx,
-            );
+        let name = response_file_name(&name);
+        let Some(path) = self.open_kept_text("Cannot open the response", &name, &text, cx) else {
             return;
         };
-        let path = match write_response(&dir, &response_file_name(&name), &text) {
-            Ok(path) => path,
-            Err(e) => {
-                self.notify_error(
-                    "Cannot open the response",
-                    format!("{}: {e}", dir.display()),
-                    cx,
-                );
-                return;
-            }
-        };
-        self.record_history(cx);
-        self.open_path(path.clone(), false, cx);
         let editor = self
             .active_editor()
             .filter(|e| e.read(cx).path(cx).as_deref() == Some(path.as_path()))
@@ -765,6 +765,34 @@ impl Workspace {
             });
         }
         self.focus_active_editor(cx);
+    }
+
+    /// Opens `text` as a response document is opened: a read-only file of
+    /// the owner's alone in WEEP's cache, gone with its tab. `failed` is
+    /// the title a failure is said under.
+    pub(super) fn open_kept_text(
+        &mut self,
+        failed: &str,
+        name: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
+        let Some(dir) = responses_dir() else {
+            let why = "WEEP has no cache folder to keep it in".to_string();
+            self.notify_error(failed, why, cx);
+            return None;
+        };
+        match write_response(&dir, name, text) {
+            Ok(path) => {
+                self.record_history(cx);
+                self.open_path(path.clone(), false, cx);
+                Some(path)
+            }
+            Err(e) => {
+                self.notify_error(failed, format!("{}: {e}", dir.display()), cx);
+                None
+            }
+        }
     }
 
     /// A document no tab shows any more: a response document's file goes
@@ -1153,6 +1181,15 @@ mod tests {
         assert_eq!(response_file_name("../.."), "_ response.http");
         assert_eq!(response_file_name(""), "response.http");
         assert!(response_file_name(&"x".repeat(500)).len() < 80);
+        // Docker's inspections are kept and swept the same way.
+        assert_eq!(
+            inspection_file_name("shop-web-1"),
+            "shop-web-1 inspect.json"
+        );
+        assert_eq!(inspection_file_name("a/b:1"), "a_b_1 inspect.json");
+        assert!(is_response_name(&inspection_file_name("../..")));
+        assert!(is_response_name(&inspection_file_name("")));
+        assert!(!is_response_name("not-inspect.json"));
         assert_eq!(
             status_rows("HTTP/1.1 200 OK\na: b\n\nHTTP/1.1 500 in a body\n"),
             [0]

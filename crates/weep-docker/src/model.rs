@@ -113,9 +113,7 @@ impl Container {
     }
 
     fn number(&self) -> u32 {
-        self.label(NUMBER)
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(0)
+        self.label(NUMBER).and_then(|n| n.parse().ok()).unwrap_or(0)
     }
 }
 
@@ -174,9 +172,7 @@ pub struct Project<'a> {
     pub containers: Vec<&'a Container>,
 }
 
-const CONTAINERS: &[&str] = &[
-    "ID", "Names", "Image", "State", "Status", "Ports", "Labels",
-];
+const CONTAINERS: &[&str] = &["ID", "Names", "Image", "State", "Status", "Ports", "Labels"];
 const IMAGES: &[&str] = &["ID", "Repository", "Tag", "Size"];
 const VOLUMES: &[&str] = &["Name", "Driver"];
 const NETWORKS: &[&str] = &["ID", "Name", "Driver"];
@@ -375,20 +371,28 @@ pub(crate) mod tests {
     pub(crate) fn sample() -> Snapshot {
         let mut s = Snapshot {
             containers: containers(concat!(
-                r#"{"ID":"e341662f99cd","Names":"weep-b","Image":"img","State":"created","Status":"Created","Ports":"","Labels":"cc.weep.test=1"}"#, "\n",
+                r#"{"ID":"e341662f99cd","Names":"weep-b","Image":"img","State":"created","Status":"Created","Ports":"","Labels":"cc.weep.test=1"}"#,
+                "\n",
                 "WARNING: something the CLI says\n",
-                r#"{"ID":"882d15864bf1","Names":"weep-a","Image":"img","State":"running","Status":"Up Less than a second","Ports":"127.0.0.1:18099->80/tcp","Labels":""}"#, "\n",
-                r#"{"ID":"a1f74c5d13c6","Names":"shop-web-1","Image":"img","State":"running","Status":"Up 3 seconds (unhealthy)","Ports":"","Labels":"com.docker.compose.project=shop,com.docker.compose.project.config_files=/w/a.yaml,/w/b.yaml,com.docker.compose.service=web,com.docker.compose.container-number=1"}"#, "\n",
-                r#"{"ID":"9ff7373da831","Names":"shop-db-1","Image":"img","State":"exited","Status":"Exited (137) 2 hours ago","Ports":null,"Labels":"com.docker.compose.project=shop,com.docker.compose.service=db"}"#, "\n",
+                r#"{"ID":"882d15864bf1","Names":"weep-a","Image":"img","State":"running","Status":"Up Less than a second","Ports":"127.0.0.1:18099->80/tcp","Labels":""}"#,
+                "\n",
+                r#"{"ID":"a1f74c5d13c6","Names":"shop-web-1","Image":"img","State":"running","Status":"Up 3 seconds (unhealthy)","Ports":"","Labels":"com.docker.compose.project=shop,com.docker.compose.project.config_files=/w/a.yaml,/w/b.yaml,com.docker.compose.service=web,com.docker.compose.container-number=1"}"#,
+                "\n",
+                r#"{"ID":"9ff7373da831","Names":"shop-db-1","Image":"img","State":"exited","Status":"Exited (137) 2 hours ago","Ports":null,"Labels":"com.docker.compose.project=shop,com.docker.compose.service=db"}"#,
+                "\n",
             )),
             images: images(concat!(
-                r#"{"ID":"sha256:41cc7e0ccb7c9aaa4b8d","Repository":"<none>","Tag":"<none>","Size":"1.41MB"}"#, "\n",
-                r#"{"ID":"sha256:77cc7e0ccb7c9aaa4b8d","Repository":"img","Tag":"latest","Size":"1.41MB"}"#, "\n",
+                r#"{"ID":"sha256:41cc7e0ccb7c9aaa4b8d","Repository":"<none>","Tag":"<none>","Size":"1.41MB"}"#,
+                "\n",
+                r#"{"ID":"sha256:77cc7e0ccb7c9aaa4b8d","Repository":"img","Tag":"latest","Size":"1.41MB"}"#,
+                "\n",
             )),
             volumes: volumes(r#"{"Name":"data","Driver":"local"}"#),
             networks: networks(concat!(
-                r#"{"ID":"96f8c325","Name":"shop_default","Driver":"bridge"}"#, "\n",
-                r#"{"ID":"66b7885d","Name":"bridge","Driver":"bridge"}"#, "\n",
+                r#"{"ID":"96f8c325","Name":"shop_default","Driver":"bridge"}"#,
+                "\n",
+                r#"{"ID":"66b7885d","Name":"bridge","Driver":"bridge"}"#,
+                "\n",
             )),
         };
         s.sort();
@@ -418,7 +422,10 @@ pub(crate) mod tests {
         let bare = containers(r#"{"ID":"1"}"#);
         assert_eq!(bare[0].state, State::Unknown);
         let podman = containers(r#"{"ID":"1","Names":["pod"],"Labels":{"a":"b"}}"#);
-        assert_eq!((podman[0].name.as_str(), &podman[0].labels["a"][..]), ("pod", "b"));
+        assert_eq!(
+            (podman[0].name.as_str(), &podman[0].labels["a"][..]),
+            ("pod", "b")
+        );
         let linked = containers(r#"{"ID":"1","Names":"web/db,db"}"#);
         assert_eq!(linked[0].name, "db");
     }
@@ -426,10 +433,19 @@ pub(crate) mod tests {
     #[test]
     fn a_state_is_read_from_either_field() {
         assert_eq!(State::read("", "Up 3 minutes"), State::Running);
-        assert_eq!(State::read("", "Exited (0) 1 second ago"), State::Exited(Some(0)));
-        assert_eq!(State::read("paused", "Up 3 minutes (Paused)"), State::Paused);
+        assert_eq!(
+            State::read("", "Exited (0) 1 second ago"),
+            State::Exited(Some(0))
+        );
+        assert_eq!(
+            State::read("paused", "Up 3 minutes (Paused)"),
+            State::Paused
+        );
         assert_eq!(State::read("", "Up 3 minutes (Paused)"), State::Paused);
-        assert_eq!(State::read("running", "Up 1 second (health: starting)"), State::Running);
+        assert_eq!(
+            State::read("running", "Up 1 second (health: starting)"),
+            State::Running
+        );
         assert!(State::Restarting.is_up() && !State::Dead.is_up());
         assert_eq!(State::Exited(Some(1)).words(), "exited (1)");
     }

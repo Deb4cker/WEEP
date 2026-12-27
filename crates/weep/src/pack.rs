@@ -305,6 +305,24 @@ pub fn file_places(path: &Path, present: &Present) -> Option<weep_cargo::build::
         .then_some(dotnet_launch_places as weep_cargo::build::Places)
         // The HTTP client: a request file's requests.
         .or_else(|| requests_file(path).then_some(request_places as weep_cargo::build::Places))
+        // Docker: a Dockerfile's first `FROM`, a Compose file's services.
+        .or_else(|| docker_places(path))
+}
+
+/// The run icons' reader of the Dockerfile or Compose file at `path`, by
+/// the run types its language's row names (`docs/docker.md`).
+fn docker_places(path: &Path) -> Option<weep_cargo::build::Places> {
+    let row = weep_lang::of_path(path)?;
+    let starts = |kind: &str| row.run_types.contains(&kind);
+    if starts(weep_run::docker::BUILD) {
+        Some(|path, root, text| {
+            launches_of(weep_docker::files::dockerfile_places(path, root, text))
+        })
+    } else if starts(weep_run::docker::COMPOSE_UP) {
+        Some(|path, root, text| launches_of(weep_docker::files::compose_places(path, root, text)))
+    } else {
+        None
+    }
 }
 
 /// Whether the file at `path`, one the user has open, is a request file
@@ -331,7 +349,14 @@ pub fn run_offer(kind: &str, output: &dyn Fn() -> String) -> Option<&'static str
 /// A request file's run icons: one on each request's line. Never
 /// debugged. Reads the text alone; nothing is sent before a click.
 fn request_places(path: &Path, root: &Path, text: &str) -> Vec<weep_cargo::build::Place> {
-    weep_http::rows::places(path, root, text)
+    launches_of(weep_http::rows::places(path, root, text))
+}
+
+/// Places that run, and are never debugged.
+fn launches_of(
+    places: Vec<(std::ops::Range<usize>, serde_json::Value)>,
+) -> Vec<weep_cargo::build::Place> {
+    places
         .into_iter()
         .map(|(name, row)| weep_cargo::build::Place {
             name,
@@ -1082,8 +1107,16 @@ pub fn debug_build(kind: &str) -> Option<weep_run::cargo::BuildOf> {
 /// A file name of the language a run.json `"type"` is of, for the icon a
 /// configuration of the type shows: its language's file icon.
 pub fn file_of_run_type(kind: &str) -> Option<String> {
-    let ext = weep_lang::of_run_type(kind)?.extensions.first()?;
-    Some(format!("a.{ext}"))
+    let row = weep_lang::of_run_type(kind)?;
+    match row.extensions.first() {
+        Some(ext) => Some(format!("a.{ext}")),
+        // A language known by file names alone (a Compose file).
+        None => row
+            .file_names
+            .iter()
+            .find(|name| !name.contains('*'))
+            .map(|name| name.to_string()),
+    }
 }
 
 /// [`file_of_run_type`] for one started step, whose command may say more
@@ -1218,6 +1251,8 @@ pub const LANGUAGE_TOOLS: &[(Tool, &str)] = &[
     (Tool::DotnetPackages, "msbuild"),
     (Tool::DotnetPackages, "csharp"),
     (Tool::DotnetPackages, "fsharp"),
+    (Tool::Docker, "dockerfile"),
+    (Tool::Docker, "dockercompose"),
 ];
 
 /// The starts of the action ids that are a tool's on a rung, for Goto and
@@ -2986,7 +3021,10 @@ mod tests {
                     || (web && tool == Tool::Tests))
                     && !matches!(
                         tool,
-                        Tool::PythonConsole | Tool::FsharpConsole | Tool::DotnetPackages
+                        Tool::PythonConsole
+                            | Tool::FsharpConsole
+                            | Tool::DotnetPackages
+                            | Tool::Docker
                     );
                 assert_eq!(here.offers(tool), offered, "{tool:?}");
             }
@@ -3016,7 +3054,10 @@ mod tests {
                     here.offers(tool),
                     !matches!(
                         tool,
-                        Tool::PythonConsole | Tool::FsharpConsole | Tool::DotnetPackages
+                        Tool::PythonConsole
+                            | Tool::FsharpConsole
+                            | Tool::DotnetPackages
+                            | Tool::Docker
                     ),
                     "{tool:?}"
                 );
@@ -3695,5 +3736,45 @@ mod tests {
         assert_eq!(run_offer("weep.http", &answered), Some("Open response"));
         assert_eq!(run_offer("weep.http", &refused), None);
         assert_eq!(run_offer("command", &answered), None);
+    }
+
+    /// Docker (`docs/docker.md`): rule 4, and the run icons of its files.
+    #[test]
+    fn dockers_tool_and_icons_wait_for_its_files() {
+        let root = Path::new("/w");
+        let quiet = present(&["README.md", "config.yaml", "k8s/deploy.yml"]);
+        assert!(!quiet.offers(Tool::Docker));
+        for file in ["Dockerfile", "api/Dockerfile.dev", "docker-compose.yml"] {
+            assert!(present(&[file]).offers(Tool::Docker), "{file}");
+        }
+        assert!(file_places(&root.join("config.yaml"), &quiet).is_none());
+
+        let places = |name: &str, text: &str| {
+            let path = root.join(name);
+            file_places(&path, &quiet).expect("icons")(&path, root, text)
+        };
+        let build = places("api/Dockerfile", "# x\nARG V=1\nFROM a:$V\nFROM b\n");
+        assert_eq!(build.len(), 1);
+        assert_eq!(build[0].launch.row["type"], "docker-build");
+        let up = places(
+            "compose.yaml",
+            "services:\n  web:\n    image: a\n  db:\n    image: b\n",
+        );
+        assert!(up.len() >= 2);
+        assert!(up
+            .iter()
+            .all(|p| p.launch.row["type"] == "docker-compose-up"));
+        let icons = crate::run_icons::place_icons(up);
+        assert!(icons.iter().all(|(_, g)| !g.debug));
+
+        // The icon of a started row: its language's file, by name alone too.
+        assert_eq!(
+            file_of_run_type("docker-run").as_deref(),
+            Some("a.dockerfile")
+        );
+        assert_eq!(
+            file_of_run_type("docker-compose-up").as_deref(),
+            Some("compose.yaml")
+        );
     }
 }

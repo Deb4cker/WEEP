@@ -927,9 +927,24 @@ impl RunView {
         if let Some(said) = crate::pack::start_notice(Some(&step.kind), &command) {
             self.lines.push(OutLine::Note(said.into(), false));
         }
+        // Docker: a container outlives its client, so Stop asks Docker
+        // (`weep_docker::stop`); the tab shows the line without the file
+        // its id is written to.
+        let stopper = weep_run::docker::is_row(&step.kind)
+            .then(crate::workspace::docker_run_folder)
+            .flatten()
+            .and_then(|folder| {
+                let Command {
+                    program, args, cwd, ..
+                } = &mut command;
+                weep_docker::stop::guard(program, args, cwd, &folder)
+            });
         // M10: through the chosen toolchain, a dependency's step too.
         match Run::spawn(&command, wake) {
             Ok(run) => {
+                if let Some(stopper) = stopper {
+                    run.set_stopper(stopper);
+                }
                 self.run = Some(run);
                 self._pump = Some(Self::pump(rx, cx));
             }

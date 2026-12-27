@@ -626,6 +626,7 @@ pub fn icon_glyph(path: &str, theme: &Theme) -> (&'static str, Hsla) {
     match path {
         "expui/language/rust" => return skin::file_glyph("a.rs", theme),
         "expui/python/python" => return skin::file_glyph("a.py", theme),
+        "expui/fileTypes/docker" => return skin::file_glyph("Dockerfile", theme),
         "expui/fileTypes/toml" => return skin::file_glyph("a.toml", theme),
         "expui/fileTypes/json" => return skin::file_glyph("a.json", theme),
         "expui/fileTypes/markdown" => return skin::file_glyph("a.md", theme),

@@ -41,7 +41,8 @@ use crate::test_tool::TestTool;
 use crate::theme::{Metrics, Theme};
 use crate::workspace::Tool;
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Window,
+    div, prelude::*, px, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable,
+    SharedString, Window,
 };
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -164,13 +165,18 @@ impl ToolShell {
     }
 
     /// Fleet's empty tool in the current skin, for [`ToolShell::root`].
-    pub fn empty(&self, state: EmptyState, cx: &App) -> AnyElement {
+    pub fn empty<D: Into<SharedString>>(&self, state: EmptyState<D>, cx: &App) -> AnyElement {
         self.empty_with(state, Vec::new(), cx)
     }
 
     /// `empty` with more buttons under the first (the Database tool's
     /// quick adds).
-    pub fn empty_with(&self, state: EmptyState, more: Vec<EmptyButton>, cx: &App) -> AnyElement {
+    pub fn empty_with<D: Into<SharedString>>(
+        &self,
+        state: EmptyState<D>,
+        more: Vec<EmptyButton>,
+        cx: &App,
+    ) -> AnyElement {
         let theme = cx.global::<Theme>();
         if Skin::current(cx) == Skin::Tui {
             let (cols, rows) = self.tui_grid.get();

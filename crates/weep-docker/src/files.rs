@@ -159,8 +159,7 @@ pub fn services(text: &str) -> Services {
         let depth_of_names = *indent.get_or_insert(depth);
         if depth == depth_of_names {
             if let Some((at, name)) = key_of(line) {
-                out.names
-                    .push((start + at.start..start + at.end, name));
+                out.names.push((start + at.start..start + at.end, name));
             }
         }
     }

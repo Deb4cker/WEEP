@@ -41,14 +41,22 @@ fn paint(needle: &str) -> Vec<&'static str> {
 
 #[test]
 fn dockerfiles_by_name_and_extension() {
-    for path in ["Dockerfile", "x/Dockerfile.dev", "api.dockerfile", "Containerfile"] {
+    for path in [
+        "Dockerfile",
+        "x/Dockerfile.dev",
+        "api.dockerfile",
+        "Containerfile",
+    ] {
         let language = Language::from_path(Path::new(path));
         assert_eq!(language, Some(Language::Dockerfile), "{path}");
     }
     // A Compose file is a language of the table with no grammar yet.
     assert_eq!(Language::from_path(Path::new("compose.yaml")), None);
     assert_eq!(Language::Dockerfile.line_comment(), Some("# "));
-    assert_eq!(Language::from_fence("dockerfile"), Some(Language::Dockerfile));
+    assert_eq!(
+        Language::from_fence("dockerfile"),
+        Some(Language::Dockerfile)
+    );
 }
 
 #[test]

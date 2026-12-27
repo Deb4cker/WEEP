@@ -343,7 +343,8 @@ mod tests {
             assert!(matches!(told(down), Error::Down(_)), "{down}");
         }
         // The daemon's own refusals stay its words, whatever is in them.
-        let said = "Error response from daemon: error while mounting /x: permission denied (docker.sock)";
+        let said =
+            "Error response from daemon: error while mounting /x: permission denied (docker.sock)";
         assert_eq!(told(said), Error::Said(said.into()));
         assert_eq!(
             told("\nError response from daemon: No such container: x\nRun 'docker start --help'\n"),

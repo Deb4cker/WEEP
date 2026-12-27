@@ -159,11 +159,7 @@ pub fn delete_question(key: &Key, snapshot: &Snapshot) -> Option<(String, String
         }
         Key::Project(name) => {
             let projects = snapshot.projects();
-            let count = projects
-                .iter()
-                .find(|p| p.name == name)?
-                .containers
-                .len();
+            let count = projects.iter().find(|p| p.name == name)?.containers.len();
             let containers = if count == 1 {
                 "its container".to_string()
             } else {

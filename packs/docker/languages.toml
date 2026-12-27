@@ -36,7 +36,7 @@ run_types = ["docker-compose-up"]
 # and no daemon. Optional: a Dockerfile reads well without it.
 [[server]]
 id = "dockerfile-language-server"
-name = "Dockerfile"
+name = "Dockerfile Language Server"
 programs = [{ name = "docker-langserver", args = ["--stdio"] }]
 roots = "workspace"
 settings = "weep.dockerfile"

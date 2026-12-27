@@ -448,6 +448,17 @@ impl Settings {
             .map(std::path::PathBuf::from)
     }
 
+    /// Fleet's `docker.executable.path`: the Docker CLI's program; `None`
+    /// for the default, `docker` on `PATH`. It names a program WEEP runs,
+    /// so it is asked of the user's own settings alone, never of ones with
+    /// a workspace's keys over them.
+    pub fn docker_executable_path(&self) -> Option<&str> {
+        self.get("docker.executable.path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+    }
+
     // Packs (`docs/plugins.md`, step 1). Read from the user's own settings
     // alone: `weep_pack::Selection::from_user` is handed `Settings::load`'s,
     // never one with a workspace's keys over it.
@@ -1832,6 +1843,13 @@ mod tests {
         assert!(!s.weep_http_files_outside_workspace());
         assert!(!s.weep_http_system_environment());
         assert_eq!(s.weep_http_ca_file(), None);
+        assert_eq!(s.docker_executable_path(), None);
+        let docker = |text: &str| {
+            let s = Settings::parse(&format!(r#"{{"docker.executable.path": "{text}"}}"#));
+            s.unwrap().docker_executable_path().map(str::to_string)
+        };
+        assert_eq!(docker(" /opt/docker "), Some("/opt/docker".into()));
+        assert_eq!(docker(" "), None);
         assert_eq!(
             Settings::parse(r#"{"weep.http.caFile": " /home/u/ca.pem "}"#)
                 .unwrap()

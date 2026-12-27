@@ -44,7 +44,8 @@ fn busybox() -> Option<PathBuf> {
             .filter(|p| p.is_file())
             // A static program names no loader.
             .find(|p| {
-                std::fs::read(p).is_ok_and(|b| !b.windows(9).any(|w| w == b"ld-linux-" || w == b"/ld-musl-"))
+                std::fs::read(p)
+                    .is_ok_and(|b| !b.windows(9).any(|w| w == b"ld-linux-" || w == b"/ld-musl-"))
             })
     })
 }
@@ -113,8 +114,17 @@ impl Scratch {
     fn sleeper(&self, what: &str) -> String {
         let name = self.name(what);
         self.ask(&[
-            "run", "-d", "--name", &name, "--label", LABEL, "--stop-timeout", "1", &self.image,
-            "sleep", "120",
+            "run",
+            "-d",
+            "--name",
+            &name,
+            "--label",
+            LABEL,
+            "--stop-timeout",
+            "1",
+            &self.image,
+            "sleep",
+            "120",
         ])
     }
 
@@ -138,9 +148,18 @@ impl Drop for Scratch {
         let label = format!("label={LABEL}");
         for (list, remove) in [
             (vec!["ps", "-a", "--format", "{{.Names}}"], vec!["rm", "-f"]),
-            (vec!["network", "ls", "--format", "{{.Name}}"], vec!["network", "rm"]),
-            (vec!["volume", "ls", "--format", "{{.Name}}"], vec!["volume", "rm"]),
-            (vec!["images", "--format", "{{.Repository}}:{{.Tag}}"], vec!["rmi"]),
+            (
+                vec!["network", "ls", "--format", "{{.Name}}"],
+                vec!["network", "rm"],
+            ),
+            (
+                vec!["volume", "ls", "--format", "{{.Name}}"],
+                vec!["volume", "rm"],
+            ),
+            (
+                vec!["images", "--format", "{{.Repository}}:{{.Tag}}"],
+                vec!["rmi"],
+            ),
         ] {
             let mut list = list;
             list.extend(["--filter", &label]);
@@ -173,7 +192,10 @@ fn containers_are_listed_acted_on_and_removed() {
     assert_eq!(container.image, s.image);
     assert_eq!(container.state, State::Running);
     assert!(snapshot.volumes.iter().any(|v| v.name == volume));
-    assert!(snapshot.networks.iter().any(|n| n.id == network_id && !n.predefined()));
+    assert!(snapshot
+        .networks
+        .iter()
+        .any(|n| n.id == network_id && !n.predefined()));
     let image = snapshot
         .images
         .iter()
@@ -211,7 +233,10 @@ fn containers_are_listed_acted_on_and_removed() {
     let after = Snapshot::read(&s.docker).unwrap();
     assert!(!after.volumes.iter().any(|v| v.name == volume));
     assert!(!after.networks.iter().any(|n| n.id == network_id));
-    assert!(!after.images.iter().any(|i| i.reference().as_deref() == Some(&s.image)));
+    assert!(!after
+        .images
+        .iter()
+        .any(|i| i.reference().as_deref() == Some(&s.image)));
 }
 
 #[test]
@@ -227,7 +252,10 @@ fn events_say_a_change_and_the_logs_and_a_shell_answer() {
     // The client says nothing once it listens.
     std::thread::sleep(Duration::from_millis(1500));
     let id = s.sleeper("e");
-    assert_eq!(rx.recv_timeout(Duration::from_secs(20)), Ok(Signal::Changed));
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(20)),
+        Ok(Signal::Changed)
+    );
     drop(watch);
     // The shell's own line, without the terminal a test has not got.
     let shell = act::shell(&id);
@@ -235,7 +263,9 @@ fn events_say_a_change_and_the_logs_and_a_shell_answer() {
     args.retain(|a| *a != "-it");
     s.ask(&args);
     let name = s.name("log");
-    s.ask(&["run", "--name", &name, "--label", LABEL, &s.image, "echo", "hello"]);
+    s.ask(&[
+        "run", "--name", &name, "--label", LABEL, &s.image, "echo", "hello",
+    ]);
     let id = s.ask(&["inspect", "--format", "{{.Id}}", &name]);
     let logs = act::logs(&Key::Container(id)).unwrap();
     let args: Vec<&str> = logs.iter().map(String::as_str).collect();
@@ -278,7 +308,8 @@ fn a_compose_project_is_found_and_acted_on_by_its_name() {
     assert_eq!(up(), Some(2));
     let act = |act: Act| {
         let now = Snapshot::read(&s.docker).unwrap();
-        act::run(&s.docker, &act::calls(&key, act, &now)).unwrap_or_else(|e| panic!("{}", e.text()));
+        act::run(&s.docker, &act::calls(&key, act, &now))
+            .unwrap_or_else(|e| panic!("{}", e.text()));
     };
     act(Act::Stop);
     assert_eq!(up(), Some(0));
@@ -299,7 +330,16 @@ fn stopping_a_run_stops_its_container() {
     };
     let name = s.name("r");
     let line = [
-        "run", "--rm", "--name", &name, "--label", LABEL, "--stop-timeout", "1", &s.image, "sleep",
+        "run",
+        "--rm",
+        "--name",
+        &name,
+        "--label",
+        LABEL,
+        "--stop-timeout",
+        "1",
+        &s.image,
+        "sleep",
         "120",
     ];
     let mut args: Vec<String> = line.map(str::to_string).to_vec();
