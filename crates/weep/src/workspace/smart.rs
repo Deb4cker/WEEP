@@ -1117,6 +1117,8 @@ impl Workspace {
             }
             pending.push(server.pending);
         }
+        // The next servers take these ones' places.
+        self.smart.inlay.forget_servers();
         for doc in &self.documents {
             doc.update(cx, |d, cx| d.clear_server_state(cx));
         }
@@ -1389,7 +1391,7 @@ impl Workspace {
                     self.request_semantic_tokens(&path, cx);
                     self.request_code_vision(&path, cx);
                     self.request_gutter_marks(&path, cx);
-                    self.request_inlay_hints(&path, cx);
+                    self.request_inlay_hints_from(ix, &path, cx);
                     self.request_colours(&path, cx);
                     self.request_pulled_diagnostics(&path, cx);
                 }
@@ -1493,7 +1495,7 @@ impl Workspace {
             Event::RefreshInlayHints => {
                 let paths: Vec<PathBuf> = self.smart.servers[ix].open.keys().cloned().collect();
                 for path in paths {
-                    self.request_inlay_hints(&path, cx);
+                    self.request_inlay_hints_from(ix, &path, cx);
                 }
             }
             // The C# and F# pack's rung 1: roslyn-ls' first answers are of
@@ -1536,6 +1538,7 @@ impl Workspace {
                     self.notify_error("Smart Mode", detail, cx);
                 }
                 let open: Vec<PathBuf> = open.into_keys().collect();
+                self.smart.inlay.forget_server(ix);
                 self.files_left_by(row, &open, cx);
                 self.server_gone(pending, cx);
                 cx.notify();
@@ -1559,11 +1562,20 @@ impl Workspace {
                 continue;
             };
             let shared = !self.servers_on(path).is_empty();
-            doc.update(cx, |d, cx| {
-                if !shared || !d.drop_diagnostics_from(row.id, cx) {
+            let kept = doc.update(cx, |d, cx| {
+                if !shared {
                     d.clear_server_state(cx);
                 }
+                !shared || d.server_left(row.id, cx)
             });
+            if !kept {
+                self.request_run_icons(path, cx);
+                self.request_semantic_tokens(path, cx);
+                self.request_code_vision(path, cx);
+                self.request_gutter_marks(path, cx);
+                self.request_colours(path, cx);
+                self.request_pulled_diagnostics(path, cx);
+            }
         }
         self.smart_refresh_editors(cx);
     }
@@ -2805,6 +2817,7 @@ impl Workspace {
         });
         let server = located.server;
         let path = located.path.clone();
+        let position = located.position;
         self.request::<CompletionRequest>(
             server,
             lsp::CompletionParams {
@@ -2826,6 +2839,7 @@ impl Workspace {
                     Some(lsp::CompletionResponse::List(list)) => (list.items, list.is_incomplete),
                     None => (Vec::new(), false),
                 };
+                let items = this.fitting_a_tag(server, &path, position, items);
                 let candidates = this
                     .smart
                     .servers
@@ -2863,6 +2877,37 @@ impl Workspace {
                 reply(this, (candidates, is_incomplete), cx);
             },
         );
+    }
+
+    /// `items` of the server at `ix` for `position` of `path`: at a tag's
+    /// name, of what a server that marks its imports would import only
+    /// what can name one (`Server::tag_imports`, `weep_lsp::tags`).
+    fn fitting_a_tag(
+        &self,
+        ix: usize,
+        path: &Path,
+        position: lsp::Position,
+        items: Vec<lsp::CompletionItem>,
+    ) -> Vec<lsp::CompletionItem> {
+        let Some(server) = self.smart.servers.get(ix) else {
+            return items;
+        };
+        let (Some(mark), Some(synced)) = (server.row.tag_imports, server.open.get(path)) else {
+            return items;
+        };
+        let index = LineIndex::new(&synced.text);
+        let line = index.line(position.line as usize).unwrap_or("");
+        let start = index.offset(
+            lsp::Position::new(position.line, 0),
+            server.client.encoding(),
+        );
+        let caret = index.offset(position, server.client.encoding());
+        let before: String = line.chars().take(caret.saturating_sub(start)).collect();
+        if weep_lsp::tags::names_tag(&before) {
+            weep_lsp::tags::fitting(items, mark)
+        } else {
+            items
+        }
     }
 
     fn resolve_completion(
@@ -3110,7 +3155,7 @@ impl Workspace {
             let asked =
                 (offset.is_none() && !type_def).then(|| (located.uri.clone(), located.position));
             // The web pack: where there is no declaration, a link is followed.
-            let link = (!type_def).then(|| (located.path.clone(), located.position));
+            let link = !type_def;
             let server = located.server;
             let answer = result
                 .ok()
@@ -3133,8 +3178,8 @@ impl Workspace {
                     return;
                 }
             }
-            if let (Some((path, position)), true) = (link, targets.is_empty()) {
-                this.follow_link(path, position, cx);
+            if link && targets.is_empty() {
+                this.follow_link(&located, cx);
                 return;
             }
             let enc = this.encoding_of(server);
