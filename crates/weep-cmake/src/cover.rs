@@ -936,7 +936,9 @@ mod tests {
         call.build_preset = Some("rel".into());
         let covering = Covering::new(&call);
         let c = &covering.call;
-        let build = source.join("out/dev-weep-coverage");
+        // Joined a part at a time: `-B` is compared as text, and Windows'
+        // `with_file_name` writes its own separator.
+        let build = source.join("out").join("dev-weep-coverage");
         assert_eq!((&c.build, c.markers), (&build, true));
         assert_eq!(c.coverage_of, Some(source.join("out/dev")));
         assert_eq!(
