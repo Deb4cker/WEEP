@@ -551,6 +551,13 @@ pub struct Server {
     /// `@/tailwindCSS/projectInitialized`: its project is built after the
     /// file opened, and its first answer was empty).
     pub colours_again: &'static [&'static str],
+    /// Where a completion item of the server says it would import what it
+    /// names (a JSON pointer into the item), for a server that offers
+    /// every export the file could import as the name of a tag (Vue's:
+    /// `ref` and `watchEffect` beside the components). Of such items at a
+    /// tag's name only those that can name a component and are not there
+    /// already are shown (`weep_lsp::tags`).
+    pub tag_imports: Option<&'static str>,
     /// The web pack's step 7: the server's messages said otherwise
     /// ([`Reworded`]; Astro's warnings of a missing Astro or Prettier).
     pub messages: &'static [Reworded],
@@ -966,6 +973,7 @@ impl Server {
         arguments_key: None,
         network_key: None,
         colours_again: &[],
+        tag_imports: None,
         messages: &[],
         logged: &[],
         project_said: None,

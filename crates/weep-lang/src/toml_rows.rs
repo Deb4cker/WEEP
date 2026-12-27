@@ -311,6 +311,7 @@ struct ServerDoc {
     network_key: Option<String>,
     #[serde(default)]
     colours_again: Vec<String>,
+    tag_imports: Option<String>,
     #[serde(default)]
     messages: Vec<RewordedDoc>,
     #[serde(default)]
@@ -582,6 +583,7 @@ impl ServerDoc {
             arguments_key: opt(self.arguments_key),
             network_key: opt(self.network_key),
             colours_again: texts(self.colours_again),
+            tag_imports: opt(self.tag_imports),
             messages: all(self.messages, RewordedDoc::leak),
             logged: all(self.logged, RewordedDoc::leak),
             project_said: self.project_said.map(|p| ProjectSaid {
@@ -848,6 +850,7 @@ pub(crate) fn to_toml(rows: &Rows) -> String {
                 arguments_key: o(r.arguments_key),
                 network_key: o(r.network_key),
                 colours_again: v(r.colours_again),
+                tag_imports: o(r.tag_imports),
                 messages: r.messages.iter().map(reworded).collect(),
                 logged: r.logged.iter().map(reworded).collect(),
                 project_said: r.project_said.as_ref().map(|p| ProjectSaidDoc {
