@@ -1113,6 +1113,17 @@ pub const USER_ONLY: &[(&str, &str, bool)] = &[
     ("weep.yaml", "/schemaStore", false),
     ("weep.yaml", "/kubernetesCRDStore", false),
     ("weep.yaml", "/schemas", true),
+    // The shell pack: the programs the Bash server runs and their
+    // arguments (shfmt's `-w` writes a file), whether ShellCheck reads the
+    // files a script sources, the address a hover asks and the files it
+    // reads by itself.
+    ("weep.bash", "/shellcheckPath", false),
+    ("weep.bash", "/shellcheckArguments", false),
+    ("weep.bash", "/shellcheckExternalSources", false),
+    ("weep.bash", "/shfmt/path", false),
+    ("weep.bash", "/shfmt/additionalArguments", false),
+    ("weep.bash", "/explainshellEndpoint", false),
+    ("weep.bash", "/globPattern", false),
     // Type acquisition runs npm.
     ("weep.typescript", "/disableAutomaticTypeAcquisition", false),
     // The web pack's step 7, decision 3: Volar's servers fetch what a

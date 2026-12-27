@@ -664,6 +664,9 @@ pub fn file_glyph(name: &str, theme: &Theme) -> (&'static str, Hsla) {
         Some("jig") => ("j", theme.icon_yellow),
         // Docker's two files: the letter, in blue (an estimate).
         Some("dockerfile" | "dockercompose") => ("D", theme.icon_blue),
+        // The shells: a prompt's mark, PowerShell's in its blue (estimates).
+        Some("shellscript" | "zsh" | "fish") => ("$", theme.icon_green),
+        Some("powershell") => (">", theme.icon_blue),
         _ => match crate::assets::extension(name).as_str() {
             "json5" => ("{", theme.icon_green),
             "lock" => ("■", theme.text_tertiary),

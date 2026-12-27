@@ -611,6 +611,8 @@ pub fn file_icon(name: &str) -> &'static str {
         Some("jig") => "weep/file-jig",
         // Docker: the expui set's, a Compose file's too (`docs/docker.md`).
         Some("dockerfile" | "dockercompose") => "expui/fileTypes/docker",
+        // The shells' scripts, their start files (`.bashrc`) too.
+        Some("shellscript" | "zsh" | "fish" | "powershell") => "expui/fileTypes/shell",
         Some("sql") => "expui/fileTypes/sql",
         Some("csv" | "tsv") => "expui/fileTypes/csv",
         _ => match ext.as_str() {

@@ -168,7 +168,10 @@ pub fn language_id(path: &Path) -> Option<&'static str> {
         "css" => "css",
         "scss" => "scss",
         "sql" => "sql",
-        "sh" | "bash" => "shellscript",
+        // VS Code's ids: Zsh's files are its shell scripts too.
+        "sh" | "bash" | "ksh" | "bats" | "zsh" => "shellscript",
+        "fish" => "fish",
+        "ps1" | "psm1" | "psd1" => "powershell",
         "yaml" | "yml" => "yaml",
         // The HTTP client's request files (`packs/http`): VS Code's id.
         "http" | "rest" => "http",

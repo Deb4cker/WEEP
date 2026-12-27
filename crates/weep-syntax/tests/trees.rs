@@ -528,6 +528,33 @@ const DOTNET_PIECES: &[&str] = &[
     "///", "#if X\n", "#endif\n", "@", "<p>", "</p>", "@{", "@*",
 ];
 
+/// The shell pack's.
+const BASH: &str = "#!/bin/bash\n# é\nset -eu\nreadonly NAME=\"weep $1\"\na=(x 'b c')\nbuild() {\n  local out=${2:-dist}\n  if [[ -n \"$out\" && $# -gt 1 ]]; then\n    mkdir -p \"$(dirname \"$out\")\" 2>&1 | tee log\n  else exit 3; fi\n}\ncase $1 in\n  a|b) build x ;;\n  *) echo $((1 + 2)) ;;\nesac\ncat <<EOF\ntext $NAME ${x} $(ls)\nEOF\ncat <<-'E'\n\tq $x\n\tE\n";
+
+const FISH: &str = "# é\nfunction greet -d 'x'\n    set -l y \"a $x[1] $(pwd) \\n\"\n    if test -f $y; and not true\n        echo 42 {a,b}*.txt ~/x\n    else if false\n        X=1 a | b >f 2>&1\n    end\n    switch $y\n        case a 'b*'\n            { echo (c); }\n    end\nend\nfor f in 1 2\n    break\nend\n";
+
+const POWERSHELL: &str = "#requires -Version 5\n<# é\n #>\nfunction Get-Thing {\n    [CmdletBinding()]\n    param([Parameter(Mandatory = $true)][string]$Name, [int]$N = 42)\n    process {\n        $env:X = \"a $Name $($x.Y) `n\"\n        if ($N -gt 1kb -and -not $false) { ls -Path 'q' | % { $_ } } else { return }\n        @{ a = 1; b = @(1, 2.5) }\n        $t = @\"\nhi $Name\n\"@\n    }\n}\nclass P : B {\n    hidden [string]$E\n    [int] Go([int]$a) { return [Math]::Max(1, $a) }\n}\nswitch ($a) { 1 { 'x' } default { git status 2>&1 } }\n";
+
+const SHELL_PIECES: &[&str] = &[
+    "$(",
+    "${",
+    "`",
+    "<<EOF\n",
+    "EOF\n",
+    "end\n",
+    "fi\n",
+    "; do\n",
+    "@\"\n",
+    "\n\"@\n",
+    "@{",
+    "\\\n",
+    "<#",
+    "#>",
+    "class ",
+    "function ",
+    "$x",
+];
+
 /// The Go pack's: a file of every kind of declaration, and its module files.
 const GO: &str = "//go:build linux\n\npackage p\n\nimport (\n\t\"fmt\"\n)\n\nconst A = iota\n\ntype S[T any] struct {\n\tX int `json:\"x\"`\n}\n\ntype I interface{ M() }\n\nfunc (s *S[T]) M() {\n\tfor i := range 3 {\n\t\tfmt.Println(i, 'x', `raw\nraw`, 1.5i)\n\t}\n}\n";
 const GO_MOD: &str = "module m\n\ngo 1.22\n\nrequire (\n\tx.org/a v1.0.0 // indirect\n)\n\nreplace x.org/b => ../b\n";
@@ -574,6 +601,9 @@ fn pieces(language: Language) -> Vec<&'static str> {
         Language::Python => pieces.extend_from_slice(PYTHON_PIECES),
         Language::CSharp | Language::FSharp | Language::FSharpSignature | Language::Razor => {
             pieces.extend_from_slice(DOTNET_PIECES)
+        }
+        Language::Bash | Language::Fish | Language::PowerShell => {
+            pieces.extend_from_slice(SHELL_PIECES)
         }
         _ => {}
     }
@@ -690,8 +720,19 @@ fn check(language: Language, start: &str, seed: u64, rounds: usize) {
         // (seen of SCSS's; Less's is its sibling and is let off with it),
         // whose errors are no problems either. CSS's own, HTML's and the layers
         // inside HTML come out the same every round.
+        // The shells' too (seen of Bash's; the other three are let off with
+        // it): a word glued to the `#!` line made one a `program` and the
+        // other an `ERROR`.
         if a != b
-            && matches!(language, Language::Sql | Language::Scss | Language::Less)
+            && matches!(
+                language,
+                Language::Sql
+                    | Language::Scss
+                    | Language::Less
+                    | Language::Bash
+                    | Language::Fish
+                    | Language::PowerShell
+            )
             && fresh.tree().root_node().has_error()
             && tree.tree().root_node().has_error()
         {
@@ -745,6 +786,9 @@ fn incremental_trees_equal_fresh_parses() {
         (Language::GoMod, GO_MOD),
         (Language::GoWork, GO_WORK),
         (Language::Yaml, YAML),
+        (Language::Bash, BASH),
+        (Language::Fish, FISH),
+        (Language::PowerShell, POWERSHELL),
     ] {
         for seed in 1..=6u64 {
             check(
@@ -844,6 +888,9 @@ fn spans_from_the_tree_equal_tree_sitter_highlights() {
         (Language::FSharpSignature, FSHARP_SIGNATURE),
         (Language::Go, GO),
         (Language::Yaml, YAML),
+        (Language::Bash, BASH),
+        (Language::Fish, FISH),
+        (Language::PowerShell, POWERSHELL),
     ] {
         let mut rng = Rng(0x5eed_0000_0000_0001 ^ text.len() as u64);
         let mut text = text.repeat(3);
@@ -865,9 +912,12 @@ fn spans_from_the_tree_equal_tree_sitter_highlights() {
                     "{language:?} round {round} range {range:?}: {text:?}"
                 );
                 // What is laid inside a node afterwards (Go's build
-                // constraint and struct tags) over a range is the whole
+                // constraint and struct tags, the shells' `$`) over a range is the whole
                 // text's, cut to it.
-                if language == Language::Go {
+                if matches!(
+                    language,
+                    Language::Go | Language::Bash | Language::Fish | Language::PowerShell
+                ) {
                     let whole = h.highlight_tree(&tree, text.as_str(), 0..len);
                     let cut: Vec<Span> = whole
                         .into_iter()

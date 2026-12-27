@@ -63,6 +63,8 @@ pub fn after_line(language: Language, line: &str) -> Step {
         Language::FSharp | Language::FSharpSignature => crate::dotnet::fsharp_step_after(line),
         Language::Go => crate::go::step_after(line),
         Language::Yaml => crate::yaml::step_after(line),
+        Language::Bash => crate::shell::step_after(line),
+        Language::Fish => crate::shell::fish_step_after(line),
         _ => Step::Same,
     }
 }

@@ -100,6 +100,9 @@ pub(crate) fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::Http => tree_sitter_http_request::LANGUAGE.into(),
         Language::Yaml => tree_sitter_yaml::LANGUAGE.into(),
         Language::Dockerfile => tree_sitter_containerfile::LANGUAGE.into(),
+        Language::Bash => tree_sitter_bash::LANGUAGE.into(),
+        Language::Fish => tree_sitter_fish::LANGUAGE.into(),
+        Language::PowerShell => tree_sitter_pwsh::LANGUAGE.into(),
         Language::Pack(grammar) => grammar.language().clone(),
     })
 }
@@ -968,6 +971,10 @@ fn region_fold(language: Language, node: Node<'_>, text: &str) -> Option<Fold> {
         }
         // A request file's requests and its scripts over several lines.
         (Language::Http, _) => crate::http::fold(node, text),
+        // The shells: functions, loops, branches and here-documents.
+        (Language::Bash, _) => crate::shell::fold(node, text),
+        (Language::Fish, _) => crate::shell::fold_fish(node, text),
+        (Language::PowerShell, _) => crate::shell::fold_powershell(node, text),
         // YAML: a pair, a list's item and a document over several lines.
         (Language::Yaml, _) => crate::yaml::fold(node, text),
         // The Go pack: a `go.mod`'s or `go.work`'s directive block between

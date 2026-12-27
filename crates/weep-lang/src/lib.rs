@@ -68,6 +68,9 @@ pub struct Language {
     pub extensions: &'static [&'static str],
     /// Whole file names, which win over an extension. One may hold a `*` ([`name_matches`]).
     pub file_names: &'static [&'static str],
+    /// The programs whose scripts are of it, by the `#!` line of a file
+    /// that no name and no extension tells ([`of_shebang`]).
+    pub interpreters: &'static [&'static str],
     /// The grammar that parses it, by `weep-syntax`'s name for it; several
     /// languages may share one (`json` and `jsonc`).
     pub grammar: Option<&'static str>,
@@ -109,6 +112,10 @@ pub struct Language {
     /// admission: such a manifest is read only beside a file of the
     /// language).
     pub manifest_alone: bool,
+    /// Whether what a pack's grammar cannot read is a problem of the file.
+    /// Off for a grammar that misreads valid text. (A bundled grammar's is
+    /// `weep-syntax`'s `reports_syntax_errors`.)
+    pub syntax_errors: bool,
     /// More build tools beside [`Language::build_tool`], each with the file
     /// names of its manifests: a language built by either of two (the Java
     /// and Kotlin pack's Gradle, then Maven, `docs/java.md`, rung 5). Each
@@ -707,6 +714,44 @@ pub fn of_path(path: &Path) -> Option<&'static Language> {
         .find(|l| l.extensions.contains(&ext.as_str()))
 }
 
+/// The program a script's first line names: `bash` of `#!/bin/bash -e`,
+/// `#!/usr/bin/env bash` and `#!/usr/bin/env -S FOO=1 bash -e`, without a
+/// Windows `.exe`.
+pub fn shebang_program(line: &str) -> Option<&str> {
+    let name = |word: &'_ str| word.rsplit(['/', '\\']).next().unwrap_or(word).len();
+    let mut words = line.strip_prefix("#!")?.split_whitespace();
+    let mut word = words.next()?;
+    if word.ends_with("env") && name(word) == "env".len() {
+        word = words.find(|w| !w.starts_with('-') && !w.contains('='))?;
+    }
+    let program = &word[word.len() - name(word)..];
+    Some(program.strip_suffix(".exe").unwrap_or(program)).filter(|p| !p.is_empty())
+}
+
+/// The language whose scripts start with this line ([`Language::interpreters`]).
+pub fn of_shebang(line: &str) -> Option<&'static Language> {
+    let program = shebang_program(line)?;
+    LANGUAGES.iter().find(|l| l.interpreters.contains(&program))
+}
+
+/// The most of a file's start that is read for its `#!` line.
+const SHEBANG_BYTES: u64 = 256;
+
+/// The first line of a file on disk when it is a `#!` line.
+fn shebang_line(path: &Path) -> Option<String> {
+    use std::io::Read;
+    // Never a pipe or a device, whose open or read may wait for ever.
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut head = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    file.take(SHEBANG_BYTES).read_to_end(&mut head).ok()?;
+    let line = head.split(|b| *b == b'\n').next()?;
+    let line = std::str::from_utf8(line).ok()?;
+    line.starts_with("#!").then(|| line.to_string())
+}
+
 /// C and C++: whether a `.h` file is read as C++, its folder holding the
 /// files named `siblings`. `.h` is C (as `of_path` says), but where its
 /// folder holds a C++ source of the same name and no C source of it
@@ -745,10 +790,16 @@ pub fn header_is_cpp<'a>(path: &Path, siblings: impl IntoIterator<Item = &'a str
 }
 
 /// The language of a file on disk: [`of_path`]'s, but a `.h` read as C++
-/// where [`header_is_cpp`] says so of its folder (read once here; asked
-/// when a file opens, not for every file of a workspace).
+/// where [`header_is_cpp`] says so of its folder, and a file with no
+/// extension that no name tells by its `#!` line (both read once here;
+/// asked when a file opens, not for every file of a workspace).
 pub fn of_file(path: &Path) -> Option<&'static Language> {
-    let row = of_path(path)?;
+    let Some(row) = of_path(path) else {
+        if path.extension().is_some() {
+            return None;
+        }
+        return of_shebang(&shebang_line(path)?);
+    };
     if row.id != "c" {
         return Some(row);
     }
@@ -1837,6 +1888,7 @@ mod tests {
                 [
                     "clangd",
                     "dockerfile-language-server",
+                    "bash",
                     "jig",
                     "html",
                     "css",
@@ -1850,13 +1902,13 @@ mod tests {
                 "{}",
                 s.id
             );
-            // Only the JSON server, Svelte's, FsAutoComplete and JDT LS take
-            // their settings pushed; Svelte's and JDT LS take them at the
+            // Only the JSON server, Svelte's, FsAutoComplete, JDT LS and the
+            // Bash server take their settings pushed; Svelte's and JDT LS take them at the
             // start too, and Ruff there alone (the Python pack), restarted
             // on a change.
             assert_eq!(
                 s.push_settings,
-                ["json", "svelte", "fsautocomplete", "jdtls"].contains(&s.id),
+                ["json", "svelte", "fsautocomplete", "jdtls", "bash"].contains(&s.id),
                 "{}",
                 s.id
             );
@@ -1874,6 +1926,59 @@ mod tests {
             .defaults
             .contains("\"schemaDownload\": {\"enable\": false}"));
         assert!(json.init_options.contains("handledSchemaProtocols"));
+    }
+
+    /// The shells (`docs/shell.md`): a row each, by extension, by the names
+    /// of their start files and, with neither, by the `#!` line.
+    #[test]
+    fn shell_scripts_by_name_and_by_their_first_line() {
+        let id = |p: &str| of_path(Path::new(p)).map(|l| l.id);
+        for (path, is) in [
+            ("install.sh", "shellscript"),
+            ("a/.bashrc", "shellscript"),
+            ("PKGBUILD", "shellscript"),
+            ("config.fish", "fish"),
+            ("Build.PS1", "powershell"),
+            ("Weep.psd1", "powershell"),
+        ] {
+            assert_eq!(id(path), Some(is), "{path}");
+        }
+        for (line, program) in [
+            ("#!/bin/sh", "sh"),
+            ("#! /usr/local/bin/bash -e", "bash"),
+            ("#!/usr/bin/env zsh", "zsh"),
+            ("#!/usr/bin/env -S A=1 fish --no-config", "fish"),
+            ("#!/usr/bin/env pwsh\r", "pwsh"),
+            ("#!C:\\Git\\bin\\bash.exe", "bash"),
+        ] {
+            assert_eq!(shebang_program(line), Some(program), "{line}");
+        }
+        for line in ["#!", "#!/usr/bin/env", "# bash", "#!/bin/"] {
+            assert_eq!(shebang_program(line), None, "{line}");
+        }
+        assert_eq!(of_shebang("#!/bin/dash").unwrap().id, "shellscript");
+        assert_eq!(of_shebang("#!/usr/bin/perl"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            of_file(&path).map(|l| l.id)
+        };
+        assert_eq!(
+            file("deploy", b"#!/usr/bin/env bash\nls\n"),
+            Some("shellscript")
+        );
+        // Zsh is a pack of its own (`docs/shell.md`).
+        assert_eq!(file("prompt", b"#!/bin/zsh"), None);
+        assert_eq!(file("notes", b"ls\n#!/bin/sh\n"), None);
+        assert_eq!(file("program", b"\x7fELF\xff\xfe"), None);
+        assert_eq!(file("empty", b""), None);
+        // An extension no row has stays unknown, and a name wins.
+        assert_eq!(file("a.txt", b"#!/bin/sh\n"), None);
+        assert_eq!(file("a.fish", b"#!/bin/bash\n"), Some("fish"));
+        assert_eq!(of_file(dir.path()), None);
+        assert_eq!(of_file(&dir.path().join("gone")), None);
     }
 
     /// The YAML pack (`docs/yaml.md`): the files, their one optional

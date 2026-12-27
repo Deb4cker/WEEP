@@ -117,6 +117,12 @@ pub fn problems(
                 r.languages.iter().any(|x| x.file_names.contains(n))
             }));
         }
+        for i in l.interpreters {
+            once("the interpreter", i, &mut out);
+            out.extend(taken("the interpreter", i, &|r| {
+                r.languages.iter().any(|x| x.interpreters.contains(i))
+            }));
+        }
         for t in l.run_types {
             once("the run.json type", t, &mut out);
             out.extend(taken("the run.json type", t, &|r| {

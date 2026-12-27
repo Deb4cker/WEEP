@@ -63,6 +63,8 @@ struct LanguageDoc {
     extensions: Vec<String>,
     #[serde(default)]
     file_names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    interpreters: Vec<String>,
     grammar: Option<String>,
     line_comment: Option<String>,
     block_comment: Option<[String; 2]>,
@@ -82,6 +84,8 @@ struct LanguageDoc {
     manifests_beside: Vec<String>,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     manifest_alone: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    syntax_errors: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     more_build_tools: Vec<BuildToolDoc>,
     #[serde(default)]
@@ -460,6 +464,7 @@ impl LanguageDoc {
             name: text(self.name),
             extensions: texts(self.extensions),
             file_names: texts(self.file_names),
+            interpreters: texts(self.interpreters),
             grammar: opt(self.grammar),
             line_comment: opt(self.line_comment),
             block_comment: self.block_comment.map(pair),
@@ -473,6 +478,7 @@ impl LanguageDoc {
             manifests: texts(self.manifests),
             manifests_beside: texts(self.manifests_beside),
             manifest_alone: self.manifest_alone,
+            syntax_errors: self.syntax_errors,
             more_build_tools: all(self.more_build_tools, |b| {
                 (text(b.name), texts(b.manifests))
             }),
@@ -751,6 +757,7 @@ pub(crate) fn to_toml(rows: &Rows) -> String {
                 name: s(l.name),
                 extensions: v(l.extensions),
                 file_names: v(l.file_names),
+                interpreters: v(l.interpreters),
                 grammar: o(l.grammar),
                 line_comment: o(l.line_comment),
                 block_comment: l.block_comment.map(|(a, b)| [s(a), s(b)]),
@@ -771,6 +778,7 @@ pub(crate) fn to_toml(rows: &Rows) -> String {
                 manifests: v(l.manifests),
                 manifests_beside: v(l.manifests_beside),
                 manifest_alone: l.manifest_alone,
+                syntax_errors: l.syntax_errors,
                 more_build_tools: l
                     .more_build_tools
                     .iter()
@@ -985,7 +993,8 @@ mod tests {
                 "jvm",
                 "http",
                 "yaml",
-                "docker"
+                "docker",
+                "shell"
             ]
         );
         for pack in crate::bundled_packs() {
@@ -1188,6 +1197,9 @@ mod tests {
                 "yaml",
                 "dockerfile",
                 "dockercompose",
+                "shellscript",
+                "fish",
+                "powershell",
             ]
         );
         let order: Vec<&str> = crate::SERVERS.iter().map(|s| s.id).collect();
@@ -1213,6 +1225,7 @@ mod tests {
                 "kotlin-lsp",
                 "yaml",
                 "dockerfile-language-server",
+                "bash",
             ]
         );
     }
