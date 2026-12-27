@@ -15,6 +15,7 @@
 //! `workingDir`, `environment`, `environmentFile`, `dependsOn`,
 //! `allowParallelRun`, `program`, `args`).
 
+pub mod ask;
 pub mod cargo;
 pub mod chain;
 pub mod cmake;

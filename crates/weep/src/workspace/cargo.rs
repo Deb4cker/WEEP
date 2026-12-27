@@ -280,7 +280,7 @@ pub(super) fn coverage_args(
 /// Where the test configuration a coverage run takes from `candidates`
 /// (the first that its build tool's coverer runs, as [`coverage_args`]
 /// chooses) runs: its `file` (a test file, a `node` row's script), else
-/// its `packageFile`, else its `workingDir`, against the workspace's
+/// its `packageFile`, a CMake row's `project`, else its `workingDir`, against the workspace's
 /// `root`. `None` when none is chosen or the row names no place; the
 /// project is then the active file's.
 pub(super) fn coverage_anchor(candidates: &[RunConfig], root: &Path) -> Option<PathBuf> {
@@ -294,6 +294,7 @@ pub(super) fn coverage_anchor(candidates: &[RunConfig], root: &Path) -> Option<P
     };
     let place = text("file")
         .or_else(|| text("packageFile"))
+        .or_else(|| text("project").filter(|_| weep_run::cmake::is_row(&chosen.kind)))
         .or_else(|| chosen.working_dir.clone())
         .filter(|p| !p.is_empty())?;
     let place = weep_run::config::expand_variables(&place, root, None);
@@ -981,6 +982,9 @@ impl Workspace {
             .map(|g| g.config)
             .into_iter()
             .chain(self.run_icons.last_run.clone())
+            // C and C++: a CMake row says its places against the workspace,
+            // the run starts in the project's folder.
+            .map(|c| weep_run::cmake::rooted(&c, &self.root))
             .collect();
         let anchor = coverage_anchor(&candidates, &self.root);
         let Some((tool, coverer, project, output, part)) = self.coverage_target(anchor, cx) else {

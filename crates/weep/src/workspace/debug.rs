@@ -79,6 +79,10 @@ impl Workspace {
     /// first in a run tab, as a run's do (`runs.rs`); the session starts as
     /// they end (Fleet's own debugger could not be run here: estimate).
     pub(super) fn debug_config(&mut self, config: &RunConfig, cx: &mut Context<Self>) {
+        // A test's configuration still asked for is not started after this.
+        self.tests_tool()
+            .clone()
+            .update(cx, |tool, cx| tool.stop_asking(cx));
         self.toolchains_before_start(cx);
         if self.offer_missing_adapter(config, cx) {
             return;

@@ -55,6 +55,7 @@ use weep_lsp::stale::{is_stale, FileState, Moment, Sent, Source, Versions};
 use weep_lsp::sync::{content_change, incremental};
 use weep_lsp::{Client, Encoding, Event, RequestId, ResponseError, Rewrite};
 
+mod databases; // C and C++: Fleet's compilation databases, before clangd starts
 mod format; // the web pack's step 2: a reformat's steps, before a save too
 mod frameworks; // the web pack's step 7: markers, plugins, the relay, files told of
 pub(in crate::workspace) use frameworks::index_languages;
@@ -400,6 +401,8 @@ pub(super) struct SmartMode {
     format: format::FormatState,
     /// The web pack's step 7 (`smart/frameworks.rs`).
     frameworks: frameworks::FrameworkState,
+    /// C and C++: Fleet's compilation databases (`smart/databases.rs`).
+    databases: databases::Databases,
     /// The files the servers watch through WEEP (`smart/watched.rs`).
     watched: watched::WatchState,
     /// The C# and F# pack's rung 1: the log lines said (a row's id and its
@@ -448,6 +451,7 @@ impl SmartMode {
             synced: HashMap::new(),
             format: Default::default(),
             frameworks: Default::default(),
+            databases: Default::default(),
             watched: Default::default(),
             logged: Default::default(),
             projects_said: Default::default(),
@@ -996,6 +1000,7 @@ impl Workspace {
             // said again.
             self.smart.absent.clear();
             self.smart.frameworks.forget_waiting();
+            self.smart.databases.forget();
             install::forget_said();
             let docs = self.documents.clone();
             for doc in docs {
@@ -1095,6 +1100,7 @@ impl Workspace {
         self.smart.failed.clear();
         self.smart.absent.clear();
         self.smart.frameworks.forget_waiting();
+        self.smart.databases.forget();
         let docs = self.documents.clone();
         for doc in docs {
             self.smart_document_opened(&doc, cx);
@@ -1249,7 +1255,11 @@ impl Workspace {
                 return None;
             }
         };
-        // C and C++: clangd told of a CMake build folder it would not find.
+        // C and C++: the compilation databases the settings name (Fleet's
+        // key), else a CMake build folder clangd would not find.
+        if !self.databases_ready(row, &root, &mut command.args, cx) {
+            return None;
+        }
         crate::pack::server_arguments(row, &root, &mut command.args);
         // The C# and F# pack's rung 1: a server's state in WEEP's cache,
         // never in the project (FsAutoComplete's `--state-directory`), the

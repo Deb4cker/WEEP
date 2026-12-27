@@ -120,7 +120,7 @@ pub(super) fn actions(d: Div, offered: bool, cx: &Context<Workspace>) -> Div {
 
 impl Workspace {
     /// The Tests tool's view.
-    fn tests_tool(&self) -> &Entity<TestTool> {
+    pub(super) fn tests_tool(&self) -> &Entity<TestTool> {
         &self.rust_tools.tests
     }
 
@@ -183,6 +183,15 @@ impl Workspace {
                 }
             }
             TestToolEvent::Debug(config) => self.debug_config(config, cx),
+            TestToolEvent::DebugRefused(why) => {
+                self.notify_error("Cannot debug the test", why.clone(), cx)
+            }
+            // A first run configures the project, as a run tab's does.
+            TestToolEvent::Ended(command) => {
+                if crate::pack::reads_projects_after_command(command) {
+                    self.build_projects_read_again(cx);
+                }
+            }
             TestToolEvent::RerunChain(config) => {
                 // The row as run.json has it now, as a run tab's Rerun.
                 let configs = self.run_configurations_or_notify(cx);

@@ -12,7 +12,7 @@
 //! | The row's field | Found by | Is |
 //! | --- | --- | --- |
 //! | `test_runners` | `weep_run::testing::runner` | `Runner` of a run.json type: is this command a test run, the `Plan` that starts and reads it |
-//! | `build_tool` (and `more_build_tools`) | `weep_cargo::build_tool`, `weep_npm::build_tool`, `weep_cmake::build_tool`, `weep_pyproject::build_tool`, `weep_gomod::build_tool`, `weep_dotnet::build_tool`, `weep_gradle::build_tool`, `weep_maven::build_tool` | `BuildTool`: the packages, a build's messages, coverage |
+//! | `build_tool` (and `more_build_tools`) | `weep_cargo::build_tool`, `weep_npm::build_tool`, `weep_run::cmake::build_tool`, `weep_pyproject::build_tool`, `weep_gomod::build_tool`, `weep_dotnet::build_tool`, `weep_gradle::build_tool`, `weep_maven::build_tool` | `BuildTool`: the packages, a build's messages, coverage |
 //! | `build_tool`, `manifests` | `weep_crates::help` | `Help`: help in the manifest |
 //! | `build_tool`, `run_types` | `weep_run::cargo::debug_build` | the build before a debug session (cargo's, CMake's) |
 //! | `adapter` | `weep_dap::find_adapter` | the adapter's command on this machine |
@@ -78,13 +78,14 @@ pub fn build_tools(
 
 /// The build tool with this name, in whichever crate implements it
 /// (cargo's in `weep-cargo`, where the neutral shape lives; the web
-/// pack's in `weep-npm`; C and C++'s CMake in `weep-cmake`; Python's
+/// pack's in `weep-npm`; C and C++'s CMake in `weep-cmake`, its coverage
+/// added in `weep-run`; Python's
 /// `pyproject` in `weep-pyproject`; Go's `gomod` in `weep-gomod`; .NET's
 /// `dotnet` in `weep-dotnet`).
 pub fn build_tool_named(name: &str) -> Option<Arc<BuildTool>> {
     weep_cargo::build_tool(name)
         .or_else(|| weep_npm::build_tool(name))
-        .or_else(|| weep_cmake::build_tool(name))
+        .or_else(|| weep_run::cmake::build_tool(name))
         .or_else(|| weep_pyproject::build_tool(name))
         .or_else(|| weep_gomod::build_tool(name))
         .or_else(|| weep_dotnet::build_tool(name))
@@ -455,6 +456,12 @@ pub fn reads_projects_after(kind: &str) -> bool {
     build_tool_of_run_type(kind).is_some_and(|t| t.id == weep_cmake::CMAKE.id)
 }
 
+/// [`reads_projects_after`] for a run known by its command (the Tests
+/// tool's).
+pub fn reads_projects_after_command(command: &weep_run::Command) -> bool {
+    weep_run::cmake::call_of(command).is_some()
+}
+
 /// The Java and Kotlin pack: what Fleet's own keys say into a server's
 /// settings, beside its row's (`config`, at its start and at each
 /// change). Fleet's `gradle.autoImportOnSave` ("Automatically import
@@ -555,15 +562,29 @@ pub fn waits_for_reload(server: &weep_lang::Server, path: &Path) -> bool {
 /// own (`lsp.clangd.arguments`): clangd is told of a CMake build folder's
 /// `compile_commands.json` it would not find by itself (a preset's
 /// folder; `weep_cmake::folder::compile_commands_dir`), unless the user
-/// names a folder. Reads files; starts nothing.
+/// names a folder or a compilation database (Fleet's
+/// `lsp.clangd.compilation.databases`, `smart/databases.rs`, asked first).
+/// Reads files; starts nothing.
 pub fn server_arguments(server: &weep_lang::Server, root: &Path, args: &mut Vec<String>) {
-    const FLAG: &str = "--compile-commands-dir";
-    if server.id != "clangd" || args.iter().any(|a| a.starts_with(FLAG)) {
+    if server.id != "clangd" || names_compile_commands(args) {
         return;
     }
     if let Some(dir) = weep_cmake::folder::compile_commands_dir(root) {
-        args.push(format!("{FLAG}={}", dir.display()));
+        args.push(compile_commands_argument(&dir));
     }
+}
+
+/// clangd's argument that names the folder of a `compile_commands.json`.
+const COMPILE_COMMANDS: &str = "--compile-commands-dir";
+
+/// Whether clangd's arguments name such a folder already.
+pub fn names_compile_commands(args: &[String]) -> bool {
+    args.iter().any(|a| a.starts_with(COMPILE_COMMANDS))
+}
+
+/// The argument naming `folder`.
+pub fn compile_commands_argument(folder: &Path) -> String {
+    format!("{COMPILE_COMMANDS}={}", folder.display())
 }
 
 /// The manifest help of the build tool with this name, in whichever
@@ -3386,6 +3407,18 @@ mod tests {
             assert!(reads_projects_after(kind));
         }
         assert!(!reads_projects_after("cargo") && !reads_projects_after(COMMAND));
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("CMakeLists.txt"), "project(x)\n").unwrap();
+        let resolved = |row: serde_json::Value| {
+            let row: weep_run::RunConfig = serde_json::from_value(row).unwrap();
+            row.command(project.path(), None).unwrap()
+        };
+        assert!(reads_projects_after_command(&resolved(
+            serde_json::json!({"type": "weep.ctest", "name": "t"})
+        )));
+        assert!(!reads_projects_after_command(&resolved(
+            serde_json::json!({"type": "command", "name": "t", "program": "x"})
+        )));
         assert_eq!(
             test_runner_of_run_type("weep.ctest").map(|r| r.id.clone()),
             Some("ctest".into())
@@ -3416,7 +3449,7 @@ mod tests {
         let cpp = present(&["main.cpp"]);
         assert!(cpp.has(Rung::TestRunner) && cpp.build_tools().is_empty());
         // A CMakeLists.txt: the tool, named CMake, the Tests tool and the
-        // types; no coverage yet; the switch waits for a C or C++ file.
+        // types, coverage; the switch waits for a C or C++ file.
         let with = present(&["CMakeLists.txt"]);
         let tools: Vec<String> = with
             .build_tools()
@@ -3429,7 +3462,7 @@ mod tests {
             Some(("CMake".to_string(), "weep/cmake"))
         );
         assert!(with.offers(Tool::Cargo) && with.offers(Tool::Tests));
-        assert!(!with.has(Rung::Coverage) && with.has(Rung::NativeDebug));
+        assert!(with.has(Rung::Coverage) && with.has(Rung::NativeDebug));
         assert_eq!(
             with.debug_types(),
             "'weep.cmake', 'weep.ctest' and 'command'"

@@ -60,6 +60,7 @@ use gpui::{
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use weep_run::testing::{
@@ -90,6 +91,10 @@ pub enum TestToolEvent {
     /// Debug this configuration (one test of the run). Boxed: a
     /// configuration is far larger than the other variants.
     Debug(Box<RunConfig>),
+    /// The selected test's configuration could not be had: why.
+    DebugRefused(String),
+    /// The run of this command ended.
+    Ended(Box<Command>),
     /// Rerun a configuration with `dependsOn`: the workspace runs its
     /// dependencies again first (a run tab), then the tests.
     RerunChain(Box<RunConfig>),
@@ -353,6 +358,25 @@ pub fn debug_config(runner: &Runner, origin: &Command, test: &TestId) -> Option<
     (runner.debug_one)(origin, test)
 }
 
+/// What the output pane says while a test's configuration is asked for
+/// (WEEP's own words, estimate).
+const ASKING: &str = "Asking for the test's command...";
+
+/// A test's configuration being asked for on a worker thread
+/// (`Runner::debug_ask`). Dropped, the question is given up and its
+/// program stopped: another row, another run, another debug session.
+struct Asking {
+    test: NodeId,
+    given_up: Arc<AtomicBool>,
+    _task: Task<()>,
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.given_up.store(true, Ordering::Relaxed);
+    }
+}
+
 /// The diff tab's title for a failed comparison of test `name`, its two
 /// sides called as the runner calls them: `tests::fails: left and right`.
 pub fn comparison_title(name: &str, dialect: &Dialect) -> String {
@@ -405,6 +429,8 @@ pub struct TestTool {
     stopping: bool,
     /// The run fell back to the runner's other form already.
     fell_back: bool,
+    /// The Debug button's question under way.
+    asking: Option<Asking>,
     started: Option<Instant>,
     elapsed: Option<Duration>,
     /// Tests the suites said they run.
@@ -474,6 +500,7 @@ impl TestTool {
             error: None,
             stopping: false,
             fell_back: false,
+            asking: None,
             started: None,
             elapsed: None,
             announced: 0,
@@ -748,8 +775,74 @@ impl TestTool {
         debug_config(&session.runner, &session.origin, &test)
     }
 
+    /// Whether the selected row can be debugged. Asked at every frame:
+    /// starts nothing.
+    fn can_debug(&self) -> bool {
+        let asks = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.runner.debug_ask.is_some());
+        if asks {
+            let test = self.selected.and_then(|id| self.tree.test_id(id));
+            return self.asking.is_none() && test.is_some();
+        }
+        self.debug_selected().is_some()
+    }
+
+    /// Debugs the selected test: at once where the runner knows its
+    /// configuration, else when the program it asks has answered, if the
+    /// test is still the selected one of the same run by then.
+    fn debug(&mut self, cx: &mut Context<Self>) {
+        if let Some(config) = self.debug_selected() {
+            cx.emit(TestToolEvent::Debug(Box::new(config)));
+            return;
+        }
+        let Some((selected, session)) = self.selected.zip(self.session.as_ref()) else {
+            return;
+        };
+        let Some((rule, test)) = session.runner.debug_ask.zip(self.tree.test_id(selected)) else {
+            return;
+        };
+        let origin = session.origin.clone();
+        let given_up = Arc::new(AtomicBool::new(false));
+        let flag = given_up.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_spawn(async move { rule(&origin, &test, &flag) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                // Still asked for: nothing dropped it since.
+                let Some(asking) = view.asking.take() else {
+                    return;
+                };
+                if view.selected == Some(asking.test) {
+                    cx.emit(match answer {
+                        Ok(config) => TestToolEvent::Debug(Box::new(config)),
+                        Err(why) => TestToolEvent::DebugRefused(why),
+                    });
+                }
+                cx.notify();
+            });
+        });
+        self.asking = Some(Asking {
+            test: selected,
+            given_up,
+            _task: task,
+        });
+        cx.notify();
+    }
+
+    /// Gives up the Debug button's question, if one is under way: the user
+    /// started something else.
+    pub fn stop_asking(&mut self, cx: &mut Context<Self>) {
+        if self.asking.take().is_some() {
+            cx.notify();
+        }
+    }
+
     fn begin(&mut self, rerun: Rerun, cx: &mut Context<Self>) {
         self.kill();
+        self.asking = None;
         self.run = None;
         self.lister = None;
         self.console.clear();
@@ -889,6 +982,9 @@ impl TestTool {
         self.tree.finish_run(!self.stopping);
         self.exit = Some(code);
         self.elapsed = self.started.map(|s| s.elapsed());
+        if let Some(session) = &self.session {
+            cx.emit(TestToolEvent::Ended(Box::new(session.origin.clone())));
+        }
         let Some((plan, base, partial)) = self
             .session
             .as_ref()
@@ -965,6 +1061,7 @@ impl TestTool {
     fn select(&mut self, id: NodeId, cx: &mut Context<Self>) {
         if self.selected != Some(id) {
             self.selected = Some(id);
+            self.asking = None;
             self.out_scroll = ScrollHandle::new();
             self.tui_out_scroll.reset();
         }
@@ -1058,8 +1155,12 @@ impl TestTool {
     fn output(&self) -> Vec<(SharedString, OutKind)> {
         let root = self.tree.root();
         match self.selected {
-            Some(id) if id != root => node_output(&self.tree, id)
+            Some(id) if id != root => self
+                .asking
+                .as_ref()
+                .map(|_| (ASKING.to_string(), OutKind::Dim))
                 .into_iter()
+                .chain(node_output(&self.tree, id))
                 .map(|(text, kind)| (text.into(), kind))
                 .collect(),
             _ => {
@@ -1271,7 +1372,7 @@ impl TestTool {
                 .selected
                 .and_then(|id| self.tree.failure(id))
                 .is_some_and(|f| f.comparison.is_some()),
-            Button::Debug => self.debug_selected().is_some(),
+            Button::Debug => self.can_debug(),
         }
     }
 
@@ -1286,11 +1387,7 @@ impl TestTool {
             Button::Previous => self.go_failed(false, cx),
             Button::Next => self.go_failed(true, cx),
             Button::Compare => cx.emit(TestToolEvent::Compare),
-            Button::Debug => {
-                if let Some(config) = self.debug_selected() {
-                    cx.emit(TestToolEvent::Debug(Box::new(config)));
-                }
-            }
+            Button::Debug => self.debug(cx),
         }
     }
 }
