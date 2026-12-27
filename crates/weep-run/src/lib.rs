@@ -28,7 +28,9 @@ pub mod node;
 pub mod process;
 pub mod python;
 pub mod testing;
+pub mod watched;
 
 pub use chain::{halt_note, next_step, run_order, unrunnable, OrderError, StepEnd};
 pub use config::{Command, RunConfig, RunFile};
 pub use process::{restore_sigchld, Event, LeftRuns, Run};
+pub use watched::{watched, Watched, WatchedEvent, Worker};

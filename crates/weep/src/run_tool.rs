@@ -26,6 +26,11 @@
 //! the workspace to apply it ([`RunViewEvent::ApplyFix`]); the row then
 //! says how that went. The header keeps the command line as configured.
 //!
+//! A coverage run's tab ([`RunView::run_job`]): the processes are started
+//! by the build tool's own code on a thread of its own, through the
+//! `weep_run::Worker` handed out; the tab shows each one's command line as
+//! a block with its output as it comes, and its Stop ends the job.
+//!
 //! `dependsOn` (the run-port probe, Fleet 1.48): a tab runs its steps (a
 //! configuration's dependencies, then itself) one after another, its title
 //! the step running, each step's command line opening a block. A step that
@@ -59,7 +64,10 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use weep_cargo::messages::{self as cargo_messages, Fix, Message as CargoMessage};
-use weep_run::{halt_note, next_step, Command, Event, Run, RunConfig, StepEnd};
+use weep_run::{
+    halt_note, next_step, watched, Command, Event, Run, RunConfig, StepEnd, Watched, WatchedEvent,
+    Worker,
+};
 use weep_terminal::links::{self, Kind, Link, Resolver, Target};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +86,9 @@ pub enum RunViewEvent {
         config: RunConfig,
         then: Option<Then>,
     },
+    /// Rerun on a coverage run's tab: the workspace starts it again
+    /// through [`RunView::run_job`].
+    RerunJob,
     /// The dependencies of a configuration to debug or to test have run,
     /// all of them well: the workspace starts its session or its tests.
     DependenciesDone(RunConfig, Then),
@@ -188,7 +199,29 @@ struct Row {
     note: Option<bool>,
 }
 
+/// The number of the next start: what ran last is the one with the
+/// highest ([`RunView::started`], the Tests tool's).
+pub fn next_start() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The type a coverage run's tab names in its tooltip.
+const JOB_KIND: &str = "coverage";
+
+/// A coverage run's processes as this tab watches them.
+struct JobTab {
+    watched: Watched,
+    /// A command of it has started.
+    begun: bool,
+    /// It is over ([`RunView::job_done`]).
+    done: bool,
+}
+
 pub struct RunView {
+    /// When it was last started, among all runs ([`next_start`]).
+    started: u64,
     /// What the tab runs, one after another: a configuration's
     /// dependencies, then itself (`dependsOn`); one step for most.
     steps: Vec<RunStep>,
@@ -235,6 +268,8 @@ pub struct RunView {
     _pump: Option<Task<()>>,
     /// M8: the debug session this tab shows, in place of a process.
     debug: Option<Entity<DebugSession>>,
+    /// The coverage run this tab shows, in place of a process.
+    job: Option<JobTab>,
     _debug_observer: Option<Subscription>,
     /// The tui skin's body in whole cells, as last laid out.
     tui_grid: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
@@ -290,6 +325,7 @@ impl RunView {
 
     fn empty(steps: Vec<RunStep>, cx: &mut Context<Self>) -> Self {
         RunView {
+            started: next_start(),
             steps,
             at: 0,
             stopped: Default::default(),
@@ -312,6 +348,7 @@ impl RunView {
             scroll: ScrollHandle::new(),
             _pump: None,
             debug: None,
+            job: None,
             _debug_observer: None,
             tui_grid: Default::default(),
             tui_bars: Default::default(),
@@ -343,6 +380,132 @@ impl RunView {
         view
     }
 
+    /// A coverage run's tab named `name`, for [`RunView::run_job`].
+    pub fn for_job(name: String, cx: &mut Context<Self>) -> Self {
+        let step = RunStep {
+            name,
+            kind: JOB_KIND.into(),
+            command: Command::shell("", std::path::Path::new(".")),
+        };
+        Self::empty(vec![step], cx)
+    }
+
+    /// Starts a coverage run in this tab over whatever it ran, `what`
+    /// standing in the first command line's place until there is one. The
+    /// job's code runs its processes with the end returned and the owner
+    /// then says how it went ([`RunView::job_done`]).
+    pub fn run_job(&mut self, name: String, what: String, cx: &mut Context<Self>) -> Worker {
+        self.stop_process();
+        self.run = None;
+        self.clear_output();
+        self.exit = None;
+        self.error = None;
+        self.stopped.set(false);
+        self.started = next_start();
+        let mut command = Command::shell("", std::path::Path::new("."));
+        command.display = what;
+        self.at = 0;
+        self.steps = vec![RunStep {
+            name,
+            kind: JOB_KIND.into(),
+            command,
+        }];
+        let (tx, mut rx) = unbounded::<()>();
+        let (watched, worker) = watched(move || {
+            let _ = tx.unbounded_send(());
+        });
+        self.job = Some(JobTab {
+            watched,
+            begun: false,
+            done: false,
+        });
+        self._pump = Some(cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                if this.update(cx, |view, cx| view.drain_job(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+        worker
+    }
+
+    /// What the coverage run did since the last time: a block a command,
+    /// its lines under it.
+    fn drain_job(&mut self, cx: &mut Context<Self>) {
+        let Some(job) = &mut self.job else {
+            return;
+        };
+        for event in job.watched.poll() {
+            match event {
+                WatchedEvent::Started(command) => {
+                    // Said before the output, as `start` does.
+                    let said = crate::pack::start_notice(None, &command);
+                    if job.begun {
+                        self.lines
+                            .push(OutLine::Command(command.display.clone().into()));
+                        let step = RunStep {
+                            command,
+                            ..self.steps[self.at].clone()
+                        };
+                        self.steps.push(step);
+                        self.at += 1;
+                    } else {
+                        self.steps[self.at].command = command;
+                    }
+                    job.begun = true;
+                    if let Some(said) = said {
+                        self.lines.push(OutLine::Note(said.into(), false));
+                    }
+                }
+                WatchedEvent::Line(line) => self.lines.push(OutLine::Text(line.into(), false)),
+                WatchedEvent::Stderr(line) => self.lines.push(OutLine::Text(line.into(), true)),
+            }
+        }
+        cx.notify();
+    }
+
+    /// The coverage run is over: `failed` says why it measured nothing, a
+    /// line each under its output; `tests_failed` that its tests did, which
+    /// the output says itself.
+    pub fn job_done(&mut self, failed: Option<&str>, tests_failed: bool, cx: &mut Context<Self>) {
+        self.drain_job(cx);
+        let Some(job) = &mut self.job else {
+            return;
+        };
+        job.done = true;
+        if job.watched.stopped() {
+            self.exit = Some(None);
+        } else if let Some(why) = failed {
+            self.error = Some(why.to_string());
+            for line in why.lines() {
+                self.lines
+                    .push(OutLine::Note(line.to_string().into(), true));
+            }
+        } else {
+            self.exit = Some(Some(i32::from(tests_failed)));
+        }
+        cx.notify();
+    }
+
+    /// Whether the coverage run was stopped (its tab closed, too).
+    pub fn job_stopped(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.watched.stopped())
+    }
+
+    /// When the tab was last started ([`next_start`]).
+    pub fn started(&self) -> u64 {
+        self.started
+    }
+
+    /// Whether the tab shows the debug session `session`, started again
+    /// now by another hand than its Rerun.
+    pub fn restarted(&mut self, session: &Entity<DebugSession>) {
+        if self.debug.as_ref() == Some(session) {
+            self.started = next_start();
+        }
+    }
+
     /// Shows `session` in this tab (a debug run reusing a finished tab of
     /// the same name).
     pub fn set_debug(&mut self, session: Entity<DebugSession>, cx: &mut Context<Self>) {
@@ -355,6 +518,8 @@ impl RunView {
         self.replan = None;
         self.then = None;
         self.pending = false;
+        self.job = None;
+        self.started = next_start();
         self._debug_observer = Some(cx.observe(&session, |_, _, cx| cx.notify()));
         self.debug = Some(session);
         cx.notify();
@@ -539,6 +704,9 @@ impl RunView {
     /// The tab's icon: the current step's type's, or what its command
     /// says (`run_popup::step_icon`).
     pub fn icon(&self) -> &'static str {
+        if self.job.is_some() {
+            return "weep/coverage";
+        }
         let step = &self.steps[self.at];
         crate::run_popup::step_icon(&step.kind, &step.command)
     }
@@ -554,6 +722,9 @@ impl RunView {
 
     /// The tab runs, or will start its next step.
     pub fn running(&self, cx: &App) -> bool {
+        if let Some(job) = &self.job {
+            return !job.done;
+        }
         match &self.debug {
             Some(session) => session.read(cx).running(),
             None => {
@@ -564,8 +735,12 @@ impl RunView {
     }
 
     /// More may start after the step running now: a step, or the session
-    /// of the configuration whose dependencies these are.
+    /// of the configuration whose dependencies these are; or the tab is a
+    /// coverage run's, whose result has only this window to go to.
     pub fn chain_pending(&self) -> bool {
+        if let Some(job) = &self.job {
+            return !job.done;
+        }
         self.debug.is_none() && !self.stopped.get() && self.at + 1 < self.chain_len()
     }
 
@@ -593,6 +768,10 @@ impl RunView {
             cx.emit(RunViewEvent::DebugRestart(session));
             return;
         }
+        if self.job.is_some() {
+            cx.emit(RunViewEvent::RerunJob);
+            return;
+        }
         if let Some((config, then)) = self.replan.clone() {
             cx.emit(RunViewEvent::Rerun { config, then });
             return;
@@ -611,6 +790,8 @@ impl RunView {
     ) {
         self.stop(cx);
         self.debug = None;
+        self.job = None;
+        self.started = next_start();
         self._debug_observer = None;
         self.steps = steps;
         self.at = 0;
@@ -638,6 +819,15 @@ impl RunView {
         if let Some(run) = &self.run {
             run.kill();
         }
+        if let Some(job) = &self.job {
+            job.watched.stop();
+        }
+    }
+
+    /// What a window's close would end and lose here, to be asked about:
+    /// a coverage run that goes on.
+    pub fn lost_with_window(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| !job.done)
     }
 
     /// Hands the tab's process over as its window closes; nothing starts
@@ -1611,6 +1801,7 @@ impl RunView {
                 }
                 _ => ("stopped".to_string(), theme.text_dangerous),
             },
+            (_, _, Some(_)) if self.job.is_some() => ("failed".to_string(), theme.text_dangerous),
             (_, _, Some(_)) => ("could not start".to_string(), theme.text_dangerous),
             (_, Some(Some(0)), _) => ("exit 0".to_string(), theme.text_positive),
             (_, Some(Some(code)), _) => (format!("exit {code}"), theme.text_dangerous),

@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 use std::sync::OnceLock;
+use weep_cargo::command::Unwatched;
 
 fn command(args: &[&str]) -> weep_run::Command {
     weep_run::Command {
@@ -211,7 +212,7 @@ fn pytest_covers_under_pytest_cov() {
     let Some(f) = fixture() else { return };
     let root = f.root.join("pt");
     // The whole project: pytest, which the project configures.
-    let coverage = (COVERER.run)(&root, None, &[]).unwrap();
+    let coverage = (COVERER.run)(&root, None, &[], &Unwatched).unwrap();
     assert_eq!(coverage.through, "pytest --cov");
     assert_eq!(coverage.tests_failed, None);
     check_sign(&coverage, &root.join("calc.py"));
@@ -229,7 +230,7 @@ fn unittest_covers_under_coverage_run() {
         "targets": ["test_calc"], "workingDir": f.root.join("ut").to_string_lossy(),
     });
     let args = (COVERER.args)(&row).unwrap();
-    let coverage = (COVERER.run)(&f.root, None, &args).unwrap();
+    let coverage = (COVERER.run)(&f.root, None, &args, &Unwatched).unwrap();
     assert_eq!(coverage.through, "coverage run -m unittest");
     assert_eq!(coverage.tests_failed, None);
     check_sign(&coverage, &f.root.join("ut/calc.py"));
@@ -244,7 +245,7 @@ fn failed_tests_still_cover() {
         "targets": ["test_f.py"], "workingDir": f.root.join("fail").to_string_lossy(),
     });
     let args = (COVERER.args)(&row).unwrap();
-    let coverage = (COVERER.run)(&f.root, None, &args).unwrap();
+    let coverage = (COVERER.run)(&f.root, None, &args, &Unwatched).unwrap();
     let said = coverage.tests_failed.clone().unwrap();
     assert!(said.contains("failed"), "{said}");
     assert!(!lines(&coverage, &f.root.join("fail/test_f.py")).is_empty());
@@ -263,10 +264,10 @@ fn extra_paths_reach_a_coverage_run() {
     });
     let args = (COVERER.args)(&row).unwrap();
     // pytest stops at the collection: no report, its words.
-    let without = (COVERER.run)(&root, None, &args).unwrap_err();
+    let without = (COVERER.run)(&root, None, &args, &Unwatched).unwrap_err();
     assert!(without.contains("No module named 'helper'"), "{without}");
     weep_toolchain::set_run_paths(&root, "python", vec![root.join("vendor")]);
-    let with = (COVERER.run)(&root, None, &args);
+    let with = (COVERER.run)(&root, None, &args, &Unwatched);
     weep_toolchain::set_run_paths(&root, "python", Vec::new());
     let with = with.unwrap();
     assert_eq!(with.tests_failed, None);
@@ -310,8 +311,8 @@ fn a_missing_coverage_module_is_said_with_its_install_line() {
             "targets": ["test_a.py"], "workingDir": root.to_string_lossy(),
         })
     };
-    let pytest = (COVERER.run)(&root, None, &(COVERER.args)(&row("pytest")).unwrap());
-    let unittest = (COVERER.run)(&root, None, &(COVERER.args)(&row("unittest")).unwrap());
+    let pytest = (COVERER.run)(&root, None, &(COVERER.args)(&row("pytest")).unwrap(), &Unwatched);
+    let unittest = (COVERER.run)(&root, None, &(COVERER.args)(&row("unittest")).unwrap(), &Unwatched);
     weep_toolchain::deactivate(&root);
     let pytest = pytest.unwrap_err();
     assert!(pytest.contains("pytest-cov is not installed"), "{pytest}");

@@ -85,12 +85,61 @@ pub(super) fn would_end(names: &[String]) -> String {
     }
 }
 
-/// `message`, with the programs that closing would end as well.
-pub(super) fn with_running(message: String, names: &[String]) -> String {
-    if names.is_empty() {
+/// What closing a window (or WEEP) ends and is asked about.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Ending {
+    /// The programs running in terminals.
+    pub(super) terminals: Vec<String>,
+    /// The runs whose results have only their window to go to, each as
+    /// [`run_words`] has it.
+    pub(super) runs: Vec<String>,
+}
+
+/// A run as the question names it: "the test run ‘unit’", the name in
+/// Fleet's curly quotes (its "Stop and Rerun" dialog's).
+pub(super) fn run_words(kind: &str, name: &str) -> String {
+    format!("the {kind} run \u{2018}{name}\u{2019}")
+}
+
+impl Ending {
+    pub(super) fn is_empty(&self) -> bool {
+        self.terminals.is_empty() && self.runs.is_empty()
+    }
+
+    pub(super) fn extend(&mut self, other: Ending) {
+        self.terminals.extend(other.terminals);
+        self.runs.extend(other.runs);
+    }
+
+    /// The sentences for what would end.
+    fn words(&self) -> String {
+        let mut words = Vec::new();
+        if !self.terminals.is_empty() {
+            words.push(would_end(&self.terminals));
+        }
+        match self.runs.as_slice() {
+            [] => {}
+            [one] => {
+                // "the" opens the sentence.
+                let rest = one.strip_prefix('t').unwrap_or(one);
+                words.push(format!("T{rest} is still running and will be stopped."));
+            }
+            many => words.push(format!(
+                "{} runs are still going and will be stopped: {}.",
+                many.len(),
+                listed(many)
+            )),
+        }
+        words.join(" ")
+    }
+}
+
+/// `message`, with what closing would end as well.
+pub(super) fn with_running(message: String, ending: &Ending) -> String {
+    if ending.is_empty() {
         message
     } else {
-        format!("{message} {}", would_end(names))
+        format!("{message} {}", ending.words())
     }
 }
 
@@ -124,6 +173,26 @@ impl Workspace {
             .filter(|view| !view.ended() && asks(policy, view.busy()))
             .map(|view| view.program_name())
             .collect()
+    }
+
+    /// What the window's close ends: its terminals' programs, the Tests
+    /// tool's run and a coverage run. The run tabs of configurations are
+    /// not among them: a closed window leaves those going
+    /// (`closing::left_going`), and a quit has always stopped them without
+    /// a question.
+    pub(super) fn ending(&self, cx: &App) -> Ending {
+        let tests = self.rust_tools.tests.read(cx);
+        let tests = tests.running_name().map(|name| run_words("test", name));
+        let coverage = self
+            .runs
+            .iter()
+            .filter(|(_, view)| view.read(cx).lost_with_window())
+            .filter_map(|_| self.coverage_name())
+            .map(|name| run_words("coverage", name));
+        Ending {
+            terminals: self.terminals_running(None, cx),
+            runs: tests.into_iter().chain(coverage).collect(),
+        }
     }
 
     /// Asks about the busy ones among terminals about to close; `then` runs
@@ -184,19 +253,19 @@ impl Workspace {
         });
     }
 
-    /// Asks before the window's terminals end with it (or with the app,
-    /// `names` then every window's); `then` runs on yes.
+    /// Asks before what runs in the window ends with it (or with the app,
+    /// `ending` then every window's); `then` runs on yes.
     pub(super) fn ask_about_ending(
         &mut self,
         title: &str,
         button: &'static str,
-        names: &[String],
+        ending: &Ending,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Workspace, &mut Context<Workspace>) + 'static,
     ) {
         self.confirm(
             title.into(),
-            Some(would_end(names).into()),
+            Some(ending.words().into()),
             vec![
                 DialogButton::dangerous(button),
                 DialogButton::secondary("Cancel"),
@@ -350,10 +419,30 @@ mod tests {
             would_end(&names(&["a", "b", "c"])),
             "3 terminals are in use and will be ended: a, b and c."
         );
-        assert_eq!(with_running("Unsaved.".into(), &[]), "Unsaved.");
+        let ending = |terminals: &[&str], runs: &[String]| Ending {
+            terminals: names(terminals),
+            runs: runs.to_vec(),
+        };
+        let nothing = Ending::default();
+        assert!(nothing.is_empty());
+        assert_eq!(with_running("Unsaved.".into(), &nothing), "Unsaved.");
         assert_eq!(
-            with_running("Unsaved.".into(), &names(&["vim"])),
+            with_running("Unsaved.".into(), &ending(&["vim"], &[])),
             "Unsaved. vim is running in a terminal and will be ended."
+        );
+        let tests = run_words("test", "unit");
+        let coverage = run_words("coverage", "cargo test --workspace");
+        assert_eq!(
+            ending(&[], std::slice::from_ref(&tests)).words(),
+            "The test run \u{2018}unit\u{2019} is still running and will be stopped."
+        );
+        let mut both = ending(&["vim"], &[tests]);
+        both.extend(ending(&[], &[coverage]));
+        assert_eq!(
+            both.words(),
+            "vim is running in a terminal and will be ended. 2 runs are still going and will \
+             be stopped: the test run \u{2018}unit\u{2019} and the coverage run \
+             \u{2018}cargo test --workspace\u{2019}."
         );
     }
 }
