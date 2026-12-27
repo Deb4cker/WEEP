@@ -1189,7 +1189,7 @@ fn changed(outcome: &Outcome) -> u64 {
     match outcome {
         Outcome::Rows(rows) => rows.rows.len() as u64 + u64::from(rows.more),
         Outcome::Changed(n) => *n,
-        Outcome::Done => 0,
+        Outcome::Done | Outcome::Plan(_) => 0,
     }
 }
 
