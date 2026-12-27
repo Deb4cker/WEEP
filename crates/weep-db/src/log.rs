@@ -18,6 +18,12 @@ pub enum Summary {
         more: bool,
     },
     Changed(u64),
+    /// Its plan; `ran`: the statement was run for it, `undone`: and what it
+    /// changed was rolled back.
+    Plan {
+        ran: bool,
+        undone: bool,
+    },
     Done,
 }
 
@@ -29,6 +35,10 @@ impl Summary {
                 more: rows.more,
             },
             Outcome::Changed(count) => Summary::Changed(*count),
+            Outcome::Plan(plan) => Summary::Plan {
+                ran: plan.ran,
+                undone: plan.undone,
+            },
             Outcome::Done => Summary::Done,
         }
     }
@@ -306,6 +316,15 @@ pub fn result_words(
             )
         }
         Ok(Summary::Changed(count)) => format!("{} changed in {took}", rows(*count)),
+        Ok(Summary::Plan { ran: false, .. }) => {
+            format!("planned in {took}, the statement was not run")
+        }
+        Ok(Summary::Plan { undone: false, .. }) => {
+            format!("run for its plan in {took}, its rows were not fetched")
+        }
+        Ok(Summary::Plan { undone: true, .. }) => {
+            format!("run for its plan in {took}, its changes were rolled back")
+        }
         Ok(Summary::Done) => format!("done in {took}"),
         Err(failure) if failure.error.kind == ErrorKind::Cancelled => {
             format!("cancelled after {took}")

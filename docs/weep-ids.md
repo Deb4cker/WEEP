@@ -785,6 +785,8 @@ connection in WEEP's config folder alone does not make them show. No chord unles
 | `weep/database/open-connections` | action | Opens `.weep/connections.json` in the editor (a copy of `.fleet/weep.connections.json` where only that exists); where the workspace has neither it writes one first, a row per database file found (eight at most), or one in-memory SQLite row |
 | `weep/database/run` | action, `ctrl-return` (`cmd-return`) in a SQL file's editor | Runs the statement at the caret, or the selection's statements in order up to the first error, on the file's connection. Outside a SQL file the chord stays Fleet's `editor/insert-new-line-below` |
 | `weep/database/run-file` | action | Runs every statement of the SQL file, up to the first error |
+| `weep/database/explain` | action | "Explain Plan": the plan of the statement at the caret, or of the selected one, in a tab of the Query Output; the statement is not run. In a SQL file's editor menu too |
+| `weep/database/explain-analyze` | action | "Explain Plan with Run": the plan with what running it measured. The statement runs in a transaction that is rolled back; refused in words where the database could keep a change, and on SQLite, which has none (`docs/databases.md`, step 18) |
 | `weep/database/attach` | action | Chooses the connection the active SQL file runs on (the status bar item's list) |
 | `weep/database/commit`, `weep/database/rollback` | actions | End the connection's open transaction |
 | `weep/database/toggle-transaction-mode` | action | Manual transactions on or off for the connection, until WEEP quits (the file's `transactions` is the start) |

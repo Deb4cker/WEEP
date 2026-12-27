@@ -2376,11 +2376,14 @@ impl Workspace {
             .path(cx)
             .filter(|p| super::console::is_sql(p));
         if sql.is_some_and(|path| self.console_connection(&path, cx).is_some()) {
-            entries.extend(MenuEntry::labelled(
-                "Select in Database Tool",
-                "weep/database/reveal",
-                cx,
-            ));
+            // Its plan (step 18).
+            for (label, id) in [
+                ("Explain Plan", "weep/database/explain"),
+                ("Explain Plan with Run", "weep/database/explain-analyze"),
+                ("Select in Database Tool", "weep/database/reveal"),
+            ] {
+                entries.extend(MenuEntry::labelled(label, id, cx));
+            }
             entries.push(MenuEntry::Separator);
         }
         // A Python file: its code to the console (`workspace/repl.rs`).

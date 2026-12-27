@@ -558,6 +558,9 @@ action_table! {
     // workspace lets the chord fall through to it.
     "weep/database/run" => DatabaseRun, EDITOR;
     "weep/database/run-file" => DatabaseRunFile, WORKSPACE;
+    // Step 18: the query plan of the statement at the caret.
+    "weep/database/explain" => DatabaseExplain, WORKSPACE;
+    "weep/database/explain-analyze" => DatabaseExplainAnalyze, WORKSPACE;
     "weep/database/attach" => DatabaseAttach, WORKSPACE;
     "weep/database/commit" => DatabaseCommit, WORKSPACE;
     "weep/database/rollback" => DatabaseRollback, WORKSPACE;
@@ -1071,6 +1074,8 @@ pub fn action_title(id: &str) -> String {
         "weep/database/import-data" => Some("Import Data from File..."),
         "weep/database/run" => Some("Run Statement"),
         "weep/database/run-file" => Some("Run SQL File"),
+        "weep/database/explain" => Some("Explain Plan"),
+        "weep/database/explain-analyze" => Some("Explain Plan with Run"),
         "weep/database/attach" => Some("Choose Connection for SQL File"),
         "weep/database/commit" => Some("Commit Transaction"),
         "weep/database/rollback" => Some("Roll Back Transaction"),
@@ -1769,7 +1774,9 @@ mod tests {
         // The HTTP client's `weep/http/select-environment`.
         // Helix mode's config file, edited and reloaded.
         // Helix mode's second pass: `weep/smart/restart-servers`.
-        assert_eq!(own.len(), 184);
+        // The databases' step 18: `weep/database/explain` and
+        // `explain-analyze`.
+        assert_eq!(own.len(), 186);
         assert!(is_editor_action("weep/switch-source-header"));
         for id in &own {
             assert!(action_for(id).is_some(), "{id}");

@@ -882,7 +882,12 @@ Seen on SQLite under `xprobe.py`, 2026-12-06.
   ` · ` (`*` when pinned) and ` × `. The shown title is filled with `tab_bg_selected_focused`
   while the tool has the focus, `tab_bg_selected` otherwise. The transaction's words sit at
   the strip's right end. Under it, the log (time in a 13-cell column in `text_tertiary`, the
-  entry in its tone, bar on the frame) or the grid.
+  entry in its tone, bar on the frame), the grid, or a plan (`plan_view.rs`): a row with `[Tree]`
+  `[Text]` and whether it ran, the columns' names, then the steps with `▾` and `▸`, two cells a
+  level, the figures in columns of 11, and in a wide tool the details right of a painted line.
+- **Statement parameters** (`params_form.rs`). The prompt's box, a row per value: what stands
+  before it dimmed and cut at its start, the marker, `›` (in `input_focus_border` when focused)
+  and the field; the hint line, then the keys on the bottom edge.
 - **Data grid** (`data_grid.rs`, also a CSV file's table). Cells on the grid: a column is its
   chars with a cell either side, and the line between columns runs through the centre of its
   right cell. The row numbers are a frozen column right-aligned in `line_number`
