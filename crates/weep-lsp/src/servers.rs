@@ -183,6 +183,11 @@ impl ServerCommand {
         self.row.is_some_and(|r| r.push_settings)
     }
 
+    /// The notifications it is sent after the handshake (the YAML pack).
+    pub fn after_initialized(&self) -> &'static [&'static str] {
+        self.row.map_or(&[], |r| r.after_initialized)
+    }
+
     /// Whether the server is sent the files it watches (step 7:
     /// Tailwind's; [`crate::client::watches_files`]).
     pub fn watched_files(&self) -> bool {
@@ -553,6 +558,13 @@ pub fn find_for_user(
             command.env = weep_toolchain::environment_of_at(&format!("{name}.online"), root);
         }
     }
+    // The YAML pack: the schema files the user's own settings name are read
+    // too, wherever they are (as they were when the server started).
+    if server.environment == Some("node.confined") {
+        let mut reads = vec![root.to_path_buf()];
+        reads.extend(schema_files(&config(server, user), root));
+        command.env = weep_toolchain::node::confined::environment(&reads);
+    }
     if let Some(args) = server
         .arguments_key
         .and_then(|key| user.get(key))
@@ -561,6 +573,25 @@ pub fn find_for_user(
         command.args.extend(args);
     }
     Ok(command)
+}
+
+/// The YAML pack: the files a server's `schemas` setting names (an object
+/// of schema to files, yaml-language-server's form), against `root`; an
+/// address of another kind is none.
+fn schema_files(config: &serde_json::Value, root: &Path) -> Vec<PathBuf> {
+    let schemas = config.get("schemas").and_then(|s| s.as_object());
+    schemas
+        .into_iter()
+        .flat_map(|s| s.keys())
+        .filter_map(|name| {
+            if name.starts_with("file:") {
+                return crate::file_uri::to_path(name, crate::file_uri::Platform::HOST)
+                    .map(PathBuf::from);
+            }
+            let named = !name.contains("://") && name != KUBERNETES;
+            named.then(|| root.join(name))
+        })
+        .collect()
 }
 
 /// The web pack's step 7 (the owner's decision 6): the program the
@@ -1071,11 +1102,17 @@ pub fn set_plugins(config: &mut serde_json::Value, at: &str, plugins: serde_json
 /// keeps the workspace's local entries. Their values are the user's own
 /// settings' (rule 4 of admission), as `weep.npm.registryLookups` and
 /// `weep.cargo.registryLookups` are read; in a list that keeps them, the
-/// workspace's entries that name no `http:` or `https:` address are kept
+/// workspace's entries that name no `http:` or `https:` address (in an
+/// object of schema to files: no such key, nor `kubernetes`) are kept
 /// beside the user's (a local schema); any other is the user's alone.
 pub const USER_ONLY: &[(&str, &str, bool)] = &[
     ("weep.json", "/schemaDownload/enable", false),
     ("weep.json", "/schemas", true),
+    // The YAML pack: the catalogue the server fetches itself, the custom
+    // resources' schemas, and the schemas by address.
+    ("weep.yaml", "/schemaStore", false),
+    ("weep.yaml", "/kubernetesCRDStore", false),
+    ("weep.yaml", "/schemas", true),
     // Type acquisition runs npm.
     ("weep.typescript", "/disableAutomaticTypeAcquisition", false),
     // The web pack's step 7, decision 3: Volar's servers fetch what a
@@ -1117,6 +1154,9 @@ pub const USER_ONLY: &[(&str, &str, bool)] = &[
     ("weep.jdtls", "/jdt/ls", false),
 ];
 
+/// yaml-language-server's word for the Kubernetes schema, which it fetches.
+const KUBERNETES: &str = "kubernetes";
+
 /// The user's key that lets the servers fetch (`docs/web/markup.md`: the
 /// JSON schemas; step 7: what a Volar server's files name).
 const DOWNLOADS: &str = "weep.json.schemaDownload.enable";
@@ -1151,17 +1191,27 @@ pub fn trusted(
             set_pointer(tree, "/proxy", None);
         }
     }
+    // The YAML pack: WEEP's answers to its schemas go by the same key
+    // (`schemas::decide` reads it here), and so does the catalogue it
+    // fetches itself, which the user may still turn off.
+    if own.get("schemaStore").is_some() {
+        set_pointer(&mut own, "/schemaDownload/enable", Some(downloads.into()));
+        let users = crate::client::config_from_settings(server.settings, user);
+        let wanted = users
+            .pointer("/schemaStore/enable")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        let store = Some((downloads && wanted).into());
+        set_pointer(&mut own, "/schemaStore/enable", store);
+    }
     (own, more)
 }
 
 /// `tree`'s [`USER_ONLY`] values for `prefix` replaced by `users`'.
 fn keep_users(tree: &mut serde_json::Value, users: &serde_json::Value, prefix: &str) {
     use serde_json::Value;
-    let remote = |v: &Value| {
-        v.get("url")
-            .and_then(Value::as_str)
-            .is_some_and(|u| u.starts_with("http://") || u.starts_with("https://"))
-    };
+    let address = |u: &str| u.starts_with("http://") || u.starts_with("https://");
+    let remote = |v: &Value| v.get("url").and_then(Value::as_str).is_some_and(address);
     for (_, pointer, local) in USER_ONLY.iter().filter(|(p, _, _)| *p == prefix) {
         // Of a list that keeps none of the workspace's, nothing is theirs.
         let theirs = tree.pointer(pointer).cloned().filter(|_| *local);
@@ -1174,6 +1224,13 @@ fn keep_users(tree: &mut serde_json::Value, users: &serde_json::Value, prefix: &
                     }
                 }
                 Some(Value::Array(list))
+            }
+            (mine, Some(Value::Object(mut theirs))) => {
+                theirs.retain(|name, _| !address(name) && name != KUBERNETES);
+                if let Some(Value::Object(mine)) = mine {
+                    theirs.extend(mine.clone());
+                }
+                Some(Value::Object(theirs))
             }
             (Some(mine), _) => Some(mine.clone()),
             (None, Some(Value::Array(theirs))) => Some(Value::Array(

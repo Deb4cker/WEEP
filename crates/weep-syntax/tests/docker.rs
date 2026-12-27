@@ -50,8 +50,9 @@ fn dockerfiles_by_name_and_extension() {
         let language = Language::from_path(Path::new(path));
         assert_eq!(language, Some(Language::Dockerfile), "{path}");
     }
-    // A Compose file is a language of the table with no grammar yet.
-    assert_eq!(Language::from_path(Path::new("compose.yaml")), None);
+    // A Compose file is a language of the table on the YAML pack's grammar.
+    let compose = Language::from_path(Path::new("compose.yaml"));
+    assert_eq!(compose, Some(Language::Yaml));
     assert_eq!(Language::Dockerfile.line_comment(), Some("# "));
     assert_eq!(
         Language::from_fence("dockerfile"),

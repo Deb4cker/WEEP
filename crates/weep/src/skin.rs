@@ -658,6 +658,8 @@ pub fn file_glyph(name: &str, theme: &Theme) -> (&'static str, Hsla) {
         // The HTTP client's request files: their letter, in green (an
         // estimate).
         Some("http") => ("H", theme.icon_green),
+        // The YAML pack: its letter, in the red of its icon (an estimate).
+        Some("yaml") => ("Y", theme.icon_red),
         // jig's command files: its letter, in yellow (an estimate).
         Some("jig") => ("j", theme.icon_yellow),
         // Docker's two files: the letter, in blue (an estimate).

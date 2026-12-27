@@ -329,6 +329,8 @@ struct ServerDoc {
     #[serde(default)]
     program_folders: Vec<String>,
     bundles: Option<BundlesDoc>,
+    #[serde(default)]
+    after_initialized: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -617,6 +619,7 @@ impl ServerDoc {
             }),
             restart_on_settings: self.restart_on_settings,
             program_folders: texts(self.program_folders),
+            after_initialized: texts(self.after_initialized),
             bundles: self.bundles.map(|b| Bundles {
                 at: text(b.at),
                 names: texts(b.names),
@@ -892,6 +895,7 @@ pub(crate) fn to_toml(rows: &Rows) -> String {
                 }),
                 restart_on_settings: r.restart_on_settings,
                 program_folders: v(r.program_folders),
+                after_initialized: v(r.after_initialized),
                 bundles: r.bundles.as_ref().map(|b| BundlesDoc {
                     at: s(b.at),
                     names: v(b.names),
@@ -980,6 +984,7 @@ mod tests {
                 "go",
                 "jvm",
                 "http",
+                "yaml",
                 "docker"
             ]
         );
@@ -1180,6 +1185,7 @@ mod tests {
                 "groovy",
                 "java-properties",
                 "http",
+                "yaml",
                 "dockerfile",
                 "dockercompose",
             ]
@@ -1205,6 +1211,7 @@ mod tests {
                 "gopls",
                 "jdtls",
                 "kotlin-lsp",
+                "yaml",
                 "dockerfile-language-server",
             ]
         );
@@ -1254,10 +1261,11 @@ mod tests {
                 .collect();
             assert_eq!(without.formatters, formatters, "{}", pack.id);
             // What is left names only rows that are left; but for the
-            // frameworks' rows without the web pack's servers, which
-            // `weep_pack::load` refuses then (`docs/plugins.md`, "The web
-            // rows"): this crate only leaves the rows out.
-            if pack.id == "web" {
+            // frameworks' rows without the web pack's servers and Docker's
+            // without YAML's, which `weep_pack::load` refuses then
+            // (`docs/plugins.md`, "The web rows"): this crate only leaves
+            // the rows out.
+            if ["web", "yaml"].contains(&pack.id) {
                 continue;
             }
             for l in &without.languages {

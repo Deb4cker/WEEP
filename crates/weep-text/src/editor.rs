@@ -1695,6 +1695,14 @@ impl Cursor {
                 let indent = match indenter.then(|| step(&before)) {
                     Some(LineStep::Deeper) => format!("{indent}{unit}"),
                     Some(LineStep::Shallower) => outdented(&indent, &unit).to_string(),
+                    Some(LineStep::Under {
+                        columns,
+                        deeper,
+                        text,
+                    }) => {
+                        let more = if deeper { unit.as_str() } else { "" };
+                        format!("{indent}{}{more}{text}", " ".repeat(columns))
+                    }
                     _ => indent,
                 };
                 let text = format!("\n{indent}");
@@ -2233,6 +2241,14 @@ pub enum LineStep {
     Deeper,
     /// One level out: the line ends its body.
     Shallower,
+    /// `columns` spaces past the line's own indentation, a level deeper
+    /// still with `deeper`, and `text` written there (YAML's lists: a key
+    /// under an item's first, the next item's `- `).
+    Under {
+        columns: usize,
+        deeper: bool,
+        text: &'static str,
+    },
 }
 
 /// `indent` one level out: a `unit` or a tab off its end, else as many
@@ -2383,6 +2399,18 @@ mod tests {
                 LineStep::Deeper
             } else if line.trim() == "return" {
                 LineStep::Shallower
+            } else if line.trim() == "- a" {
+                LineStep::Under {
+                    columns: 0,
+                    deeper: false,
+                    text: "- ",
+                }
+            } else if line.trim() == "- b:x" {
+                LineStep::Under {
+                    columns: 2,
+                    deeper: true,
+                    text: "",
+                }
             } else {
                 LineStep::Same
             }
@@ -2396,6 +2424,9 @@ mod tests {
             ("    x = 1", 9, true, "    x = 1\n    "),
             // Off, the line's own indentation, as before.
             ("if x:", 5, false, "if x:\n"),
+            // The YAML pack's: a list's next item, and under an item's key.
+            ("  - a", 5, true, "  - a\n  - "),
+            ("  - b:x", 7, true, "  - b:x\n        "),
             // The brackets' rule first.
             ("f(", 2, true, "f(\n    "),
         ] {

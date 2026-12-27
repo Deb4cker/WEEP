@@ -163,6 +163,9 @@ tree-sitter-go-modules = { path = "crates/tree-sitter-go-modules" }
 # The HTTP client's request files (`.http`, `.rest`; MIT): WEEP's own grammar, written in
 # crates/tree-sitter-http-request with its generated parser; not on crates.io.
 tree-sitter-http-request = { path = "crates/tree-sitter-http-request" }
+# The YAML pack's grammar (MIT; tree-sitter-grammars/tree-sitter-yaml), as published: 188 KB
+# compiled, its external scanner included, so not vendored.
+tree-sitter-yaml = "0.7.2"
 # The Docker pack's Dockerfiles (MIT; wharflab/tree-sitter-containerfile 1df9124, grown from
 # camdencheek/tree-sitter-dockerfile, whose own crate is a grammar of 2024 with no fix since).
 # Pinned: its parser.c was generated again from the crate's grammar.json and came out the same.

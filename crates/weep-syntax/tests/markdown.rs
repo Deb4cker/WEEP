@@ -224,7 +224,8 @@ fn every_fence_names_its_layer() {
         ("Rust", Some(Language::Rust)),
         ("rust,ignore", Some(Language::Rust)),
         ("sh", None),
-        ("yaml", None),
+        ("yaml", Some(Language::Yaml)),
+        ("yml", Some(Language::Yaml)),
         ("text", None),
     ] {
         let text = format!("```{info}\nx\n```\n");

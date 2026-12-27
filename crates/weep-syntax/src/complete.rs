@@ -153,7 +153,8 @@ fn inside_string_or_comment(
             | Language::GoSum
             | Language::GoWork
             | Language::Http
-            | Language::Dockerfile => false,
+            | Language::Dockerfile
+            | Language::Yaml => false,
             Language::Java => matches!(kind, "string_literal" | "character_literal"),
             Language::Kotlin => matches!(
                 kind,
@@ -448,7 +449,8 @@ fn container_around(language: Language, tree: &SyntaxTree, first: usize) -> Opti
         | Language::GoSum
         | Language::GoWork
         | Language::Http
-        | Language::Dockerfile => return None,
+        | Language::Dockerfile
+        | Language::Yaml => return None,
         Language::Groovy | Language::Properties => return None,
         Language::C
         | Language::Cpp
@@ -538,7 +540,8 @@ fn statement_start(
             | Language::GoSum
             | Language::GoWork
             | Language::Http
-            | Language::Dockerfile => return None,
+            | Language::Dockerfile
+            | Language::Yaml => return None,
             Language::Groovy | Language::Properties => return None,
             Language::C
             | Language::Cpp
@@ -826,6 +829,7 @@ fn several_lines(
         | Language::GoMod
         | Language::GoSum
         | Language::Http
+        | Language::Yaml
         | Language::Dockerfile
         | Language::GoWork
         | Language::Groovy
@@ -1061,6 +1065,7 @@ fn complete_line(
         | Language::GoMod
         | Language::GoSum
         | Language::Http
+        | Language::Yaml
         | Language::Dockerfile
         | Language::GoWork
         | Language::Groovy
@@ -1126,7 +1131,7 @@ fn is_block_opener(language: Language, open: char, code: &str) -> bool {
                     ))
         }
         Language::GoMod | Language::GoWork => open == '(',
-        Language::GoSum | Language::Http | Language::Dockerfile => false,
+        Language::GoSum | Language::Http | Language::Dockerfile | Language::Yaml => false,
         Language::Json => open == '{' || open == '[',
         Language::Toml => code.contains('='),
         Language::Sql => open == '(',
@@ -1232,7 +1237,8 @@ fn takes_body(language: Language, tree: Option<&SyntaxTree>, first: usize, code:
         | Language::GoSum
         | Language::GoWork
         | Language::Http
-        | Language::Dockerfile => false,
+        | Language::Dockerfile
+        | Language::Yaml => false,
         Language::Groovy | Language::Properties => false,
         Language::C
         | Language::Cpp
@@ -1617,7 +1623,7 @@ fn scan_from(line: &str, language: Language, open: Vec<(char, usize)>, base: usi
             Language::GoSum => false,
             // A properties file's `#` is a comment only at a line's start,
             // as a request file's.
-            Language::Properties | Language::Http | Language::Dockerfile => {
+            Language::Properties | Language::Http | Language::Dockerfile | Language::Yaml => {
                 b == b'#' && line[..i].trim().is_empty()
             }
             Language::Toml | Language::Jig | Language::Python => b == b'#',

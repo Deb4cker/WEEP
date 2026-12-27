@@ -126,9 +126,8 @@ the older builder, which leaves no build cache behind).
   stops: `docker exec` does not end it.
 - WEEP killed outright (not quit) leaves a followed log's client running until its next line.
 - `docker compose` prints its progress on standard error, so it is red in the run tab.
-- The Compose row has no grammar or server yet: `grammar` and `servers` go in
-  `packs/docker/languages.toml`, on the row `dockercompose`, once the pack for YAML is joined. Its
-  status bar says "Plain text" until then.
+- A Compose file has the YAML pack's grammar and server, so the Docker pack needs that pack:
+  with `yaml` disabled it is refused with the reason, and the Docker tool goes with it.
 - Fleet has the tool open more than once; here `docker/new-tool` shows the one there is.
 
 ## Out, and why

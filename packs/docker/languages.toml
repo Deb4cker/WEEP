@@ -11,9 +11,8 @@ servers = ["dockerfile-language-server"]
 run_types = ["docker-build", "docker-run"]
 
 # A Compose file by its names alone: any other `.yaml` or `.yml` is not
-# this row's. The text is YAML: once there is a grammar and a server for
-# YAML, `grammar = "yaml"` and `servers = [...]` go here, and nothing else
-# changes. The services' run icons come from a reader of their own
+# this row's. The text is YAML, so the row has the YAML pack's grammar and
+# server and needs that pack (`docs/yaml.md`). The services' run icons come from a reader of their own
 # (`weep_docker::files`).
 [[language]]
 id = "dockercompose"
@@ -28,7 +27,9 @@ file_names = [
     "docker-compose.*.yaml",
     "docker-compose.*.yml",
 ]
+grammar = "yaml"
 line_comment = "# "
+servers = ["yaml"]
 run_types = ["docker-compose-up"]
 
 # The Dockerfile server VS Code's Docker extension uses (MIT): completion,

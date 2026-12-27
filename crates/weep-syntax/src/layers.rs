@@ -198,6 +198,7 @@ impl Language {
             "astro" => Language::Astro,
             "jig" => Language::Jig,
             "http" => Language::Http,
+            "yaml" | "yml" => Language::Yaml,
             "dockerfile" | "docker" | "containerfile" => Language::Dockerfile,
             _ => return None,
         })

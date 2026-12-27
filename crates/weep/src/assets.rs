@@ -605,6 +605,8 @@ pub fn file_icon(name: &str) -> &'static str {
         Some("java-properties") => "expui/fileTypes/properties",
         // The HTTP client's request files: WEEP's own outline.
         Some("http") => "weep/file-http",
+        // YAML under every name its row claims (`.clang-format`).
+        Some("yaml") => "expui/fileTypes/yaml",
         // jig's command files: WEEP's own outline.
         Some("jig") => "weep/file-jig",
         // Docker: the expui set's, a Compose file's too (`docs/docker.md`).

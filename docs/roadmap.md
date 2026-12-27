@@ -2575,7 +2575,9 @@ into a run tab; response handler scripts, cookies and history are out);
 Docker is built too (`lane/docker`, 2026-12-27, `docs/docker.md`: the crate
 `weep-docker` over the `docker` program, the Docker tool, Fleet's
 `docker-build`, `docker-run` and `docker-compose-up` rows, the pack
-`docker`; macOS and Windows not run). C and C++ (CLion), PHP and Ruby
+`docker`; macOS and Windows not run). **YAML** is a pack beside them (`lane yaml`, 2026-12-27,
+`docs/yaml.md`: the grammar, Fleet's colours, yaml-language-server kept from
+the network and from files outside the workspace; rungs 0 and 1). C and C++ (CLion), PHP and Ruby
 are not in the order; PHP and Ruby wait for an install to probe.
 
 **C and C++, rungs 0 to 5** (rungs 0, 1 and 4 a contribution, pull

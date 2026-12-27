@@ -67,7 +67,8 @@ pub fn super_via(language: Language) -> Option<SuperVia> {
         | Language::GoSum
         | Language::GoWork
         | Language::Http
-        | Language::Dockerfile => None,
+        | Language::Dockerfile
+        | Language::Yaml => None,
         // Kotlin's server answers supertypes, but no subtypes and no
         // implementations without a build file (`docs/java.md`, "Rung 1").
         Language::Kotlin | Language::Groovy | Language::Properties => None,
@@ -171,7 +172,8 @@ impl SyntaxTree {
             | Language::GoSum
             | Language::GoWork
             | Language::Http
-            | Language::Dockerfile => {}
+            | Language::Dockerfile
+            | Language::Yaml => {}
             Language::C
             | Language::Json
             | Language::Toml

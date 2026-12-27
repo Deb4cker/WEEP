@@ -552,11 +552,19 @@ const PYTHON_PIECES: &[&str] = &[
     "\\\n",
 ];
 
+const YAML: &str = "%YAML 1.2\n---\n# é\nname: CI\non: [push, pull_request]\nenv: {A: 1, \"b c\": 'x'}\nbase: &base\n  size: 3\n  text: \"q\\\"u\\n\"\njobs:\n  build:\n    <<: *base\n    if: ${{ github.ref }}\n    steps:\n      - uses: a/b@v4\n        with: !Ref x\n      - run: |\n          echo 'a'\n            deeper\n\n          done\n      - >-\n        folded\n        text\n      - - 1\n        - 2.5\n? complex\n: value\n---\nsecond: ~\n...\n";
+
+const YAML_PIECES: &[&str] = &[
+    "\n  ", "\n- ", "- ", ": ", "key:\n  ", "|\n  ", ">-\n", "&a ", "*a", "!!str ", "? ",
+    "\n---\n", "\n...\n", "#", " # c", "\t", "{{ x }}", "'", "\"",
+];
+
 /// What is typed into a text of `language`.
 fn pieces(language: Language) -> Vec<&'static str> {
     let mut pieces = PIECES.to_vec();
     match language {
         Language::Sql => pieces.extend_from_slice(SQL_PIECES),
+        Language::Yaml => pieces.extend_from_slice(YAML_PIECES),
         Language::Html => pieces.extend_from_slice(HTML_PIECES),
         Language::Svelte => pieces.extend_from_slice(SVELTE_PIECES),
         Language::Astro => pieces.extend_from_slice(ASTRO_PIECES),
@@ -736,6 +744,7 @@ fn incremental_trees_equal_fresh_parses() {
         (Language::Go, GO),
         (Language::GoMod, GO_MOD),
         (Language::GoWork, GO_WORK),
+        (Language::Yaml, YAML),
     ] {
         for seed in 1..=6u64 {
             check(
@@ -834,6 +843,7 @@ fn spans_from_the_tree_equal_tree_sitter_highlights() {
         (Language::FSharp, FSHARP),
         (Language::FSharpSignature, FSHARP_SIGNATURE),
         (Language::Go, GO),
+        (Language::Yaml, YAML),
     ] {
         let mut rng = Rng(0x5eed_0000_0000_0001 ^ text.len() as u64);
         let mut text = text.repeat(3);

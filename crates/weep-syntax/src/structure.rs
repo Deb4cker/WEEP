@@ -98,6 +98,7 @@ pub(crate) fn grammar(language: Language) -> Option<tree_sitter::Language> {
         Language::GoSum => tree_sitter_go_modules::LANGUAGE_GOSUM.into(),
         Language::GoWork => tree_sitter_go_modules::LANGUAGE_GOWORK.into(),
         Language::Http => tree_sitter_http_request::LANGUAGE.into(),
+        Language::Yaml => tree_sitter_yaml::LANGUAGE.into(),
         Language::Dockerfile => tree_sitter_containerfile::LANGUAGE.into(),
         Language::Pack(grammar) => grammar.language().clone(),
     })
@@ -423,6 +424,9 @@ impl SyntaxTree {
         if !root.has_error() || !language.reports_syntax_errors() {
             return Vec::new();
         }
+        if language == Language::Yaml && crate::yaml::is_template(root) {
+            return Vec::new();
+        }
         let mut errors = Vec::new();
         walk(root, |node| {
             if node.is_error() || node.is_missing() {
@@ -500,6 +504,9 @@ impl SyntaxTree {
     fn problems_in(language: Language, tree: &Tree) -> Vec<SyntaxProblem> {
         let root = tree.root_node();
         if !root.has_error() || !language.reports_syntax_errors() {
+            return Vec::new();
+        }
+        if language == Language::Yaml && crate::yaml::is_template(root) {
             return Vec::new();
         }
         let mut problems = Vec::new();
@@ -961,6 +968,8 @@ fn region_fold(language: Language, node: Node<'_>, text: &str) -> Option<Fold> {
         }
         // A request file's requests and its scripts over several lines.
         (Language::Http, _) => crate::http::fold(node, text),
+        // YAML: a pair, a list's item and a document over several lines.
+        (Language::Yaml, _) => crate::yaml::fold(node, text),
         // The Go pack: a `go.mod`'s or `go.work`'s directive block between
         // its parentheses (`require (` … `)`).
         (

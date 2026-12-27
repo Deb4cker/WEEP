@@ -209,6 +209,8 @@ pub struct Client {
     /// The web pack: the settings are pushed, after the handshake and at
     /// every change (the language table's `Server::push_settings`).
     push_settings: bool,
+    /// What it is told after the handshake ([`weep_lang::Server`]'s field).
+    after_initialized: &'static [&'static str],
     /// The web pack's step 7: a change of settings is sent whole, never
     /// `null` (the language table's `Server::settings_in_change`).
     settings_in_change: bool,
@@ -304,6 +306,7 @@ impl Client {
             config,
             sections: Vec::new(),
             push_settings: command.push_settings(),
+            after_initialized: command.after_initialized(),
             settings_in_change: command.settings_in_change(),
             registered: HashMap::new(),
             registration_options: HashMap::new(),
@@ -743,6 +746,10 @@ impl Client {
                     lsp_types::notification::Initialized::METHOD,
                     &InitializedParams {},
                 ));
+                for method in self.after_initialized {
+                    let body = serde_json::json!({"jsonrpc": "2.0", "method": method});
+                    self.send_now(&body.to_string());
+                }
                 // Before anything queued: the server reads its files by
                 // the settings.
                 if let Some(settings) = self.pushed_settings() {

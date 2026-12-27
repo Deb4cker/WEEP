@@ -148,6 +148,10 @@ mod fsharp;
 #[cfg(test)]
 mod go;
 
+// The YAML pack's rung 1: yaml-language-server against the real server.
+#[cfg(test)]
+mod yaml;
+
 // The Java and Kotlin pack's rung 1: JDT LS and the Kotlin server.
 #[cfg(test)]
 mod jvm;
