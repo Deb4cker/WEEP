@@ -1512,6 +1512,9 @@ impl Render for ContextMenu {
                 .child(field)
         });
         let pads = self.filter_pads(&m);
+        // A hint's line runs into the padding under it, which the rows' clip
+        // left out: there the padding is the rows' own.
+        let hint_last = pads.is_none() && matches!(self.entries.last(), Some(MenuEntry::Hint(_)));
         let frame = div()
             .id("context-menu")
             .key_context("Popup")
@@ -1544,6 +1547,7 @@ impl Render for ContextMenu {
                     .pt(px(m.filter_menu_pad - self.border))
                     .pb(px(bottom - self.border))
                     .px(px(m.popup_pad - self.border)),
+                None if hint_last => d.p(px(m.popup_pad + inner)).pb_0(),
                 None => d.p(px(m.popup_pad + inner)),
             })
             .rounded(px(m.popup_radius))
@@ -1571,6 +1575,7 @@ impl Render for ContextMenu {
                     .w_full()
                     .flex()
                     .flex_col()
+                    .when(hint_last, |d| d.pb(px(m.popup_pad + inner)))
                     .on_scroll(cx.listener(Self::scroll_rows))
                     .children(rows);
                 if self.filter.is_some() {
