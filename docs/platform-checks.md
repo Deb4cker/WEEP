@@ -1245,7 +1245,8 @@ file `a.http` with `GET http://127.0.0.1:8000/`.
 Both:
 
 1. `cargo test -p weep-http` with `openssl` on `PATH`. `tests/tls.rs` says "skipped" without it;
-   macOS's own is LibreSSL (the arguments name the curve and SHA-256 for it, untried). On
+   macOS's own is LibreSSL (the arguments name the curve and SHA-256 for it; passed on macOS
+   27.2.1, arm64, 2026-12-27). On
    Windows the cancel test in `tests/server.rs` says "skipped: a full listen queue does not hold
    a connect here" where the system refuses such a connect.
 2. The run icon on the request's line, its run (**no console window** on Windows: the launcher
