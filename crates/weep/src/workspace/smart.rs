@@ -1257,6 +1257,8 @@ impl Workspace {
                 return None;
             }
         };
+        // csharp-ls: started as its version wants it.
+        command.settle_subcommand();
         // C and C++: the compilation databases the settings name (Fleet's
         // key), else a CMake build folder clangd would not find.
         if !self.databases_ready(row, &root, &mut command.args, cx) {
